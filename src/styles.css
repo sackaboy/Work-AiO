@@ -598,7 +598,10 @@ td.actions .button + .button {
 /* ---------- detail panel ---------- */
 
 .detail-panel {
-  width: 340px;
+  position: relative;
+  width: var(--detail-width, 340px);
+  min-width: 280px;
+  max-width: calc(100vw - 590px);
   padding: 16px;
   overflow-y: auto;
   background: var(--surface);
@@ -635,6 +638,88 @@ td.actions .button + .button {
 .comment-head {
   font-size: 12px;
   color: var(--muted);
+}
+
+.resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -3px;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer:hover,
+.resizer:focus-visible,
+.resizer.dragging {
+  background: var(--accent, #4f46e5);
+  opacity: 0.35;
+  outline: none;
+}
+
+.rich {
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.rich > :first-child {
+  margin-top: 0;
+}
+
+.rich p,
+.rich ul,
+.rich ol,
+.rich blockquote,
+.rich pre {
+  margin: 0 0 8px;
+}
+
+.rich ul,
+.rich ol {
+  padding-left: 22px;
+}
+
+.rich blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--muted);
+}
+
+.rich pre,
+.rich code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  background: #f1f2f6;
+}
+
+.rich pre {
+  padding: 8px;
+  overflow-x: auto;
+  border-radius: 6px;
+}
+
+.rich h1,
+.rich h2,
+.rich h3,
+.rich h4,
+.rich h5,
+.rich h6 {
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+
+.rich table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.rich th,
+.rich td {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
 }
 
 /* ---------- dialogs ---------- */
@@ -782,10 +867,6 @@ td.actions .button + .button {
 @media (max-width: 1000px) {
   .app {
     grid-template-columns: 200px minmax(0, 1fr) auto;
-  }
-
-  .detail-panel {
-    width: 300px;
   }
 
   .main {

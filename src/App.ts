@@ -12,6 +12,7 @@ import type { Actions, Ctx, State, View } from "./context";
 import { clear, findByFocusKey, focusKey, h } from "./dom";
 import { folderName } from "./folders";
 import { formatRelative } from "./format";
+import { applyWidth, loadWidth } from "./panelWidth";
 import type { Bookmark, BookmarkInput, Page, Ticket } from "./types";
 import { renderActivity } from "./views/ActivityView";
 import { renderFolderView, renderRecentBookmarks } from "./views/BookmarksView";
@@ -73,6 +74,7 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
   const dialogHost = h("div", { class: "dialog-host" });
   clear(root);
   root.append(container, dialogHost);
+  applyWidth(loadWidth());
 
   let ticketSeq = 0;
   let detailSeq = 0;
@@ -385,6 +387,15 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       if (!base) return;
       try {
         await api.openExternalUrl(`${base.replace(/\/+$/, "")}/browse/${key}`);
+      } catch (error) {
+        state.syncError = errorMessage(error);
+        render();
+      }
+    },
+
+    async openLink(url) {
+      try {
+        await api.openExternalUrl(url);
       } catch (error) {
         state.syncError = errorMessage(error);
         render();

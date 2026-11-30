@@ -1,8 +1,55 @@
 import type { Ctx } from "../context";
 import { h } from "../dom";
 import { formatDateTime } from "../format";
+import { MIN_WIDTH, applyWidth, currentWidth, saveWidth } from "../panelWidth";
+import { renderRichText } from "../richText";
 
-/** Read-only quick view of one ticket. Every value is rendered as plain text. */
+const KEY_STEP = 24;
+
+/** Drag the edge (or use the left/right arrow keys) to change the panel width. */
+function resizer(): HTMLElement {
+  const handle = h("div", {
+    class: "resizer",
+    role: "separator",
+    tabindex: "0",
+    "aria-orientation": "vertical",
+    "aria-label": "Resize ticket details",
+    "aria-valuemin": String(MIN_WIDTH),
+    "aria-valuenow": String(currentWidth()),
+    testid: "detail-resizer",
+  });
+  const setWidth = (width: number) => {
+    handle.setAttribute("aria-valuenow", String(applyWidth(width)));
+  };
+  let drag: { x: number; width: number } | null = null;
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    handle.classList.remove("dragging");
+    saveWidth(currentWidth());
+  };
+  handle.addEventListener("pointerdown", (event) => {
+    drag = { x: event.clientX, width: currentWidth() };
+    handle.classList.add("dragging");
+    handle.setPointerCapture?.(event.pointerId);
+    event.preventDefault();
+  });
+  handle.addEventListener("pointermove", (event) => {
+    if (drag) setWidth(drag.width + (drag.x - event.clientX));
+  });
+  handle.addEventListener("pointerup", end);
+  handle.addEventListener("pointercancel", end);
+  handle.addEventListener("keydown", (event) => {
+    const delta = event.key === "ArrowLeft" ? KEY_STEP : event.key === "ArrowRight" ? -KEY_STEP : 0;
+    if (!delta) return;
+    event.preventDefault();
+    setWidth(currentWidth() + delta);
+    saveWidth(currentWidth());
+  });
+  return handle;
+}
+
+/** Read-only quick view of one ticket. HTML in Jira text is rebuilt from a safe allow-list. */
 export function renderDetailPanel(ctx: Ctx): HTMLElement | null {
   const detail = ctx.state.detail;
   if (!detail) return null;
@@ -31,11 +78,13 @@ export function renderDetailPanel(ctx: Ctx): HTMLElement | null {
         h("dd", { text: formatDateTime(ticket.updated_utc) }),
       ),
       h("h4", { text: "Description" }),
-      h("p", {
-        class: "pre",
-        testid: "detail-description",
-        text: description ?? "No description.",
-      }),
+      h(
+        "div",
+        { testid: "detail-description" },
+        description
+          ? renderRichText(description, ctx.actions.openLink)
+          : h("p", { class: "muted", text: "No description." }),
+      ),
       h("h4", { text: `Comments (${comments.length})` }),
       comments.length
         ? h(
@@ -46,7 +95,7 @@ export function renderDetailPanel(ctx: Ctx): HTMLElement | null {
                 "li",
                 {},
                 h("div", { class: "comment-head", text: `${comment.author} · ${formatDateTime(comment.created_utc)}` }),
-                h("p", { class: "pre", text: comment.body }),
+                renderRichText(comment.body, ctx.actions.openLink),
               ),
             ),
           )
@@ -57,6 +106,7 @@ export function renderDetailPanel(ctx: Ctx): HTMLElement | null {
   return h(
     "aside",
     { class: "detail-panel", role: "complementary", "aria-label": "Ticket details", testid: "detail-panel" },
+    resizer(),
     h(
       "div",
       { class: "detail-head" },

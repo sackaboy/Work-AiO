@@ -100,7 +100,7 @@ describe("Assigned to me", () => {
     expect(summary.querySelector("b")).toBeNull();
   });
 
-  it("opens a read-only quick view with the description as plain text", async () => {
+  it("opens a read-only quick view and never runs script from the description", async () => {
     const api = fakeApi({
       getIssueDetail: async (key) => ({
         ticket: ticket(key, "Fix login"),
@@ -114,7 +114,8 @@ describe("Assigned to me", () => {
     await flush();
 
     expect(api.getIssueDetail).toHaveBeenCalledWith("PROJ-1");
-    expect(byId(root, "detail-description").textContent).toContain("<script>");
+    expect(byId(root, "detail-description").textContent).toContain("steps");
+    expect(byId(root, "detail-description").textContent).not.toContain("alert");
     expect(root.querySelector("script")).toBeNull();
     expect(byId(root, "detail-panel").textContent).toContain("ping");
 

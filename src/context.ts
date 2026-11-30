@@ -70,6 +70,7 @@ export interface Actions {
   refresh(): void;
   selectTicket(key: string | null): void;
   openInJira(key: string): void;
+  openLink(url: string): void;
 
   addBookmark(prefill?: Partial<{ kind: Bookmark["kind"]; title: string; target: string }>): void;
   editBookmark(bookmark: Bookmark): void;
