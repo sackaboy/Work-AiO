@@ -1,8 +1,10 @@
+pub mod adapters;
 pub mod commands;
 pub mod credentials;
 pub mod mcp;
 pub mod models;
 pub mod repository;
+pub mod sync;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {

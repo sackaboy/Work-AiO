@@ -1,6 +1,6 @@
 use std::{collections::HashSet, sync::Mutex};
 
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::models::BookmarkKind;
 
@@ -90,6 +90,31 @@ impl Repository {
             }
         }
         transaction.commit().map_err(|error| error.to_string())
+    }
+
+    pub fn is_sync_initialized(&self) -> Result<bool, String> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| "database lock poisoned".to_owned())?;
+        let value = connection
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'sync_initialized'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        Ok(value.as_deref() == Some("true"))
+    }
+
+    pub fn mark_sync_initialized(&self) -> Result<(), String> {
+        let connection = self
+            .connection
+            .lock()
+            .map_err(|_| "database lock poisoned".to_owned())?;
+        connection.execute("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('sync_initialized', 'true')", []).map_err(|error| error.to_string())?;
+        Ok(())
     }
 }
 
