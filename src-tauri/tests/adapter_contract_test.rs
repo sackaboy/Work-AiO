@@ -370,6 +370,51 @@ fn assignment_changes_carry_the_issue_summary_for_notifications() {
 }
 
 #[test]
+fn issue_detail_includes_description_and_loadable_comments() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let mut tools = FakeTools::new(|name, _| match name {
+        "get_issue" => Ok(json!({"key": "A-1", "fields": {
+            "summary": "Fix login", "status": {"name": "To Do"},
+            "reporter": {"displayName": "Alex"},
+            "description": "Steps:\n1. open <b>app</b>"}})),
+        "issue_get_comments" => Ok(json!({"total": 1, "comments": [
+            {"id": "9", "author": {"displayName": "Alex"}, "body": "ping",
+             "created": "2026-11-30T12:00:00.000+0900"}]})),
+        other => panic!("unexpected tool {other}"),
+    });
+
+    let detail = adapter.get_issue_detail(&mut tools, "A-1").unwrap();
+
+    assert_eq!(detail.ticket.key, "A-1");
+    assert_eq!(detail.ticket.reporter.as_deref(), Some("Alex"));
+    assert_eq!(
+        detail.description.as_deref(),
+        Some("Steps:\n1. open <b>app</b>")
+    );
+    assert_eq!(detail.comments.len(), 1);
+    assert_eq!(detail.comments[0].author, "Alex");
+    assert_eq!(detail.comments[0].body, "ping");
+    assert_eq!(detail.comments[0].created_utc, "2026-11-30T03:00:00Z");
+    assert_eq!(tools.calls()[0].1["issue_key"], "A-1");
+}
+
+#[test]
+fn issue_detail_survives_a_comments_failure() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let mut tools = FakeTools::new(|name, _| match name {
+        "get_issue" => {
+            Ok(json!({"key": "A-1", "fields": {"summary": "x", "status": {"name": "To Do"}}}))
+        }
+        _ => Err("403 comments forbidden".to_owned()),
+    });
+
+    let detail = adapter.get_issue_detail(&mut tools, "A-1").unwrap();
+
+    assert!(detail.comments.is_empty());
+    assert_eq!(detail.description, None);
+}
+
+#[test]
 fn list_delegated_queries_tickets_created_by_me_and_assigned_to_others() {
     let adapter = JiraAdapter::from_capabilities(jira_capabilities());
     let mut tools = FakeTools::new(|_, _| Ok(search_page()));

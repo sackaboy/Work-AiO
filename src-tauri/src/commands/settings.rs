@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 use tauri::State;
 
 use crate::{
-    credentials::{CredentialStore, KeychainCredentialStore},
+    credentials::{ConnectionKind, CredentialStore, KeychainCredentialStore},
     repository::Repository,
     scheduler::Scheduler,
     settings::{NotificationSettings, SettingsInput, SettingsView},
@@ -26,6 +27,30 @@ pub fn save_settings(
     // Apply the new cutoff and interval now instead of at the next tick.
     scheduler.trigger();
     build_view(&repository, saved, Utc::now())
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct WebUrls {
+    pub jira: Option<String>,
+    pub confluence: Option<String>,
+}
+
+/// Browser base URLs used for "Open in Jira" links; separate from MCP endpoints.
+#[tauri::command]
+pub fn get_web_urls(repository: State<'_, Arc<Repository>>) -> Result<WebUrls, String> {
+    Ok(WebUrls {
+        jira: repository.web_url(ConnectionKind::Jira)?,
+        confluence: repository.web_url(ConnectionKind::Confluence)?,
+    })
+}
+
+#[tauri::command]
+pub fn set_web_url(
+    repository: State<'_, Arc<Repository>>,
+    kind: ConnectionKind,
+    url: String,
+) -> Result<(), String> {
+    repository.set_web_url(kind, &url)
 }
 
 fn build_view(

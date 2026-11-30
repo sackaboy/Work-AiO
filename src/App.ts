@@ -1,9 +1,518 @@
-export function renderApp(root: HTMLDivElement): void {
-  root.innerHTML = `
-    <main class="shell">
-      <p class="eyebrow">WORK NOTI</p>
-      <h1>Your work, in one quiet place.</h1>
-      <p>Connect Jira and Confluence to start your first sync.</p>
-    </main>
-  `;
+import { type Api, errorMessage } from "./api";
+import {
+  openBookmarkDialog,
+  openConfirmDialog,
+  openMoveDialog,
+  openNameDialog,
+} from "./bookmarkDialogs";
+import { renderDetailPanel } from "./components/DetailPanel";
+import { renderSidebar } from "./components/Sidebar";
+import { renderErrorBanner, renderSetupPrompt, renderSyncNotes } from "./components/StatusBanner";
+import type { Actions, Ctx, State, View } from "./context";
+import { clear, findByFocusKey, focusKey, h } from "./dom";
+import { folderName } from "./folders";
+import { formatRelative } from "./format";
+import type { Bookmark, BookmarkInput, Page, Ticket } from "./types";
+import { renderActivity } from "./views/ActivityView";
+import { renderFolderView, renderRecentBookmarks } from "./views/BookmarksView";
+import { renderTickets, visibleTickets } from "./views/TicketsView";
+
+const TICKET_VIEWS = new Set<View["kind"]>(["assigned", "created", "jql"]);
+
+function initialState(): State {
+  return {
+    view: { kind: "assigned" },
+    connected: null,
+    username: null,
+    openOnly: true,
+    tickets: [],
+    ticketsTotal: null,
+    nextStart: null,
+    ticketsPhase: "idle",
+    ticketsError: null,
+    loadingMore: false,
+    search: "",
+    statusFilter: "",
+    sort: "updated",
+    detail: null,
+    tree: { folders: [], bookmarks: [] },
+    collapsed: new Set(),
+    activity: [],
+    activityCursor: null,
+    activityPhase: "idle",
+    activityError: null,
+    appStatus: null,
+    webUrls: { jira: null, confluence: null },
+    refreshing: false,
+    syncError: null,
+  };
+}
+
+function viewTitle(state: State): string {
+  const view = state.view;
+  switch (view.kind) {
+    case "assigned":
+      return "Assigned to me";
+    case "created":
+      return "Created by me";
+    case "activity":
+      return "Activity";
+    case "settings":
+      return "Settings";
+    case "folder":
+      return folderName(state.tree, view.id);
+    case "jql":
+      return view.title;
+  }
+}
+
+export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> } {
+  const state = initialState();
+  const container = h("div", { class: "app" });
+  const dialogHost = h("div", { class: "dialog-host" });
+  clear(root);
+  root.append(container, dialogHost);
+
+  let ticketSeq = 0;
+  let detailSeq = 0;
+  let activitySeq = 0;
+
+  const ctx = {} as Ctx;
+
+  // ---------- rendering ----------
+
+  function renderHeader(): HTMLElement {
+    const view = state.view;
+    const showCount = TICKET_VIEWS.has(view.kind) && state.connected !== false;
+    const loaded = state.tickets.length;
+    const visible = visibleTickets(state).length;
+    const filtered = state.search.trim() !== "" || state.statusFilter !== "";
+    const count = state.ticketsTotal ?? loaded;
+    const countText = filtered
+      ? `${visible} of ${loaded} loaded tickets`
+      : `${count} ticket${count === 1 ? "" : "s"}`;
+    const lastSync = state.appStatus?.last_sync;
+    return h(
+      "header",
+      { class: "page-header" },
+      h(
+        "div",
+        { class: "page-title" },
+        view.kind === "jql"
+          ? h("button", {
+              type: "button",
+              class: "link-button",
+              testid: "back-to-assigned",
+              text: "← Assigned to me",
+              on: { click: () => actions.navigate({ kind: "assigned" }) },
+            })
+          : null,
+        h("h1", { testid: "view-title", text: viewTitle(state) }),
+        showCount && state.ticketsPhase !== "idle"
+          ? h("p", { class: "muted", testid: "result-count", text: countText })
+          : null,
+      ),
+      h(
+        "div",
+        { class: "page-tools" },
+        view.kind === "jql"
+          ? h("button", {
+              type: "button",
+              class: "button",
+              testid: "save-query",
+              text: "Save query",
+              on: {
+                click: () =>
+                  actions.addBookmark({ kind: "jira_jql", target: view.jql, title: view.title }),
+              },
+            })
+          : null,
+        h("button", {
+          type: "button",
+          class: "button",
+          testid: "refresh",
+          disabled: state.refreshing,
+          text: state.refreshing ? "Refreshing…" : "↻ Refresh",
+          on: { click: () => actions.refresh() },
+        }),
+        h("span", {
+          class: "muted small",
+          testid: "last-sync",
+          text: lastSync ? `Last synced ${formatRelative(lastSync.finished_at)}` : "Not synced yet",
+        }),
+      ),
+    );
+  }
+
+  function renderContent(): Array<HTMLElement | null> {
+    const view = state.view;
+    switch (view.kind) {
+      case "activity":
+        return [state.activityError ? renderErrorBanner(ctx, state.activityError) : null, renderActivity(ctx)];
+      case "folder":
+        return [renderFolderView(ctx, view.id)];
+      case "settings":
+        return [
+          h("div", { class: "empty-state" }, h("p", { class: "muted", text: "Settings are loading…" })),
+        ];
+      default: {
+        if (state.connected === false) return [renderSetupPrompt(ctx)];
+        return [
+          state.ticketsError ? renderErrorBanner(ctx, state.ticketsError) : null,
+          renderTickets(ctx),
+          view.kind === "assigned" ? renderRecentBookmarks(ctx) : null,
+        ];
+      }
+    }
+  }
+
+  function render(): void {
+    const active = document.activeElement;
+    const key = focusKey(active);
+    const selection =
+      active instanceof HTMLInputElement
+        ? { start: active.selectionStart, end: active.selectionEnd }
+        : null;
+
+    const main = h(
+      "main",
+      { class: "main" },
+      renderHeader(),
+      state.syncError ? renderErrorBanner(ctx, state.syncError) : null,
+      renderSyncNotes(ctx),
+      ...renderContent(),
+    );
+    container.replaceChildren(renderSidebar(ctx), main, renderDetailPanel(ctx) ?? "");
+
+    const restored = findByFocusKey(container, key);
+    if (restored && restored !== document.activeElement) {
+      restored.focus();
+      if (selection && restored instanceof HTMLInputElement && selection.start !== null) {
+        restored.setSelectionRange(selection.start, selection.end ?? selection.start);
+      }
+    }
+  }
+
+  // ---------- data loading ----------
+
+  function fetchTickets(start: number): Promise<Page<Ticket>> {
+    const view = state.view;
+    if (view.kind === "created") return api.listCreated(start);
+    if (view.kind === "jql") return api.runJql(view.jql, start);
+    return api.listAssigned(state.openOnly, start);
+  }
+
+  async function loadTickets(append = false): Promise<void> {
+    if (!TICKET_VIEWS.has(state.view.kind) || state.connected === false) return;
+    const seq = (ticketSeq += 1);
+    state.ticketsPhase = "loading";
+    state.ticketsError = null;
+    state.loadingMore = append;
+    render();
+    try {
+      const page = await fetchTickets(append ? (state.nextStart ?? 0) : 0);
+      if (seq !== ticketSeq) return;
+      state.tickets = append ? [...state.tickets, ...page.items] : page.items;
+      state.ticketsTotal = page.total;
+      state.nextStart = page.next_start;
+      state.ticketsPhase = "ready";
+    } catch (error) {
+      if (seq !== ticketSeq) return;
+      state.ticketsError = errorMessage(error);
+      // Keep what is already on screen; only a first load becomes an error state.
+      state.ticketsPhase = state.tickets.length ? "ready" : "error";
+    }
+    state.loadingMore = false;
+    render();
+  }
+
+  async function reloadStatus(): Promise<void> {
+    try {
+      state.appStatus = await api.getStatus();
+    } catch {
+      // Status is informational; keep the previous value.
+    }
+  }
+
+  async function loadActivity(append = false): Promise<void> {
+    const seq = (activitySeq += 1);
+    state.activityPhase = "loading";
+    state.activityError = null;
+    render();
+    try {
+      const page = await api.listActivity(append ? state.activityCursor : null);
+      if (seq !== activitySeq) return;
+      state.activity = append ? [...state.activity, ...page.items] : page.items;
+      state.activityCursor = page.next_cursor;
+      state.activityPhase = "ready";
+      const unread = page.items.filter((entry) => !entry.is_read).map((entry) => entry.id);
+      if (unread.length) {
+        await api.markActivityRead(unread);
+        await reloadStatus();
+      }
+    } catch (error) {
+      if (seq !== activitySeq) return;
+      state.activityError = errorMessage(error);
+      state.activityPhase = state.activity.length ? "ready" : "error";
+    }
+    render();
+  }
+
+  async function reloadTree(): Promise<void> {
+    state.tree = await api.listBookmarks();
+    render();
+  }
+
+  // ---------- actions ----------
+
+  const bookmarkInput = (
+    prefill: Partial<Pick<BookmarkInput, "kind" | "title" | "target">> = {},
+    folderId: number | null = null,
+  ): BookmarkInput => ({
+    id: null,
+    folder_id: folderId,
+    kind: prefill.kind ?? "jira_jql",
+    title: prefill.title ?? "",
+    target: prefill.target ?? "",
+  });
+
+  const saveBookmark = async (input: BookmarkInput): Promise<void> => {
+    await api.saveBookmark(input);
+    await reloadTree();
+  };
+
+  const actions: Actions = {
+    navigate(view) {
+      const sameTicketList =
+        view.kind === state.view.kind &&
+        (view.kind !== "jql" || (state.view.kind === "jql" && state.view.jql === view.jql));
+      state.view = view;
+      state.search = "";
+      state.statusFilter = "";
+      state.syncError = null;
+      if (!sameTicketList) {
+        state.tickets = [];
+        state.ticketsTotal = null;
+        state.nextStart = null;
+        state.ticketsPhase = "idle";
+        state.ticketsError = null;
+      }
+      render();
+      if (TICKET_VIEWS.has(view.kind)) void loadTickets();
+      else if (view.kind === "activity") void loadActivity();
+    },
+    setOpenOnly(openOnly) {
+      if (state.openOnly === openOnly) return;
+      state.openOnly = openOnly;
+      state.tickets = [];
+      state.nextStart = null;
+      void loadTickets();
+    },
+    setSearch(value) {
+      state.search = value;
+      render();
+    },
+    setStatusFilter(value) {
+      state.statusFilter = value;
+      render();
+    },
+    setSort(value) {
+      state.sort = value;
+      render();
+    },
+    loadMore() {
+      if (state.nextStart !== null && !state.loadingMore) void loadTickets(true);
+    },
+    retry() {
+      state.syncError = null;
+      if (state.view.kind === "activity") void loadActivity();
+      else void loadTickets();
+    },
+    async refresh() {
+      if (state.refreshing) return;
+      state.refreshing = true;
+      state.syncError = null;
+      render();
+      try {
+        await api.refreshNow();
+      } catch (error) {
+        state.syncError = errorMessage(error);
+      }
+      await reloadStatus();
+      state.refreshing = false;
+      if (state.view.kind === "activity") await loadActivity();
+      else await loadTickets();
+      render();
+    },
+    async selectTicket(key) {
+      if (key === null || state.detail?.key === key) {
+        state.detail = null;
+        render();
+        return;
+      }
+      const seq = (detailSeq += 1);
+      state.detail = { key, phase: "loading", data: null, error: null };
+      render();
+      try {
+        const data = await api.getIssueDetail(key);
+        if (seq !== detailSeq) return;
+        state.detail = { key, phase: "ready", data, error: null };
+      } catch (error) {
+        if (seq !== detailSeq) return;
+        state.detail = { key, phase: "error", data: null, error: errorMessage(error) };
+      }
+      render();
+    },
+    async openInJira(key) {
+      const base = state.webUrls.jira;
+      if (!base) return;
+      try {
+        await api.openExternalUrl(`${base.replace(/\/+$/, "")}/browse/${key}`);
+      } catch (error) {
+        state.syncError = errorMessage(error);
+        render();
+      }
+    },
+
+    addBookmark(prefill) {
+      const folderId = state.view.kind === "folder" ? state.view.id : null;
+      openBookmarkDialog(dialogHost, state.tree, bookmarkInput(prefill, folderId), saveBookmark);
+    },
+    editBookmark(bookmark) {
+      openBookmarkDialog(
+        dialogHost,
+        state.tree,
+        {
+          id: bookmark.id,
+          folder_id: bookmark.folder_id,
+          kind: bookmark.kind,
+          title: bookmark.title,
+          target: bookmark.target,
+        },
+        saveBookmark,
+      );
+    },
+    moveBookmark(bookmark) {
+      openMoveDialog(dialogHost, {
+        title: `Move “${bookmark.title}”`,
+        tree: state.tree,
+        current: bookmark.folder_id,
+        submit: async (parentId) => {
+          await api.moveBookmark(bookmark.id, parentId);
+          await reloadTree();
+        },
+      });
+    },
+    deleteBookmark(bookmark) {
+      openConfirmDialog(dialogHost, {
+        title: "Delete bookmark",
+        message: `Delete “${bookmark.title}”? This cannot be undone.`,
+        confirmLabel: "Delete",
+        confirm: async () => {
+          await api.deleteBookmark(bookmark.id);
+          await reloadTree();
+        },
+      });
+    },
+    async openBookmark(bookmark: Bookmark) {
+      try {
+        const action = await api.openBookmark(bookmark.id);
+        if (action.type === "open_url") await api.openExternalUrl(action.value);
+        else if (action.type === "run_jql") {
+          actions.navigate({ kind: "jql", title: bookmark.title, jql: action.value });
+        } else void actions.selectTicket(action.value.key);
+      } catch (error) {
+        state.syncError = errorMessage(error);
+        render();
+      }
+    },
+    newFolder(parentId) {
+      openNameDialog(dialogHost, {
+        title: "New folder",
+        name: "",
+        submitLabel: "Create",
+        submit: async (name) => {
+          await api.createFolder(name, parentId);
+          await reloadTree();
+        },
+      });
+    },
+    renameFolder(folder) {
+      openNameDialog(dialogHost, {
+        title: "Rename folder",
+        name: folder.name,
+        submitLabel: "Rename",
+        submit: async (name) => {
+          await api.renameFolder(folder.id, name);
+          await reloadTree();
+        },
+      });
+    },
+    moveFolder(folder) {
+      openMoveDialog(dialogHost, {
+        title: `Move “${folder.name}”`,
+        tree: state.tree,
+        current: folder.parent_id,
+        excludeFolder: folder.id,
+        submit: async (parentId) => {
+          await api.moveFolder(folder.id, parentId);
+          await reloadTree();
+        },
+      });
+    },
+    deleteFolder(folder) {
+      openConfirmDialog(dialogHost, {
+        title: "Delete folder",
+        message: `Delete “${folder.name}”? Its bookmarks and subfolders are moved up to the parent folder; nothing inside is deleted.`,
+        confirmLabel: "Delete folder",
+        confirm: async () => {
+          await api.deleteFolder(folder.id);
+          if (state.view.kind === "folder" && state.view.id === folder.id) {
+            actions.navigate({ kind: "assigned" });
+          }
+          await reloadTree();
+        },
+      });
+    },
+    toggleFolder(id) {
+      if (state.collapsed.has(id)) state.collapsed.delete(id);
+      else state.collapsed.add(id);
+      render();
+    },
+    loadMoreActivity() {
+      if (state.activityCursor !== null) void loadActivity(true);
+    },
+  };
+
+  ctx.state = state;
+  ctx.actions = actions;
+
+  // ---------- startup ----------
+
+  async function boot(): Promise<void> {
+    render();
+    const [settings, status, tree, urls] = await Promise.all([
+      api.getSettings().catch(() => null),
+      api.getStatus().catch(() => null),
+      api.listBookmarks().catch(() => state.tree),
+      api.getWebUrls().catch(() => state.webUrls),
+    ]);
+    const jira = settings?.connections.find((connection) => connection.kind === "jira");
+    state.connected = settings ? Boolean(jira?.configured) : true;
+    state.username = jira?.username ?? null;
+    state.appStatus = status;
+    state.tree = tree;
+    state.webUrls = urls;
+    render();
+    await loadTickets();
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && state.detail && !dialogHost.hasChildNodes()) {
+      state.detail = null;
+      render();
+    }
+  });
+
+  return { ready: boot() };
 }

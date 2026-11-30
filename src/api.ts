@@ -1,0 +1,87 @@
+import { invoke } from "@tauri-apps/api/core";
+
+import type {
+  ActivityPage,
+  AppStatus,
+  BookmarkAction,
+  BookmarkInput,
+  BookmarkTree,
+  ConnectionKind,
+  ConnectionProfile,
+  ConnectionView,
+  IssueDetail,
+  Page,
+  SettingsInput,
+  SettingsView,
+  SyncSummary,
+  Ticket,
+  WebUrls,
+} from "./types";
+
+/** Everything the UI may ask of the backend. The only module that touches Tauri. */
+export interface Api {
+  getSettings(): Promise<SettingsView>;
+  saveSettings(input: SettingsInput): Promise<SettingsView>;
+  saveConnection(profile: ConnectionProfile, token: string): Promise<ConnectionView>;
+  testConnection(profile: ConnectionProfile): Promise<ConnectionView>;
+  getWebUrls(): Promise<WebUrls>;
+  setWebUrl(kind: ConnectionKind, url: string): Promise<void>;
+
+  listAssigned(openOnly: boolean, start: number): Promise<Page<Ticket>>;
+  listCreated(start: number): Promise<Page<Ticket>>;
+  runJql(jql: string, start: number): Promise<Page<Ticket>>;
+  getIssueDetail(key: string): Promise<IssueDetail>;
+
+  listBookmarks(): Promise<BookmarkTree>;
+  createFolder(name: string, parentId: number | null): Promise<number>;
+  renameFolder(id: number, name: string): Promise<void>;
+  moveFolder(id: number, parentId: number | null): Promise<void>;
+  deleteFolder(id: number): Promise<void>;
+  saveBookmark(input: BookmarkInput): Promise<number>;
+  moveBookmark(id: number, folderId: number | null): Promise<void>;
+  deleteBookmark(id: number): Promise<void>;
+  openBookmark(id: number): Promise<BookmarkAction>;
+  openExternalUrl(url: string): Promise<void>;
+
+  getStatus(): Promise<AppStatus>;
+  listActivity(cursor: number | null): Promise<ActivityPage>;
+  markActivityRead(ids: number[]): Promise<void>;
+  refreshNow(): Promise<SyncSummary>;
+}
+
+export const tauriApi: Api = {
+  getSettings: () => invoke("get_settings"),
+  saveSettings: (input) => invoke("save_settings", { input }),
+  saveConnection: (profile, token) => invoke("save_connection", { profile, token }),
+  testConnection: (profile) => invoke("test_connection", { profile }),
+  getWebUrls: () => invoke("get_web_urls"),
+  setWebUrl: (kind, url) => invoke("set_web_url", { kind, url }),
+
+  listAssigned: (openOnly, start) => invoke("list_assigned_tickets", { openOnly, start }),
+  listCreated: (start) => invoke("list_created_tickets", { start }),
+  runJql: (jql, start) => invoke("run_jql", { jql, start }),
+  getIssueDetail: (key) => invoke("get_issue_detail", { key }),
+
+  listBookmarks: () => invoke("list_bookmarks"),
+  createFolder: (name, parentId) => invoke("create_folder", { name, parentId }),
+  renameFolder: (id, name) => invoke("rename_folder", { id, name }),
+  moveFolder: (id, parentId) => invoke("move_folder", { id, parentId }),
+  deleteFolder: (id) => invoke("delete_folder", { id }),
+  saveBookmark: (input) => invoke("save_bookmark", { input }),
+  moveBookmark: (id, folderId) => invoke("move_bookmark", { id, folderId }),
+  deleteBookmark: (id) => invoke("delete_bookmark", { id }),
+  openBookmark: (id) => invoke("open_bookmark", { id }),
+  openExternalUrl: (url) => invoke("open_external_url", { url }),
+
+  getStatus: () => invoke("get_status"),
+  listActivity: (cursor) => invoke("list_activity", { cursor }),
+  markActivityRead: (ids) => invoke("mark_activity_read", { ids }),
+  refreshNow: () => invoke("refresh_now"),
+};
+
+/** Tauri rejects with a plain string; normalise anything thrown to a message. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === "string") return error;
+  if (error instanceof Error) return error.message;
+  return "Something went wrong";
+}

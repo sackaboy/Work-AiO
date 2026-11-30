@@ -40,6 +40,20 @@ pub struct AssignmentChange {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommentDetail {
+    pub author: String,
+    pub body: String,
+    pub created_utc: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct IssueDetail {
+    pub ticket: Ticket,
+    pub description: Option<String>,
+    pub comments: Vec<CommentDetail>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CommentEntry {
     pub id: String,
     pub issue_key: String,
@@ -288,6 +302,55 @@ impl JiraAdapter {
             }
         }
         Ok(AssignmentScan { changes, complete })
+    }
+
+    /// Read-only quick view of one ticket. Comments are best effort: a server that
+    /// refuses them still yields the ticket itself.
+    pub fn get_issue_detail(
+        &self,
+        tools: &mut impl ReadTools,
+        issue_key: &str,
+    ) -> Result<IssueDetail, String> {
+        let issue = tools.call_read_tool(
+            "get_issue",
+            json!({
+                "issue_key": issue_key,
+                "fields": format!("{TICKET_FIELDS},description"),
+                "strict_fields": true
+            }),
+        )?;
+        let ticket = parse_ticket(&issue).ok_or_else(|| format!("{issue_key} was not found"))?;
+        let description = issue["fields"]["description"]
+            .as_str()
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned);
+
+        let comments = tools
+            .call_read_tool("issue_get_comments", json!({"issue_key": issue_key}))
+            .map(|result| {
+                result["comments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|comment| {
+                        let created = comment["created"].as_str().and_then(parse_server_time)?;
+                        Some(CommentDetail {
+                            author: comment["author"]["displayName"]
+                                .as_str()
+                                .unwrap_or("Someone")
+                                .to_owned(),
+                            body: comment["body"].as_str().unwrap_or_default().to_owned(),
+                            created_utc: format_utc(created),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(IssueDetail {
+            ticket,
+            description,
+            comments,
+        })
     }
 
     /// Tickets I created that are assigned to someone else, touched in the last

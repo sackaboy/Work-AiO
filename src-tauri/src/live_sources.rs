@@ -53,6 +53,19 @@ impl LiveSources {
         }
     }
 
+    /// Runs a read-only Jira query on the shared connection, connecting first if
+    /// needed. A transport failure drops the connection so the next call retries.
+    pub fn with_jira<T>(
+        &mut self,
+        query: impl FnOnce(&JiraAdapter, &mut Session) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if SyncSources::jira(self)?.is_none() {
+            return Err("Jira is not connected. Add the connection in Settings.".to_owned());
+        }
+        let live = self.jira.as_mut().ok_or("Jira connection is unavailable")?;
+        guard(&mut live.broken, query(&live.adapter, &mut live.session))
+    }
+
     /// Closes every connection (and so every `mcp-remote` child process).
     pub fn shutdown(&mut self) {
         self.jira = None;

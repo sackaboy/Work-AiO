@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   clearScreen: false,
@@ -6,5 +6,8 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 1420,
     strictPort: true
+  },
+  test: {
+    include: ["src/**/*.test.ts"]
   }
 });
