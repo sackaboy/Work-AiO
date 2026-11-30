@@ -2,6 +2,7 @@ pub mod commands;
 pub mod credentials;
 pub mod mcp;
 pub mod models;
+pub mod repository;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
