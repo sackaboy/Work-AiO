@@ -322,3 +322,40 @@ describe("opening and managing bookmarks", () => {
     expect(all(root, "ticket-bookmark")).toHaveLength(1);
   });
 });
+
+describe("bookmarks listed in the sidebar", () => {
+  const sidebarItems = () => all(root, "sidebar-bookmark").map((item) => item.textContent);
+
+  it("shows the items inside every expanded folder without opening it", async () => {
+    await start();
+
+    expect(sidebarItems()).toEqual(["Sprint 12", "Open bugs", "Runbook"]);
+  });
+
+  it("hides a folder's items, including nested ones, when it is collapsed", async () => {
+    await start();
+
+    click(root.querySelector<HTMLElement>('[aria-label="Collapse Project A"]')!);
+    await flush();
+
+    expect(sidebarItems()).toEqual(["Runbook"]);
+  });
+
+  it("opens an item straight from the sidebar", async () => {
+    const api = await start();
+    const item = all(root, "sidebar-bookmark").find((element) => element.dataset.id === "10")!;
+
+    click(item);
+    await flush();
+
+    expect(api.openBookmark).toHaveBeenCalledWith(10);
+  });
+
+  it("lists unfiled items under Unfiled", async () => {
+    await start({
+      listBookmarks: async () => ({ folders: [], bookmarks: [bookmark(20, "Loose query")] }),
+    });
+
+    expect(sidebarItems()).toEqual(["Loose query"]);
+  });
+});

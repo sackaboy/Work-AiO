@@ -1,7 +1,7 @@
 import type { Ctx, View } from "../context";
 import { h } from "../dom";
 import { childFolders } from "../folders";
-import type { Folder } from "../types";
+import type { Bookmark, Folder } from "../types";
 
 function isCurrent(view: View, kind: View["kind"]): boolean {
   return view.kind === kind;
@@ -23,9 +23,33 @@ function navButton(ctx: Ctx, testid: string, label: string, view: View, badge?: 
   );
 }
 
+/** One saved item listed under its folder; a click opens it like in the folder view. */
+function bookmarkItem(ctx: Ctx, bookmark: Bookmark): HTMLElement {
+  return h(
+    "li",
+    { class: "tree-node" },
+    h(
+      "div",
+      { class: "tree-row" },
+      h("span", { class: "tree-spacer" }),
+      h("button", {
+        type: "button",
+        class: "tree-link tree-item",
+        testid: "sidebar-bookmark",
+        data: { id: bookmark.id },
+        title: bookmark.title,
+        text: bookmark.title,
+        on: { click: () => ctx.actions.openBookmark(bookmark) },
+      }),
+    ),
+  );
+}
+
 function folderNode(ctx: Ctx, folder: Folder): HTMLElement {
   const { state, actions } = ctx;
   const children = childFolders(state.tree, folder.id);
+  const items = state.tree.bookmarks.filter((bookmark) => bookmark.folder_id === folder.id);
+  const expandable = children.length > 0 || items.length > 0;
   const collapsed = state.collapsed.has(folder.id);
   const selected = state.view.kind === "folder" && state.view.id === folder.id;
   return h(
@@ -34,7 +58,7 @@ function folderNode(ctx: Ctx, folder: Folder): HTMLElement {
     h(
       "div",
       { class: `tree-row${selected ? " active" : ""}` },
-      children.length
+      expandable
         ? h("button", {
             type: "button",
             class: "tree-toggle",
@@ -54,8 +78,13 @@ function folderNode(ctx: Ctx, folder: Folder): HTMLElement {
         on: { click: () => actions.navigate({ kind: "folder", id: folder.id }) },
       }),
     ),
-    children.length && !collapsed
-      ? h("ul", { class: "tree" }, ...children.map((child) => folderNode(ctx, child)))
+    expandable && !collapsed
+      ? h(
+          "ul",
+          { class: "tree" },
+          ...children.map((child) => folderNode(ctx, child)),
+          ...items.map((item) => bookmarkItem(ctx, item)),
+        )
       : null,
   );
 }
@@ -120,6 +149,13 @@ export function renderSidebar(ctx: Ctx): HTMLElement {
                   text: "Unfiled",
                   on: { click: () => actions.navigate({ kind: "folder", id: null }) },
                 }),
+              ),
+              h(
+                "ul",
+                { class: "tree" },
+                ...state.tree.bookmarks
+                  .filter((bookmark) => bookmark.folder_id === null)
+                  .map((item) => bookmarkItem(ctx, item)),
               ),
             )
           : null,

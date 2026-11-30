@@ -227,6 +227,15 @@ h4 {
   padding: 0;
 }
 
+.tree-item {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.tree-item:hover {
+  color: var(--accent-text);
+}
+
 .sidebar-footer {
   margin-top: auto;
   padding-top: 8px;
