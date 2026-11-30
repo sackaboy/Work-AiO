@@ -7,6 +7,44 @@ pub enum BookmarkKind {
     JiraIssue,
     JiraJql,
     ConfluencePage,
+    WebPage,
+}
+
+impl BookmarkKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::JiraIssue => "jira_issue",
+            Self::JiraJql => "jira_jql",
+            Self::ConfluencePage => "confluence_page",
+            Self::WebPage => "web_page",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "jira_issue" => Some(Self::JiraIssue),
+            "jira_jql" => Some(Self::JiraJql),
+            "confluence_page" => Some(Self::ConfluencePage),
+            "web_page" => Some(Self::WebPage),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Folder {
+    pub id: i64,
+    pub name: String,
+    pub parent_id: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Bookmark {
+    pub id: i64,
+    pub folder_id: Option<i64>,
+    pub kind: BookmarkKind,
+    pub title: String,
+    pub target: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]

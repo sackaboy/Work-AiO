@@ -7,8 +7,9 @@ use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{
+    bookmarks::is_http_url,
     credentials::{ConnectionKind, ConnectionProfile},
-    models::{BookmarkKind, SourceScope},
+    models::{Bookmark, BookmarkKind, Folder, SourceScope},
     settings::{NotificationSettings, SettingsInput},
 };
 
@@ -168,12 +169,225 @@ impl Repository {
         Ok(())
     }
 
+    pub fn create_folder(&self, name: &str, parent_id: Option<i64>) -> Result<i64, String> {
+        let name = validate_folder_name(name)?;
+        let connection = self.lock()?;
+        ensure_folder_exists(&connection, parent_id)?;
+        connection
+            .execute(
+                "INSERT INTO bookmark_folders (name, parent_id) VALUES (?1, ?2)",
+                params![name, parent_id],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(connection.last_insert_rowid())
+    }
+
+    pub fn rename_folder(&self, id: i64, name: &str) -> Result<(), String> {
+        let name = validate_folder_name(name)?;
+        let changed = self
+            .lock()?
+            .execute(
+                "UPDATE bookmark_folders SET name = ?1 WHERE id = ?2",
+                params![name, id],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("folder not found".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Moves a folder under `new_parent` (or to the root), refusing any move that
+    /// would put a folder inside itself or one of its descendants.
+    pub fn move_folder(&self, id: i64, new_parent: Option<i64>) -> Result<(), String> {
+        let connection = self.lock()?;
+        ensure_folder_exists(&connection, Some(id))?;
+        ensure_folder_exists(&connection, new_parent)?;
+        let mut cursor = new_parent;
+        while let Some(current) = cursor {
+            if current == id {
+                return Err("a folder cannot be moved into itself or its own subfolder".to_owned());
+            }
+            cursor = connection
+                .query_row(
+                    "SELECT parent_id FROM bookmark_folders WHERE id = ?1",
+                    [current],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        connection
+            .execute(
+                "UPDATE bookmark_folders SET parent_id = ?1 WHERE id = ?2",
+                params![new_parent, id],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Deletes a folder; its subfolders and bookmarks move up to its parent so
+    /// nothing the user saved is silently lost.
+    pub fn delete_folder(&self, id: i64) -> Result<(), String> {
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        let parent: Option<i64> = transaction
+            .query_row(
+                "SELECT parent_id FROM bookmark_folders WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "folder not found".to_owned())?;
+        for sql in [
+            "UPDATE bookmark_folders SET parent_id = ?1 WHERE parent_id = ?2",
+            "UPDATE bookmarks SET folder_id = ?1 WHERE folder_id = ?2",
+        ] {
+            transaction
+                .execute(sql, params![parent, id])
+                .map_err(|error| error.to_string())?;
+        }
+        transaction
+            .execute("DELETE FROM bookmark_folders WHERE id = ?1", [id])
+            .map_err(|error| error.to_string())?;
+        transaction.commit().map_err(|error| error.to_string())
+    }
+
+    pub fn list_folders(&self) -> Result<Vec<Folder>, String> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, name, parent_id FROM bookmark_folders ORDER BY name COLLATE NOCASE, id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(Folder {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    parent_id: row.get(2)?,
+                })
+            })
+            .map_err(|error| error.to_string())?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn list_bookmarks(&self) -> Result<Vec<Bookmark>, String> {
+        let connection = self.lock()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT id, folder_id, kind, title, target FROM bookmarks ORDER BY title COLLATE NOCASE, id",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([], bookmark_from_row)
+            .map_err(|error| error.to_string())?;
+        // Rows with an unknown kind (written by a newer version) are skipped.
+        Ok(rows
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .flatten()
+            .collect())
+    }
+
+    pub fn get_bookmark(&self, id: i64) -> Result<Option<Bookmark>, String> {
+        let connection = self.lock()?;
+        let found = connection
+            .query_row(
+                "SELECT id, folder_id, kind, title, target FROM bookmarks WHERE id = ?1",
+                [id],
+                bookmark_from_row,
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        Ok(found.flatten())
+    }
+
+    pub fn update_bookmark(&self, id: i64, draft: BookmarkDraft) -> Result<(), String> {
+        validate_bookmark(&draft)?;
+        let connection = self.lock()?;
+        ensure_folder_exists(&connection, draft.folder_id)?;
+        let changed = connection
+            .execute(
+                "UPDATE bookmarks SET folder_id = ?1, kind = ?2, title = ?3, target = ?4, updated_at = CURRENT_TIMESTAMP WHERE id = ?5",
+                params![
+                    draft.folder_id,
+                    bookmark_kind(&draft.kind),
+                    draft.title.trim(),
+                    draft.target.trim(),
+                    id
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("bookmark not found".to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn move_bookmark(&self, id: i64, folder_id: Option<i64>) -> Result<(), String> {
+        let connection = self.lock()?;
+        ensure_folder_exists(&connection, folder_id)?;
+        let changed = connection
+            .execute(
+                "UPDATE bookmarks SET folder_id = ?1, updated_at = CURRENT_TIMESTAMP WHERE id = ?2",
+                params![folder_id, id],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("bookmark not found".to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn delete_bookmark(&self, id: i64) -> Result<(), String> {
+        let changed = self
+            .lock()?
+            .execute("DELETE FROM bookmarks WHERE id = ?1", [id])
+            .map_err(|error| error.to_string())?;
+        if changed == 0 {
+            return Err("bookmark not found".to_owned());
+        }
+        Ok(())
+    }
+
+    /// Browser base URL (e.g. `https://jira.example.com`) used to build links,
+    /// kept separate from the MCP endpoint which is not a web address.
+    pub fn set_web_url(&self, kind: ConnectionKind, url: &str) -> Result<(), String> {
+        if !is_http_url(url) {
+            return Err("web URL must be an HTTP(S) URL".to_owned());
+        }
+        self.lock()?
+            .execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES (?1, ?2)",
+                params![
+                    format!("web_url:{}", kind.as_str()),
+                    url.trim().trim_end_matches('/')
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    pub fn web_url(&self, kind: ConnectionKind) -> Result<Option<String>, String> {
+        self.lock()?
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                [format!("web_url:{}", kind.as_str())],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())
+    }
+
     pub fn save_bookmark(&self, draft: BookmarkDraft) -> Result<i64, String> {
         validate_bookmark(&draft)?;
-        let connection = self
-            .connection
-            .lock()
-            .map_err(|_| "database lock poisoned".to_owned())?;
+        let connection = self.lock()?;
+        ensure_folder_exists(&connection, draft.folder_id)?;
         connection
             .execute(
                 "INSERT INTO bookmarks (folder_id, kind, title, target) VALUES (?1, ?2, ?3, ?4)",
@@ -267,31 +481,71 @@ fn validate_bookmark(draft: &BookmarkDraft) -> Result<(), String> {
         BookmarkKind::JiraIssue if !is_issue_key(draft.target.trim()) => {
             Err("Jira issue bookmark must use an issue key".to_owned())
         }
-        BookmarkKind::ConfluencePage
-            if !(draft.target.starts_with("http://") || draft.target.starts_with("https://")) =>
-        {
+        BookmarkKind::ConfluencePage if !is_http_url(&draft.target) => {
             Err("Confluence bookmark must use an HTTP(S) URL".to_owned())
+        }
+        BookmarkKind::WebPage if !is_http_url(&draft.target) => {
+            Err("Web page bookmark must use an HTTP(S) URL".to_owned())
         }
         _ => Ok(()),
     }
+}
+
+fn validate_folder_name(name: &str) -> Result<&str, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("folder name is required".to_owned());
+    }
+    Ok(name)
+}
+
+fn ensure_folder_exists(connection: &Connection, id: Option<i64>) -> Result<(), String> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let exists = connection
+        .query_row("SELECT 1 FROM bookmark_folders WHERE id = ?1", [id], |_| {
+            Ok(())
+        })
+        .optional()
+        .map_err(|error| error.to_string())?
+        .is_some();
+    if exists {
+        Ok(())
+    } else {
+        Err("folder not found".to_owned())
+    }
+}
+
+/// `None` inside the Ok means the stored kind is unknown to this version.
+fn bookmark_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Option<Bookmark>> {
+    let id = row.get(0)?;
+    let folder_id = row.get(1)?;
+    let kind: String = row.get(2)?;
+    let title = row.get(3)?;
+    let target = row.get(4)?;
+    Ok(BookmarkKind::parse(&kind).map(|kind| Bookmark {
+        id,
+        folder_id,
+        kind,
+        title,
+        target,
+    }))
 }
 
 fn is_issue_key(value: &str) -> bool {
     let Some((project, number)) = value.split_once('-') else {
         return false;
     };
-    !project.is_empty()
-        && project
-            .chars()
-            .all(|character| character.is_ascii_uppercase())
+    let mut characters = project.chars();
+    characters
+        .next()
+        .is_some_and(|first| first.is_ascii_uppercase())
+        && characters.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         && !number.is_empty()
         && number.chars().all(|character| character.is_ascii_digit())
 }
 
 fn bookmark_kind(kind: &BookmarkKind) -> &'static str {
-    match kind {
-        BookmarkKind::JiraIssue => "jira_issue",
-        BookmarkKind::JiraJql => "jira_jql",
-        BookmarkKind::ConfluencePage => "confluence_page",
-    }
+    kind.as_str()
 }
