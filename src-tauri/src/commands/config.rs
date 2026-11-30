@@ -1,10 +1,16 @@
+use std::sync::Arc;
+
+use tauri::State;
+
 use crate::{
     credentials::{ConnectionProfile, ConnectionView, CredentialStore, KeychainCredentialStore},
     mcp::client::McpClient,
+    repository::Repository,
 };
 
 #[tauri::command]
 pub fn save_connection(
+    repository: State<'_, Arc<Repository>>,
     profile: ConnectionProfile,
     token: String,
 ) -> Result<ConnectionView, String> {
@@ -15,6 +21,7 @@ pub fn save_connection(
 
     let mut credentials = KeychainCredentialStore::new(&profile.username);
     credentials.save(profile.kind, &token)?;
+    repository.save_profile(&profile)?;
     Ok(profile.view(true))
 }
 

@@ -18,6 +18,38 @@ pub enum EventKind {
     ConfluenceMention,
 }
 
+impl EventKind {
+    pub const ALL: [EventKind; 4] = [
+        EventKind::NewAssignment,
+        EventKind::DelegatedTicketProgress,
+        EventKind::NewComment,
+        EventKind::ConfluenceMention,
+    ];
+}
+
+/// Identifies one data source of one account, so checkpoints never leak
+/// between accounts or endpoints.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct SourceScope {
+    pub account: String,
+    pub endpoint: String,
+    pub source: String,
+}
+
+impl SourceScope {
+    pub fn new(
+        account: impl Into<String>,
+        endpoint: impl Into<String>,
+        source: impl Into<String>,
+    ) -> Self {
+        Self {
+            account: account.into(),
+            endpoint: endpoint.into(),
+            source: source.into(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct DomainEvent {
     pub kind: EventKind,

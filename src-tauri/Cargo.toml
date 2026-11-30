@@ -8,13 +8,14 @@ name = "work_noti"
 path = "src/lib.rs"
 
 [dependencies]
-keyring = { version = "4.2.0", features = ["v1"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+keyring ={ version = "4.2.0", features = ["v1"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 sha2 = "0.10.9"
-tauri = { version = "2.13.0" }
+tauri = { version = "2.13.0", features = [] }
 
 [build-dependencies]
-tauri-build = { version = "2.5.2" }
+tauri-build = { version = "2.5.2", features = [] }
 

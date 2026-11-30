@@ -12,6 +12,21 @@ pub enum ConnectionKind {
 }
 
 impl ConnectionKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Jira => "jira",
+            Self::Confluence => "confluence",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "jira" => Some(Self::Jira),
+            "confluence" => Some(Self::Confluence),
+            _ => None,
+        }
+    }
+
     pub fn service(self) -> &'static str {
         match self {
             Self::Jira => JIRA_SERVICE,
