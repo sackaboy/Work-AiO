@@ -1,0 +1,41 @@
+use crate::{
+    credentials::{ConnectionProfile, ConnectionView, CredentialStore, KeychainCredentialStore},
+    mcp::client::McpClient,
+};
+
+#[tauri::command]
+pub fn save_connection(
+    profile: ConnectionProfile,
+    token: String,
+) -> Result<ConnectionView, String> {
+    validate_profile(&profile)?;
+    if token.trim().is_empty() {
+        return Err("token is required".to_owned());
+    }
+
+    let mut credentials = KeychainCredentialStore::new(&profile.username);
+    credentials.save(profile.kind, &token)?;
+    Ok(profile.view(true))
+}
+
+#[tauri::command]
+pub fn test_connection(profile: ConnectionProfile) -> Result<ConnectionView, String> {
+    validate_profile(&profile)?;
+    let credentials = KeychainCredentialStore::new(&profile.username);
+    let token = credentials
+        .load(profile.kind)?
+        .ok_or_else(|| "no saved credential for this connection".to_owned())?;
+    McpClient::probe(&profile, &token)?;
+    Ok(profile.view(true))
+}
+
+fn validate_profile(profile: &ConnectionProfile) -> Result<(), String> {
+    let endpoint = profile.endpoint.trim();
+    if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+        return Err("endpoint must be an HTTP(S) URL".to_owned());
+    }
+    if profile.username.trim().is_empty() {
+        return Err("username is required".to_owned());
+    }
+    Ok(())
+}
