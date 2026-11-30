@@ -37,6 +37,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .pragma_update(None, "user_version", 2)
             .map_err(db_error)?;
     }
+    if version < 3 {
+        connection
+            .execute_batch(include_str!("../migrations/003_sync.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 3)
+            .map_err(db_error)?;
+    }
     Ok(())
 }
 
@@ -64,7 +72,7 @@ impl Repository {
         })
     }
 
-    fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {
         self.connection
             .lock()
             .map_err(|_| "database lock poisoned".to_owned())

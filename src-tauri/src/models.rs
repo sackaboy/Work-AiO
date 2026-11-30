@@ -57,6 +57,29 @@ pub enum EventKind {
 }
 
 impl EventKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NewAssignment => "new_assignment",
+            Self::DelegatedTicketProgress => "delegated_ticket_progress",
+            Self::NewComment => "new_comment",
+            Self::ConfluenceMention => "confluence_mention",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+
+    /// Notification title for a single event of this kind.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::NewAssignment => "New assignment",
+            Self::DelegatedTicketProgress => "Ticket progress",
+            Self::NewComment => "New comment",
+            Self::ConfluenceMention => "Wiki mention",
+        }
+    }
+
     pub const ALL: [EventKind; 4] = [
         EventKind::NewAssignment,
         EventKind::DelegatedTicketProgress,

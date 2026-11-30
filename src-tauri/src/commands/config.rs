@@ -6,11 +6,13 @@ use crate::{
     credentials::{ConnectionProfile, ConnectionView, CredentialStore, KeychainCredentialStore},
     mcp::client::McpClient,
     repository::Repository,
+    scheduler::Scheduler,
 };
 
 #[tauri::command]
 pub fn save_connection(
     repository: State<'_, Arc<Repository>>,
+    scheduler: State<'_, Arc<Scheduler>>,
     profile: ConnectionProfile,
     token: String,
 ) -> Result<ConnectionView, String> {
@@ -22,6 +24,7 @@ pub fn save_connection(
     let mut credentials = KeychainCredentialStore::new(&profile.username);
     credentials.save(profile.kind, &token)?;
     repository.save_profile(&profile)?;
+    scheduler.trigger();
     Ok(profile.view(true))
 }
 

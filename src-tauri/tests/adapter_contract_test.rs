@@ -352,6 +352,95 @@ fn assignments_since_is_incomplete_when_more_issues_than_the_scan_limit() {
 }
 
 #[test]
+fn assignment_changes_carry_the_issue_summary_for_notifications() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let cutoff = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();
+    let mut tools = FakeTools::new(|name, _| match name {
+        "jql_search" => Ok(json!({"total": 1, "startAt": 0, "issues": [
+            {"key": "A-1", "fields": {"summary": "Fix login", "status": {"name": "To Do"}}}]})),
+        _ => Ok(json!({"changelog": {"total": 1, "histories": [
+            history("h1", "2026-11-30T14:30:00.000+0900", "JIRAUSER1")]}})),
+    });
+
+    let scan = adapter
+        .assignments_since(&mut tools, &me(), cutoff, 10)
+        .unwrap();
+
+    assert_eq!(scan.changes[0].summary, "Fix login");
+}
+
+#[test]
+fn list_delegated_queries_tickets_created_by_me_and_assigned_to_others() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let mut tools = FakeTools::new(|_, _| Ok(search_page()));
+
+    let tickets = adapter.list_delegated(&mut tools, 100).unwrap();
+
+    assert_eq!(tickets.len(), 2);
+    let arguments = tools.calls()[0].1.clone();
+    assert_eq!(
+        arguments["jql_request"],
+        "reporter = currentUser() AND assignee != currentUser() AND updated >= -30d ORDER BY updated DESC"
+    );
+    assert_eq!(arguments["limit"], 100);
+}
+
+#[test]
+fn comments_since_ignores_own_and_older_comments() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let since = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();
+    let mut tools = FakeTools::new(|name, _| match name {
+        "jql_search" => Ok(json!({"total": 1, "startAt": 0, "issues": [
+            {"key": "A-1", "fields": {"summary": "Fix login", "status": {"name": "To Do"}}}]})),
+        "issue_get_comments" => Ok(json!({"total": 3, "comments": [
+            {"id": "1", "author": {"key": "JIRAUSER7", "displayName": "Alex"},
+             "body": "before the cutoff", "created": "2026-11-30T10:00:00.000+0900"},
+            {"id": "2", "author": {"key": "JIRAUSER7", "displayName": "Alex"},
+             "body": "please review", "created": "2026-11-30T12:00:00.000+0900"},
+            {"id": "3", "author": {"key": "JIRAUSER1", "name": "carson", "displayName": "Carson Example"},
+             "body": "my own reply", "created": "2026-11-30T13:00:00.000+0900"}]})),
+        other => panic!("unexpected tool {other}"),
+    });
+
+    let comments = adapter
+        .comments_since(&mut tools, &me(), since, 50)
+        .unwrap();
+
+    assert_eq!(comments.len(), 1);
+    assert_eq!(comments[0].id, "2");
+    assert_eq!(comments[0].issue_key, "A-1");
+    assert_eq!(comments[0].summary, "Fix login");
+    assert_eq!(comments[0].author, "Alex");
+    assert_eq!(comments[0].created_utc, "2026-11-30T03:00:00Z");
+    let jql = tools.calls()[0].1["jql_request"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        jql,
+        "(assignee = currentUser() OR reporter = currentUser()) AND updated >= \"2026/11/29 02:00\" ORDER BY updated DESC"
+    );
+}
+
+#[test]
+fn comments_since_tolerates_issues_without_comments() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let since = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();
+    let mut tools = FakeTools::new(|name, _| match name {
+        "jql_search" => Ok(json!({"total": 1, "issues": [
+            {"key": "A-1", "fields": {"summary": "x", "status": {"name": "To Do"}}}]})),
+        _ => Ok(json!({"startAt": 0, "maxResults": 1048576, "total": 0})),
+    });
+
+    assert!(
+        adapter
+            .comments_since(&mut tools, &me(), since, 50)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
 fn confluence_mentions_query_and_mapping() {
     let adapter = ConfluenceAdapter::from_capabilities(ServerCapabilities {
         readable_tools: vec![tool("cql_search", &["cql", "limit", "start"])],

@@ -36,6 +36,16 @@ pub struct AssignmentChange {
     pub issue_key: String,
     pub assignee_id: String,
     pub assigned_at_utc: String,
+    pub summary: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CommentEntry {
+    pub id: String,
+    pub issue_key: String,
+    pub summary: String,
+    pub author: String,
+    pub created_utc: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -221,6 +231,7 @@ impl JiraAdapter {
                     issue_key: issue_key.to_owned(),
                     assignee_id,
                     assigned_at_utc: format_utc(assigned_at),
+                    summary: String::new(),
                 });
             }
         }
@@ -241,18 +252,22 @@ impl JiraAdapter {
             "assignee CHANGED TO currentUser() AFTER \"{}\" ORDER BY updated DESC",
             (since - Duration::hours(24)).format("%Y/%m/%d %H:%M")
         );
-        let mut keys = Vec::new();
+        let mut issues = Vec::new();
         let mut complete = true;
         let mut start = 0;
         loop {
-            let remaining = max_issues.saturating_sub(keys.len() as u32);
+            let remaining = max_issues.saturating_sub(issues.len() as u32);
             if remaining == 0 {
                 break;
             }
             let page = self.search_jql(tools, &jql, start, remaining.min(SCAN_PAGE_SIZE))?;
-            keys.extend(page.items.into_iter().map(|ticket| ticket.key));
+            issues.extend(
+                page.items
+                    .into_iter()
+                    .map(|ticket| (ticket.key, ticket.summary)),
+            );
             match page.next_start {
-                Some(next) if (keys.len() as u32) < max_issues => start = next,
+                Some(next) if (issues.len() as u32) < max_issues => start = next,
                 Some(_) => {
                     complete = false;
                     break;
@@ -262,16 +277,85 @@ impl JiraAdapter {
         }
 
         let mut changes = Vec::new();
-        for key in keys {
+        for (key, summary) in issues {
             let history = self.assignment_history(tools, &key, user)?;
             complete &= history.complete;
-            for change in history.changes {
+            for mut change in history.changes {
                 if parse_cutoff(&change.assigned_at_utc)? >= since {
+                    change.summary = summary.clone();
                     changes.push(change);
                 }
             }
         }
         Ok(AssignmentScan { changes, complete })
+    }
+
+    /// Tickets I created that are assigned to someone else, touched in the last
+    /// 30 days; used to follow their progress.
+    pub fn list_delegated(
+        &self,
+        tools: &mut impl ReadTools,
+        limit: u32,
+    ) -> Result<Vec<Ticket>, String> {
+        let page = self.search_jql(
+            tools,
+            "reporter = currentUser() AND assignee != currentUser() AND updated >= -30d ORDER BY updated DESC",
+            0,
+            limit,
+        )?;
+        Ok(page.items)
+    }
+
+    /// Comments by other people, created at or after `since`, on tickets I am
+    /// assigned to or reported. One extra call per candidate ticket, so the
+    /// candidate list is bounded by `max_issues`.
+    pub fn comments_since(
+        &self,
+        tools: &mut impl ReadTools,
+        user: &CurrentUser,
+        since: DateTime<Utc>,
+        max_issues: u32,
+    ) -> Result<Vec<CommentEntry>, String> {
+        let jql = format!(
+            "(assignee = currentUser() OR reporter = currentUser()) AND updated >= \"{}\" ORDER BY updated DESC",
+            (since - Duration::hours(24)).format("%Y/%m/%d %H:%M")
+        );
+        let page = self.search_jql(tools, &jql, 0, max_issues)?;
+
+        let mut entries = Vec::new();
+        for ticket in page.items {
+            let result =
+                tools.call_read_tool("issue_get_comments", json!({"issue_key": ticket.key}))?;
+            for comment in result["comments"].as_array().into_iter().flatten() {
+                let (Some(id), Some(created)) = (
+                    comment["id"].as_str(),
+                    comment["created"].as_str().and_then(parse_server_time),
+                ) else {
+                    continue;
+                };
+                let author = &comment["author"];
+                let by_me = ["key", "name", "accountId"].iter().any(|field| {
+                    author[*field]
+                        .as_str()
+                        .is_some_and(|value| user.identifiers.iter().any(|id| id == value))
+                });
+                if by_me || created < since {
+                    continue;
+                }
+                entries.push(CommentEntry {
+                    id: id.to_owned(),
+                    issue_key: ticket.key.clone(),
+                    summary: ticket.summary.clone(),
+                    author: author["displayName"]
+                        .as_str()
+                        .or_else(|| author["name"].as_str())
+                        .unwrap_or("Someone")
+                        .to_owned(),
+                    created_utc: format_utc(created),
+                });
+            }
+        }
+        Ok(entries)
     }
 }
 

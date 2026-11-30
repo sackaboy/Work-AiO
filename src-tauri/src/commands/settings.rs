@@ -6,6 +6,7 @@ use tauri::State;
 use crate::{
     credentials::{CredentialStore, KeychainCredentialStore},
     repository::Repository,
+    scheduler::Scheduler,
     settings::{NotificationSettings, SettingsInput, SettingsView},
 };
 
@@ -18,9 +19,12 @@ pub fn get_settings(repository: State<'_, Arc<Repository>>) -> Result<SettingsVi
 #[tauri::command]
 pub fn save_settings(
     repository: State<'_, Arc<Repository>>,
+    scheduler: State<'_, Arc<Scheduler>>,
     input: SettingsInput,
 ) -> Result<SettingsView, String> {
     let saved = repository.save_settings(input)?;
+    // Apply the new cutoff and interval now instead of at the next tick.
+    scheduler.trigger();
     build_view(&repository, saved, Utc::now())
 }
 
