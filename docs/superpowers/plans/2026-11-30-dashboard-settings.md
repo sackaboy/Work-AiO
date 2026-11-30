@@ -48,9 +48,9 @@ Sidebar trái rộng khoảng 230 px, phía trên là Work Noti và tài khoản
 │   Created by me      │ … dữ liệu Jira thật …                    │
 │   Activity           │                                         │
 │                      ├───────────────────────────────────────────┤
-│ BOOKMARKS        ＋  │ Bookmarks                           ＋ Add│
-│ ▸ Project A          │ Folder / Recent                         │
-│   ▸ Sprint queries   │ Jira issue · JQL · Wiki page             │
+│ BOOKMARKS      ＋ ⚙ │ Bookmarks                           ＋ Add│
+│ ▾ Project A          │ Folder / Recent                         │
+│   Sprint query       │ Jira issue · JQL · Wiki page             │
 │ ▸ Wiki documents     │                                         │
 │                      │                                         │
 │ ⚙ Settings           │                                         │
@@ -60,7 +60,7 @@ Sidebar trái rộng khoảng 230 px, phía trên là Work Noti và tài khoản
 - **Assigned to me:** menu mặc định, hiện tất cả ticket hiện đang giao cho tài khoản Jira đã cấu hình. Mốc notification không giới hạn danh sách này. Có bộ lọc nhanh trạng thái và lựa chọn ẩn ticket đã hoàn tất; mặc định hiện ticket chưa hoàn tất, kèm lựa chọn All.
 - **Created by me:** đề xuất cho cụm “các item được ghi”: hiện ticket do người dùng tạo, có bộ lọc Delegated để xem ticket giao cho người khác.
 - **Activity:** các sự kiện assignment, progress, comment và wiki mention cùng trạng thái đã đọc. Badge số chưa đọc, không giả lập số liệu.
-- **Bookmarks:** tree folder dưới nhóm menu ticket. Trên màn Assigned to me còn có khối bookmark gần đây bên dưới ticket list; chọn folder sẽ mở toàn bộ nội dung folder ở vùng chính.
+- **Bookmarks:** menu dưới nhóm ticket hiển thị hai cấp: cấp 1 là folder hoặc bookmark ở root; mở folder cấp 1 hiển thị các bookmark/folder con ở cấp 2, có thụt lề và icon theo loại. Chọn folder con cấp 2 mở nội dung trong vùng chính, không bung cấp 3 ở sidebar. Trên màn Assigned to me còn có khối bookmark gần đây bên dưới ticket list.
 - Header có tiêu đề, số kết quả thực tế, Refresh và thời điểm đồng bộ gần nhất. Loading, chưa cấu hình, rỗng, offline và lỗi quyền là các trạng thái riêng.
 - Khi chưa kết nối Jira: hiện hướng dẫn ngắn và nút Open Settings; không hiển thị ticket mẫu như dữ liệu thật.
 
@@ -78,7 +78,11 @@ Sidebar trái rộng khoảng 230 px, phía trên là Work Noti và tài khoản
 - Thêm/sửa/di chuyển/xóa bookmark; ba loại: Jira issue, Jira JQL, Confluence page. Cho lưu URL trang web HTTP(S) bất kỳ theo yêu cầu gốc, bằng loại `web_page` riêng.
 - Modal Add bookmark gồm Title, Type, Target và Folder. Tự điền title/key khi thêm từ ticket; lưu JQL từ kết quả truy vấn được giữ nguyên nội dung.
 - Xóa folder có nội dung phải có xác nhận và mô tả rõ: chuyển bookmark/folder con lên folder cha; không âm thầm xóa bookmark con.
-- Đề xuất MVP dùng menu Move to… thay drag-and-drop để giảm công triển khai và vẫn đủ thao tác.
+- Sidebar hiển thị tối đa **2 cấp**; folder cấp 1 có chevron để thu gọn/mở rộng. Click chevron chỉ toggle, click tên folder mở danh sách vùng chính. Lưu trạng thái mở/đóng qua restart. Folder sâu hơn vẫn tồn tại và được quản lý trong màn Bookmarks, không bị xóa hoặc di chuyển chỉ vì giới hạn hiển thị sidebar.
+- Nút bánh răng cạnh tiêu đề Bookmarks mở dialog **Customize bookmark menu**, cũng truy cập được từ Settings → Appearance → Bookmark menu.
+- Dialog hiển thị preview hai cấp và cho sắp thứ tự cả folder lẫn bookmark: kéo thả trong cùng cấp/parent; nút Move up/Move down cho keyboard và người không muốn kéo thả. Folder di chuyển mang theo các mục con; không đổi parent khi reorder. Đổi parent dùng Move to… riêng.
+- Thứ tự root và từng folder được lưu riêng. Save áp dụng toàn bộ thay đổi trong một transaction và cập nhật sidebar ngay; Cancel giữ nguyên thứ tự đã lưu. Khối Recent bookmarks ở dashboard tiếp tục theo lần sử dụng gần nhất, không bị đổi bởi thứ tự menu.
+- Mục mới được thêm vào cuối danh sách cùng parent; mục chuyển folder được nối vào cuối folder đích. Migration giữ thứ tự hiển thị hiện có nếu xác định được; nếu chưa có order thì gán lần đầu ổn định theo ID, không tự sort lại mỗi lần mở app.
 - Bookmark dữ liệu từ phiên trước phải hiện ngay cả khi Jira/Confluence đang offline.
 
 ### 4. Settings và mốc bắt đầu tính thông báo
@@ -151,10 +155,11 @@ Quy tắc mốc thời gian:
 
 **File:** sửa `src-tauri/src/models.rs`, `src-tauri/src/repository.rs`, migration chặng 1; thêm `src-tauri/src/commands/bookmarks.rs`; mở rộng `src-tauri/tests/repository_test.rs`.
 
-**Interface:** `Folder { id, name, parent_id }`, `Bookmark { id, folder_id, kind, title, target }`; commands `list_bookmarks`, `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `save_bookmark`, `move_bookmark`, `delete_bookmark`, `open_bookmark`. `save_bookmark` nhận ID optional để phân biệt thêm/sửa; JQL gọi adapter chặng 2.
+**Interface:** `Folder { id, name, parent_id, sort_order }`, `Bookmark { id, folder_id, kind, title, target, sort_order }`; commands `list_bookmarks`, `create_folder`, `rename_folder`, `move_folder`, `delete_folder`, `save_bookmark`, `move_bookmark`, `delete_bookmark`, `open_bookmark`. `save_bookmark` nhận ID optional để phân biệt thêm/sửa; JQL gọi adapter chặng 2. Thêm `MenuItemRef { kind: folder | bookmark, id }` để ID hai bảng không xung đột; `get_bookmark_menu() -> BookmarkMenuView` trả mixed siblings đúng order; `save_bookmark_menu_order(groups: Vec<MenuSiblingOrder>) -> BookmarkMenuView`, mỗi group gồm `parent_id` nullable và `ordered_items: Vec<MenuItemRef>`.
 
 - [ ] Test CRUD qua reopen SQLite, chặn folder cycle, parent không tồn tại; xóa folder chuyển nội dung lên parent trong transaction; JQL rỗng/URL sai bị chặn. Chạy repository suite xác nhận RED.
 - [ ] Implement commands và validation với parsed HTTP(S) URL, Jira key hợp lệ; `web_page` mở URL bất kỳ hợp lệ bằng opener. Không thực thi shell từ target.
+- [ ] Thêm migration `sort_order` cho folder/bookmark. Reorder xác thực mỗi group chứa đúng tập sibling hiện có, không ID trùng/thiếu/ngoài parent; dữ liệu stale bị từ chối để UI reload. Lưu mọi group trong một transaction; không thay parent. Test mixed folder/bookmark order qua restart, rollback khi một group invalid, thêm/move nối cuối và xóa không đảo thứ tự còn lại.
 - [ ] Run `cargo test --manifest-path src-tauri/Cargo.toml --test repository_test`; yêu cầu PASS. Commit: `feat: manage bookmark folders and saved queries`.
 
 ## Chặng 4 — Mốc thời gian, đồng bộ nền và notification
@@ -172,12 +177,14 @@ Quy tắc mốc thời gian:
 
 ## Chặng 5 — Màn chính và bookmark UI
 
-**File:** sửa `src/App.ts`, `src/main.ts`, `src/styles.css`; thêm `src/api.ts`, `src/types.ts`, `src/components/Sidebar.ts`, `src/components/StatusBanner.ts`, `src/views/TicketsView.ts`, `src/views/BookmarksView.ts`, `src/views/ActivityView.ts`, `src/__tests__/dashboard.test.ts`, `src/__tests__/bookmarks.test.ts`.
+**File:** sửa `src/App.ts`, `src/main.ts`, `src/styles.css`; thêm `src/api.ts`, `src/types.ts`, `src/components/Sidebar.ts`, `src/components/BookmarkMenuConfig.ts`, `src/components/StatusBanner.ts`, `src/views/TicketsView.ts`, `src/views/BookmarksView.ts`, `src/views/ActivityView.ts`, `src/__tests__/dashboard.test.ts`, `src/__tests__/bookmarks.test.ts`, `src/__tests__/bookmark-menu.test.ts`.
 
 **Interface:** `src/api.ts` là nơi duy nhất gọi Tauri; state gồm `activeView`, filter, ticket pages, folders, bookmarks và health. Consume commands chặng 2–4, không nhúng dữ liệu mẫu vào runtime.
 
 - [ ] Viết interaction tests cần thiết: chọn Assigned to me gọi đúng query; click folder đổi nội dung; Add JQL rỗng không submit; search không hiển thị kết quả chưa tải; summary chứa HTML chỉ render thành text.
 - [ ] Implement layout ở wireframe, token màu/spacing thống nhất, table/list, folder tree, bookmark modal và quick detail ticket; giữ bookmark gần đây dưới danh sách ticket ở trang mặc định.
+- [ ] Sidebar render đúng hai cấp; persist expanded folder IDs bằng settings không nhạy cảm. Click folder cấp 2 dẫn sang màn Bookmarks để xem dữ liệu sâu hơn. Kiểm thử folder rỗng, tên dài, collapse/expand và trạng thái chọn item sau reorder.
+- [ ] Implement Customize bookmark menu với draft order riêng; drag handle cùng parent, Move up/Move down, Save/Cancel. Test Save cập nhật root/folder order đúng backend, Cancel không gọi mutation, nhóm stale giữ draft và báo cần reload; focus/keyboard hoạt động, folder mang theo con, chặn drop sang parent khác.
 - [ ] Thêm loading skeleton, empty state có hành động, lỗi retry và badge unread; giữ dữ liệu cache khi lỗi mạng, ghi rõ last successful sync.
 - [ ] Chạy `npm run test -- --run` và `npm run build`; yêu cầu PASS. Kiểm tra trực quan tại 1080×720 và 880×560, keyboard/focus và nội dung dài. Commit: `feat: add professional ticket and bookmark dashboard`.
 
@@ -189,6 +196,7 @@ Quy tắc mốc thời gian:
 
 - [ ] Viết RED tests: chọn Custom và lưu đúng UTC; reopen giữ mốc; Cancel không đổi backend; token đã lưu không quay lại DOM; lỗi validation giữ form; trạng thái Scheduled/degraded hiển thị rõ.
 - [ ] Implement form Connections/Notifications/Sync/System, shortcuts thời gian, timezone label, preview “Assignments from … will be monitored”; hiển thị last sync và cutoff hiện hành sau Save.
+- [ ] Thêm Appearance → Bookmark menu mở cùng dialog Customize bookmark menu như nút bánh răng ở sidebar, dùng chung draft/Save/Cancel và nguồn order để tránh hai cấu hình lệch nhau.
 - [ ] Khi Save cutoff quá khứ, UI báo đang tải lịch sử và số event đã tìm; khi không có history, báo giới hạn đúng quy tắc số 10. Test connection thất bại không xóa credential hoặc settings đang dùng.
 - [ ] Run `npm run test -- --run` và `npm run build`; yêu cầu PASS. Commit: `feat: configure assignment monitoring start time`.
 
@@ -207,6 +215,8 @@ Quy tắc mốc thời gian:
 - [ ] Mở app thấy menu Assigned to me, Created by me, Activity; bookmark tree bên dưới và Settings ở cuối sidebar.
 - [ ] Assigned to me hiện dữ liệu thật của tài khoản cấu hình; default ẩn ticket hoàn tất, có All và phân trang.
 - [ ] Bookmark gần đây hiện dưới ticket list; folder/Jira issue/JQL/wiki/web URL có CRUD và lưu qua restart.
+- [ ] Sidebar hiển thị root + các mục con thành đúng 2 cấp; có chevron và lưu trạng thái mở/đóng; dữ liệu cấp sâu hơn vẫn truy cập được ở vùng chính.
+- [ ] Customize bookmark menu cho đổi thứ tự folder/bookmark ở root và trong folder bằng kéo thả hoặc Move up/Move down; Save áp dụng, Cancel giữ nguyên; restart giữ đúng thứ tự, thao tác reorder không đổi parent hoặc mất mục con.
 - [ ] Settings lưu được ngày + giờ bắt đầu; UI hiển thị timezone, lưu UTC và tải lại đúng sau restart.
 - [ ] Assignment trước mốc không báo; đúng/sau mốc báo theo history timestamp, không dùng issue created time.
 - [ ] Mốc quá khứ tạo Activity và một notification tổng hợp; lùi/tiến mốc không gửi lại những event đã xử lý.
@@ -219,6 +229,8 @@ Quy tắc mốc thời gian:
 
 Triển khai Native trên `main`: chặng 1 → 2 → 3 → 4 → 5 → 6 → 7. Mỗi chặng có kết quả kiểm chứng/commit riêng; không xin duyệt lại giữa các chặng sau khi kế hoạch này được duyệt. Phạm vi hơn 10 file đã được tách theo phần dữ liệu, tích hợp, đồng bộ, UI và bàn giao để tránh sửa đồng loạt không kiểm soát.
 
-Các lựa chọn cần người dùng xem trong lần duyệt này: tên Created by me cho cụm “các item được ghi”; giao diện sáng/indigo; mặc định ticket chưa hoàn tất; mốc chỉ áp dụng New assignment; backfill thành một notification tổng hợp; bookmark URL bất kỳ; Move to… thay kéo thả; đóng cửa sổ tiếp tục chạy qua menu bar.
+Yêu cầu bổ sung đã ghi nhận: bookmark sidebar hiển thị hai cấp và có UI cấu hình thứ tự. Đề xuất chi tiết: cấp 1 là root, cấp 2 là con trực tiếp; dùng Customize bookmark menu với kéo thả/nút lên xuống, Save/Cancel; di chuyển khác parent dùng Move to… riêng.
+
+Các lựa chọn còn đề xuất trong lần duyệt này: tên Created by me cho cụm “các item được ghi”; giao diện sáng/indigo; mặc định ticket chưa hoàn tất; mốc chỉ áp dụng New assignment; backfill thành một notification tổng hợp; bookmark URL bất kỳ; đóng cửa sổ tiếp tục chạy qua menu bar.
 
 Tự kiểm: yêu cầu menu/bookmark/UI nằm ở chặng 3, 5; ngày giờ và semantics cutoff ở chặng 1, 4, 6; phần backend thiếu được xử lý ở chặng 2, 4; năm Review focus có test cụ thể. Kế hoạch này bổ sung và thay thế các bước còn thiếu của kế hoạch cũ trong phạm vi tương ứng, không lặp lại scaffold/Keychain đã có.
