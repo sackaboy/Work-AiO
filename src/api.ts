@@ -47,6 +47,11 @@ export interface Api {
   listActivity(cursor: number | null): Promise<ActivityPage>;
   markActivityRead(ids: number[]): Promise<void>;
   refreshNow(): Promise<SyncSummary>;
+
+  getRunAtLogin(): Promise<boolean>;
+  setRunAtLogin(enabled: boolean): Promise<void>;
+  sendTestNotification(): Promise<void>;
+  openNotificationSettings(): Promise<void>;
 }
 
 export const tauriApi: Api = {
@@ -77,6 +82,11 @@ export const tauriApi: Api = {
   listActivity: (cursor) => invoke("list_activity", { cursor }),
   markActivityRead: (ids) => invoke("mark_activity_read", { ids }),
   refreshNow: () => invoke("refresh_now"),
+
+  getRunAtLogin: () => invoke("get_run_at_login"),
+  setRunAtLogin: (enabled) => invoke("set_run_at_login", { enabled }),
+  sendTestNotification: () => invoke("send_test_notification"),
+  openNotificationSettings: () => invoke("open_notification_settings"),
 };
 
 /** Tauri rejects with a plain string; normalise anything thrown to a message. */

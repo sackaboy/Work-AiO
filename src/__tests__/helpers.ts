@@ -92,6 +92,10 @@ export function fakeApi(overrides: Partial<Api> = {}): Mocked {
     getStatus: async () => ({ last_sync: null, unread: 0 }),
     listActivity: async () => ({ items: [], next_cursor: null }),
     markActivityRead: async () => {},
+    getRunAtLogin: async () => false,
+    setRunAtLogin: async () => {},
+    sendTestNotification: async () => {},
+    openNotificationSettings: async () => {},
     refreshNow: async () => ({
       skipped: false,
       new_events: 0,

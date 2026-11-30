@@ -15,6 +15,7 @@ import { formatRelative } from "./format";
 import type { Bookmark, BookmarkInput, Page, Ticket } from "./types";
 import { renderActivity } from "./views/ActivityView";
 import { renderFolderView, renderRecentBookmarks } from "./views/BookmarksView";
+import { createSettingsView } from "./views/SettingsView";
 import { renderTickets, visibleTickets } from "./views/TicketsView";
 
 const TICKET_VIEWS = new Set<View["kind"]>(["assigned", "created", "jql"]);
@@ -78,6 +79,23 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
   let activitySeq = 0;
 
   const ctx = {} as Ctx;
+  // Kept alive across renders so unsaved edits survive background refreshes.
+  const settingsView = createSettingsView({ api, onChanged: () => void refreshConnection() });
+
+  /** Re-reads what Settings may have changed: who is connected and the link URLs. */
+  async function refreshConnection(): Promise<void> {
+    try {
+      const [settings, urls] = await Promise.all([api.getSettings(), api.getWebUrls()]);
+      const jira = settings.connections.find((connection) => connection.kind === "jira");
+      state.connected = Boolean(jira?.configured);
+      state.username = jira?.username ?? null;
+      state.webUrls = urls;
+    } catch {
+      // Keep the previous values; Settings itself reports its own errors.
+    }
+    await reloadStatus();
+    render();
+  }
 
   // ---------- rendering ----------
 
@@ -152,9 +170,7 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       case "folder":
         return [renderFolderView(ctx, view.id)];
       case "settings":
-        return [
-          h("div", { class: "empty-state" }, h("p", { class: "muted", text: "Settings are loading…" })),
-        ];
+        return [settingsView.element];
       default: {
         if (state.connected === false) return [renderSetupPrompt(ctx)];
         return [
@@ -300,6 +316,7 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       render();
       if (TICKET_VIEWS.has(view.kind)) void loadTickets();
       else if (view.kind === "activity") void loadActivity();
+      else if (view.kind === "settings") void settingsView.load();
     },
     setOpenOnly(openOnly) {
       if (state.openOnly === openOnly) return;

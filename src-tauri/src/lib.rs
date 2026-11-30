@@ -25,7 +25,10 @@ use tauri::{
 };
 
 use crate::{
-    live_sources::LiveSources, notify::TauriNotifier, repository::Repository, scheduler::Scheduler,
+    live_sources::LiveSources,
+    notify::{Notifier, TauriNotifier},
+    repository::Repository,
+    scheduler::Scheduler,
     sync::SyncEngine,
 };
 
@@ -36,6 +39,10 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
         // Closing the window keeps syncing from the menu bar; Quit really exits.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -53,6 +60,10 @@ pub fn run() {
             commands::config::test_connection,
             commands::settings::get_settings,
             commands::settings::save_settings,
+            commands::system::get_run_at_login,
+            commands::system::set_run_at_login,
+            commands::system::send_test_notification,
+            commands::system::open_notification_settings,
             commands::settings::get_web_urls,
             commands::settings::set_web_url,
             commands::tickets::list_assigned_tickets,
@@ -90,8 +101,8 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
     let connection = rusqlite::Connection::open(data_dir.join("work-noti.sqlite"))?;
     let repository = Arc::new(Repository::new(connection)?);
 
-    let notifier = Arc::new(TauriNotifier::new(app.handle().clone()));
-    let engine = Arc::new(SyncEngine::new(repository.clone(), notifier));
+    let notifier: Arc<dyn Notifier> = Arc::new(TauriNotifier::new(app.handle().clone()));
+    let engine = Arc::new(SyncEngine::new(repository.clone(), notifier.clone()));
     let live = Arc::new(Mutex::new(LiveSources::new(repository.clone())));
 
     let interval_source = repository.clone();
@@ -114,6 +125,7 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
     ));
 
     app.manage(repository);
+    app.manage(notifier);
     app.manage(engine);
     app.manage(live);
     app.manage(scheduler);

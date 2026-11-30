@@ -8,6 +8,8 @@ export default defineConfig({
     strictPort: true
   },
   test: {
-    include: ["src/**/*.test.ts"]
+    include: ["src/**/*.test.ts"],
+    // Fixed zone (UTC+07:00, no DST) so local <-> UTC conversions are deterministic.
+    env: { TZ: "Asia/Ho_Chi_Minh" }
   }
 });

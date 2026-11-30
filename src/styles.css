@@ -694,6 +694,89 @@ td.actions .button + .button {
   gap: 8px;
 }
 
+/* ---------- settings ---------- */
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.subcard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius);
+  background: #fafbfc;
+}
+
+.cutoff-row,
+.field-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.field-row .field {
+  flex: 1 1 260px;
+}
+
+.cutoff-row input[type="date"],
+.cutoff-row input[type="time"] {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--surface);
+}
+
+.toggle-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.toggle input {
+  margin-top: 3px;
+}
+
+.status-line {
+  min-height: 1.4em;
+  color: var(--muted);
+}
+
+.status-line.ok {
+  color: #11705a;
+}
+
+.status-line.error {
+  color: var(--danger);
+}
+
+.note {
+  margin: 0;
+}
+
 /* ---------- narrow windows ---------- */
 
 @media (max-width: 1000px) {
