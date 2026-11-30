@@ -21,6 +21,11 @@ use crate::{
 /// Re-scan this far behind the last checkpoint so timestamps that land slightly
 /// out of order are never missed; de-duplication makes the overlap harmless.
 const OVERLAP: i64 = 10;
+/// Bump when the assignment scan starts finding events an older scan missed.
+/// 2: tickets created already assigned to me.
+const SCAN_VERSION: u32 = 2;
+/// A backfill of up to this many assignments is notified one by one; more become one summary.
+const MAX_INDIVIDUAL_BACKFILL: usize = 5;
 
 pub trait JiraSource {
     fn endpoint(&self) -> String;
@@ -136,6 +141,9 @@ impl Output {
 struct Coverage {
     from: String,
     to: String,
+    /// Which scan logic produced this window; an older one is rescanned from the cutoff.
+    #[serde(default)]
+    scan: u32,
 }
 
 impl SyncEngine {
@@ -300,6 +308,7 @@ impl SyncEngine {
             let coverage = Coverage {
                 from: format_utc(covered_from.unwrap_or(run.cutoff)),
                 to: format_utc(run.now),
+                scan: SCAN_VERSION,
             };
             (
                 Some(serde_json::to_string(&coverage).map_err(|error| error.to_string())?),
@@ -531,6 +540,9 @@ impl SyncEngine {
         let Ok(coverage) = serde_json::from_str::<Coverage>(&raw) else {
             return Ok(None);
         };
+        if coverage.scan != SCAN_VERSION {
+            return Ok(None);
+        }
         Ok(parse_cutoff(&coverage.from)
             .ok()
             .zip(parse_cutoff(&coverage.to).ok()))
@@ -563,14 +575,15 @@ impl SyncEngine {
                 fresh.push(item);
             }
         }
-        let notify = if fresh.len() > 1 && output.plan == Plan::SummaryWhenMany {
-            NotifyPlan::Summary {
-                title: format!("{} new assignments", fresh.len()),
-                body: format!("Assigned to you since {}", format_utc(run.cutoff)),
-            }
-        } else {
-            NotifyPlan::Each
-        };
+        let notify =
+            if fresh.len() > MAX_INDIVIDUAL_BACKFILL && output.plan == Plan::SummaryWhenMany {
+                NotifyPlan::Summary {
+                    title: format!("{} new assignments", fresh.len()),
+                    body: format!("Assigned to you since {}", format_utc(run.cutoff)),
+                }
+            } else {
+                NotifyPlan::Each
+            };
         if !fresh.is_empty() || output.checkpoint.is_some() || output.snapshot.is_some() {
             run.new_events += self.repository.commit_section(SectionCommit {
                 scope,

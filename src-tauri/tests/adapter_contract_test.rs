@@ -334,6 +334,102 @@ fn assignments_since_uses_history_time_not_issue_creation_and_includes_the_bound
     );
 }
 
+fn created_issue(key: &str, created: &str, reporter: &str, assignee: &str) -> Value {
+    json!({
+        "key": key,
+        "fields": {
+            "created": created,
+            "reporter": {"key": reporter, "name": reporter},
+            "assignee": {"key": assignee, "name": assignee}
+        },
+        "changelog": {"total": 0, "histories": []}
+    })
+}
+
+#[test]
+fn a_ticket_created_already_assigned_to_me_counts_at_its_creation_time() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let cutoff = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();
+    let mut tools = FakeTools::new(|name, arguments| match name {
+        "jql_search" => {
+            let jql = arguments["jql_request"].as_str().unwrap();
+            if jql.starts_with("assignee CHANGED") {
+                return Ok(json!({"total": 0, "startAt": 0, "issues": []}));
+            }
+            assert!(
+                jql.contains("assignee = currentUser() AND created >="),
+                "{jql}"
+            );
+            Ok(json!({"total": 4, "startAt": 0, "issues": [
+                {"key": "NEW-1", "fields": {"summary": "assigned on creation", "status": {"name": "To Do"}}},
+                {"key": "OLD-2", "fields": {"summary": "created before the cutoff", "status": {"name": "To Do"}}},
+                {"key": "MINE-3", "fields": {"summary": "I created it", "status": {"name": "To Do"}}},
+                {"key": "MOVED-4", "fields": {"summary": "created unassigned", "status": {"name": "To Do"}}}]}))
+        }
+        "get_issue" => Ok(match arguments["issue_key"].as_str().unwrap() {
+            // 13:31 +0900 = 04:31Z, after the 02:00Z cutoff
+            "NEW-1" => created_issue(
+                "NEW-1",
+                "2026-11-30T13:31:36.313+0900",
+                "soomyun",
+                "JIRAUSER1",
+            ),
+            "OLD-2" => created_issue(
+                "OLD-2",
+                "2026-11-30T10:00:00.000+0900",
+                "soomyun",
+                "JIRAUSER1",
+            ),
+            "MINE-3" => created_issue(
+                "MINE-3",
+                "2026-11-30T13:31:36.313+0900",
+                "carson",
+                "JIRAUSER1",
+            ),
+            _ => {
+                let mut issue = created_issue(
+                    "MOVED-4",
+                    "2026-11-30T13:31:36.313+0900",
+                    "soomyun",
+                    "JIRAUSER1",
+                );
+                // first assignee change moved it from nobody to me: not assigned at creation
+                issue["changelog"] = json!({"total": 1, "histories": [{
+                    "id": "h9", "created": "2026-11-30T14:00:00.000+0900",
+                    "items": [{"field": "assignee", "from": null, "to": "JIRAUSER1", "toString": "Carson Example"}]
+                }]});
+                issue
+            }
+        }),
+        other => panic!("unexpected tool {other}"),
+    });
+
+    let scan = adapter
+        .assignments_since(&mut tools, &me(), cutoff, 100)
+        .unwrap();
+
+    let found = scan
+        .changes
+        .iter()
+        .map(|c| {
+            (
+                c.issue_key.as_str(),
+                c.history_id.as_str(),
+                c.assigned_at_utc.as_str(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        found,
+        vec![
+            ("NEW-1", "created-NEW-1", "2026-11-30T04:31:36Z"),
+            ("MOVED-4", "h9", "2026-11-30T05:00:00Z"),
+        ]
+    );
+    assert_eq!(scan.changes[0].summary, "assigned on creation");
+    assert!(scan.complete);
+}
+
 #[test]
 fn assignments_since_is_incomplete_when_more_issues_than_the_scan_limit() {
     let adapter = JiraAdapter::from_capabilities(jira_capabilities());

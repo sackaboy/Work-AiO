@@ -211,7 +211,7 @@ impl JiraAdapter {
             "get_issue",
             json!({
                 "issue_key": issue_key,
-                "fields": "assignee",
+                "fields": "assignee,reporter,created",
                 "expand": "changelog",
                 "strict_fields": true
             }),
@@ -249,10 +249,60 @@ impl JiraAdapter {
                 });
             }
         }
+
+        // A ticket created already assigned to me has no assignee history at all,
+        // so its creation time is the assignment time. My own tickets don't count.
+        let fields = &issue["fields"];
+        if let Some(created_at) = fields["created"].as_str().and_then(parse_server_time)
+            && !is_person(&fields["reporter"], user)
+            && created_assigned_to(histories, &fields["assignee"], user)
+        {
+            changes.push(AssignmentChange {
+                history_id: format!("created-{issue_key}"),
+                issue_key: issue_key.to_owned(),
+                assignee_id: user.identifiers.first().cloned().unwrap_or_default(),
+                assigned_at_utc: format_utc(created_at),
+                summary: String::new(),
+            });
+        }
         Ok(AssignmentHistory { changes, complete })
     }
 
-    /// All assignments to `user` at or after `since`, judged by changelog time.
+    /// Pages through a JQL result up to `max_issues`; clears `complete` when cut short.
+    fn scan_issues(
+        &self,
+        tools: &mut impl ReadTools,
+        jql: &str,
+        max_issues: u32,
+        complete: &mut bool,
+    ) -> Result<Vec<(String, String)>, String> {
+        let mut issues = Vec::new();
+        let mut start = 0;
+        loop {
+            let remaining = max_issues.saturating_sub(issues.len() as u32);
+            if remaining == 0 {
+                break;
+            }
+            let page = self.search_jql(tools, jql, start, remaining.min(SCAN_PAGE_SIZE))?;
+            issues.extend(
+                page.items
+                    .into_iter()
+                    .map(|ticket| (ticket.key, ticket.summary)),
+            );
+            match page.next_start {
+                Some(next) if (issues.len() as u32) < max_issues => start = next,
+                Some(_) => {
+                    *complete = false;
+                    break;
+                }
+                None => break,
+            }
+        }
+        Ok(issues)
+    }
+
+    /// All assignments to `user` at or after `since`, judged by changelog time
+    /// (or creation time for tickets created already assigned to `user`).
     /// The JQL window is widened by a day (server timezone, minute granularity)
     /// and the exact cut is applied here in UTC.
     pub fn assignments_since(
@@ -262,31 +312,25 @@ impl JiraAdapter {
         since: DateTime<Utc>,
         max_issues: u32,
     ) -> Result<AssignmentScan, String> {
-        let jql = format!(
-            "assignee CHANGED TO currentUser() AFTER \"{}\" ORDER BY updated DESC",
-            (since - Duration::hours(24)).format("%Y/%m/%d %H:%M")
-        );
-        let mut issues = Vec::new();
+        let window = (since - Duration::hours(24)).format("%Y/%m/%d %H:%M");
         let mut complete = true;
-        let mut start = 0;
-        loop {
-            let remaining = max_issues.saturating_sub(issues.len() as u32);
-            if remaining == 0 {
-                break;
-            }
-            let page = self.search_jql(tools, &jql, start, remaining.min(SCAN_PAGE_SIZE))?;
-            issues.extend(
-                page.items
-                    .into_iter()
-                    .map(|ticket| (ticket.key, ticket.summary)),
-            );
-            match page.next_start {
-                Some(next) if (issues.len() as u32) < max_issues => start = next,
-                Some(_) => {
-                    complete = false;
-                    break;
-                }
-                None => break,
+        // Reassigned to me, plus tickets created already assigned to me (those have
+        // no assignee history, so `CHANGED` alone would miss them).
+        let mut issues = self.scan_issues(
+            tools,
+            &format!("assignee CHANGED TO currentUser() AFTER \"{window}\" ORDER BY updated DESC"),
+            max_issues,
+            &mut complete,
+        )?;
+        let created = self.scan_issues(
+            tools,
+            &format!("assignee = currentUser() AND created >= \"{window}\" ORDER BY created DESC"),
+            max_issues,
+            &mut complete,
+        )?;
+        for item in created {
+            if !issues.iter().any(|(key, _)| *key == item.0) {
+                issues.push(item);
             }
         }
 
@@ -419,6 +463,42 @@ impl JiraAdapter {
             }
         }
         Ok(entries)
+    }
+}
+
+/// True when a Jira user object (`key` / `name`) is the current user.
+fn is_person(person: &Value, user: &CurrentUser) -> bool {
+    ["key", "name"].iter().any(|field| {
+        person[*field]
+            .as_str()
+            .is_some_and(|id| user.identifiers.iter().any(|mine| mine == id))
+    })
+}
+
+/// Whether the ticket was assigned to `user` from the moment it was created:
+/// either the assignee never changed and is still `user`, or the first change
+/// moved it away from `user`.
+fn created_assigned_to(histories: &[Value], current: &Value, user: &CurrentUser) -> bool {
+    let first = histories
+        .iter()
+        .filter_map(|history| {
+            let at = history["created"].as_str().and_then(parse_server_time)?;
+            let item = history["items"]
+                .as_array()?
+                .iter()
+                .find(|item| item["field"].as_str() == Some("assignee"))?;
+            Some((at, item))
+        })
+        .min_by_key(|(at, _)| *at);
+    match first {
+        None => is_person(current, user),
+        Some((_, item)) => match item["from"].as_str().filter(|from| !from.is_empty()) {
+            Some(from) => user.identifiers.iter().any(|mine| mine == from),
+            None => {
+                !user.display_name.is_empty()
+                    && item["fromString"].as_str() == Some(user.display_name.as_str())
+            }
+        },
     }
 }
 

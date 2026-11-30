@@ -304,7 +304,7 @@ fn reassigning_the_same_ticket_creates_a_second_event_per_history_id() {
 }
 
 #[test]
-fn past_cutoff_backfill_sends_one_summary_notification_but_records_every_event() {
+fn past_cutoff_backfill_notifies_each_assignment() {
     let (repository, notifier, engine) = setup();
     assignments_only(&repository, "2026-11-29T00:00:00Z");
     let jira = FakeJira::new("carson");
@@ -318,12 +318,68 @@ fn past_cutoff_backfill_sends_one_summary_notification_but_records_every_event()
 
     assert_eq!(summary.new_events, 3);
     assert_eq!(repository.list_activity(None, 50).unwrap().items.len(), 3);
+    let mut bodies = sent(&notifier)
+        .into_iter()
+        .map(|notification| notification.body)
+        .collect::<Vec<_>>();
+    bodies.sort();
+    assert_eq!(
+        bodies,
+        vec![
+            "A-1: Summary of A-1",
+            "A-2: Summary of A-2",
+            "A-3: Summary of A-3"
+        ]
+    );
+}
+
+#[test]
+fn a_large_backfill_is_summarised_in_one_notification_but_every_event_is_recorded() {
+    let (repository, notifier, engine) = setup();
+    assignments_only(&repository, "2026-11-29T00:00:00Z");
+    let jira = FakeJira::new("carson");
+    jira.state.lock().unwrap().changes = (1..=6)
+        .map(|n| change(&format!("h{n}"), &format!("A-{n}"), at(1, n, 0)))
+        .collect();
+
+    let summary = engine.run(&mut jira_only(&jira), at(4, 0, 0)).unwrap();
+
+    assert_eq!(summary.new_events, 6);
+    assert_eq!(repository.list_activity(None, 50).unwrap().items.len(), 6);
     let notifications = sent(&notifier);
     assert_eq!(notifications.len(), 1);
     assert!(
-        notifications[0].title.contains('3'),
+        notifications[0].title.contains('6'),
         "{:?}",
         notifications[0]
+    );
+}
+
+#[test]
+fn a_checkpoint_from_an_older_scan_is_rescanned_from_the_cutoff() {
+    let (repository, notifier, engine) = setup();
+    assignments_only(&repository, "2026-11-29T00:00:00Z");
+    // Written by a build that could not see tickets created already assigned to me.
+    repository
+        .set_checkpoint(
+            &SourceScope::new(
+                "carson",
+                "https://jira.example.test/mcp",
+                "jira_assignments",
+            ),
+            r#"{"from":"2026-11-29T00:00:00Z","to":"2026-11-30T03:00:00Z"}"#,
+        )
+        .unwrap();
+    let jira = FakeJira::new("carson");
+    jira.state.lock().unwrap().changes = vec![change("created-A-1", "A-1", at(1, 0, 0))];
+
+    let summary = engine.run(&mut jira_only(&jira), at(4, 0, 0)).unwrap();
+
+    assert_eq!(summary.new_events, 1);
+    assert_eq!(sent(&notifier).len(), 1);
+    assert_eq!(
+        jira.calls_named("assignments_since"),
+        vec!["assignments_since 2026-11-29T00:00:00Z".to_owned()]
     );
 }
 
