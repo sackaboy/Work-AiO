@@ -1,7 +1,45 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" rx="224" fill="#0f1724"/>
-  <rect x="246" y="208" width="532" height="608" rx="92" fill="#24314a" stroke="#8ca8ff" stroke-width="32"/>
-  <path d="M352 470h320M352 570h214" stroke="#eef3ff" stroke-width="48" stroke-linecap="round"/>
-  <circle cx="698" cy="670" r="92" fill="#71e6b8"/>
-  <path d="m658 670 26 27 50-57" fill="none" stroke="#0f1724" stroke-width="27" stroke-linecap="round" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="bg" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#7a6bff"/>
+      <stop offset="0.55" stop-color="#5140e6"/>
+      <stop offset="1" stop-color="#2f22b8"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bell" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dcd7ff"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff8a9b"/>
+      <stop offset="1" stop-color="#ff3d6a"/>
+    </linearGradient>
+    <filter id="tile-shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#150e5e" flood-opacity="0.38"/>
+    </filter>
+    <filter id="bell-shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#1a1070" flood-opacity="0.35"/>
+    </filter>
+    <mask id="cut" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+      <rect width="1024" height="1024" fill="#fff"/>
+      <circle cx="700" cy="336" r="108" fill="#000"/>
+    </mask>
+  </defs>
+
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#bg)" filter="url(#tile-shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="190" fill="url(#gloss)"/>
+
+  <g transform="translate(512 512) scale(1.12) translate(-512 -490)" mask="url(#cut)">
+    <g filter="url(#bell-shadow)">
+      <circle cx="512" cy="236" r="30" fill="url(#bell)"/>
+      <path d="M512 262C402 262 334 344 334 468V556C334 596 318 622 290 648V682H734V648C706 622 690 596 690 556V468C690 344 622 262 512 262Z" fill="url(#bell)"/>
+      <path d="M450 712A62 62 0 0 0 574 712Z" fill="url(#bell)"/>
+    </g>
+  </g>
+
+  <circle cx="723" cy="340" r="84" fill="url(#badge)"/>
+  <ellipse cx="704" cy="316" rx="34" ry="22" fill="#ffffff" fill-opacity="0.28" transform="rotate(-30 704 316)"/>
 </svg>
