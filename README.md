@@ -1,0 +1,108 @@
+# Work Noti
+
+A small macOS menu-bar app that watches Jira and Confluence for you. It lists your
+tickets, keeps bookmarks in folders, and sends a notification when something needs
+your attention. Built with Tauri 2 (Rust) and a TypeScript/Vite frontend. It runs
+locally, needs no Apple Developer account and never changes anything in Jira or
+Confluence: it only reads.
+
+## What you get
+
+- **Assigned to me** – every ticket currently assigned to you (open ones by
+  default, with an *All* switch), with search, status filter, sort, paging and a
+  read-only quick view.
+- **Created by me** and **Activity** – tickets you created, and a feed of events
+  (new assignment, ticket progress, comments, wiki mentions) with unread badges.
+- **Bookmarks** – nested folders holding Jira issues, JQL queries, Confluence
+  pages and any web page. JQL bookmarks run on the Jira server.
+- **Settings** – connections, the date and time from which new assignments are
+  announced, which notification types are on, the check interval and *Run at login*.
+
+## Requirements
+
+- macOS, Node.js (with `npx`), Rust (`cargo`).
+- A Jira and/or Confluence MCP endpoint and a personal token.
+
+The app talks to the servers through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote)
+(pinned to `0.17.2`), started with `npx` on demand. The first start downloads it.
+
+## Develop, test, build
+
+```bash
+npm install
+npm run tauri dev          # run the app with hot reload
+npm run verify             # typecheck + build, frontend tests, Rust fmt + tests, secret scan
+npm run tauri build        # produces the .app bundle
+```
+
+The bundle is written to `src-tauri/target/release/bundle/macos/Work Noti.app`.
+Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Work Noti.app"`.
+Because the app is started by Finder, it looks for `npx` in the usual places
+(Homebrew, nvm, Volta). Set `WORK_NOTI_NPX` to a full path if yours is elsewhere.
+
+## First run
+
+1. Open **Settings → Connections** and enter your username, the MCP endpoint and a token
+   for Jira (and Confluence if you want wiki mentions). Choose **Save connection**, then
+   **Test connection**.
+2. Optionally set the **Link URL** (for example `https://jira.example.com`) so that
+   *Open in Jira* works. It is separate from the MCP endpoint.
+3. Choose when new-assignment notifications should start, then **Save settings**.
+
+### Credentials
+
+Tokens are stored only in the macOS Keychain. They are never written to the SQLite
+database, to logs or to Git, and the interface never shows a saved token again. They
+are handed to `mcp-remote` through environment variables, not command-line arguments.
+
+## Notification start time
+
+*Notify about new assignments from* decides which assignments can notify you:
+
+- The time is entered in your local timezone (shown next to the field), stored as UTC
+  and shown back in local time after a restart.
+- It is compared with **when the assignment happened** in Jira's history, not the
+  ticket's creation or last-updated time. A ticket created last week and assigned to
+  you at 10:00 today counts as a new assignment; one created today but assigned before
+  the start time does not.
+- It only affects *New assignment* notifications. The *Assigned to me* list always
+  shows everything currently assigned to you. Other event types are followed from the
+  moment you turn them on.
+- A start time in the past runs a history lookup right after saving. Everything found
+  is added to Activity and announced with **one** summary notification. Moving the start
+  earlier scans the extra period without repeating events already handled; moving it
+  later keeps Activity but drops unsent older notifications.
+- A start time in the future is *scheduled*: nothing is sent before it.
+
+### Limits of the history lookup
+
+History comes from Jira's changelog via the MCP server. If the server cannot provide it,
+Settings says *Historical assignments unavailable*. The app then only watches for tickets
+that newly appear as assigned to you after the first successful sync, and it does not
+claim to have scanned the past. The first sync of any source only records a starting
+point and never notifies about everything that already exists.
+
+Wiki mentions are found with the Confluence query `mention = "<username>"`; the date used
+is the page's last modification, so editing a page that already mentions you can notify
+again.
+
+## Offline, background and quitting
+
+- Tickets stay on screen if a refresh fails and the error is shown with *Retry*.
+  Bookmarks and Activity are stored locally and always available.
+- The app checks every 5 minutes by default (1–60 in Settings). **Refresh** syncs now.
+- Closing the window hides it; syncing continues from the menu bar (*Open*, *Refresh now*,
+  *Quit*). **Quit** stops the scheduler and the helper processes.
+- *Run at login* is off until you enable it.
+- If a notification cannot be shown (for example macOS permission is denied) the event
+  still appears in Activity. Use **Send test notification** and **Open notification
+  settings** in Settings to check.
+
+## Known limits
+
+- A crash in the instant between macOS showing a notification and the app recording it
+  can show that one notification twice; there is no shared transaction between the two.
+- Search and filters on ticket lists apply to the tickets already loaded; use a JQL
+  bookmark to search the server.
+- Quick view shows the description and the comments the server returns; some servers
+  return less.

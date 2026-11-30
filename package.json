@@ -7,6 +7,7 @@
     "dev": "vite --host 127.0.0.1 --port 1420",
     "build": "tsc --noEmit && vite build",
     "test": "vitest",
+    "verify": "npm run build && vitest run && cargo fmt --manifest-path src-tauri/Cargo.toml --check && cargo test --manifest-path src-tauri/Cargo.toml && bash scripts/verify-no-secrets.sh",
     "tauri": "tauri"
   },
   "devDependencies": {
