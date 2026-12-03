@@ -113,6 +113,15 @@ export function renderDetailPanel(ctx: Ctx): HTMLElement | null {
       h("strong", { text: detail.key }),
       h("button", {
         type: "button",
+        class: "button small",
+        testid: "detail-open-browser",
+        text: "Open in browser",
+        disabled: !ctx.state.webUrls.jira,
+        title: ctx.state.webUrls.jira ? "" : "Set the Jira web URL in Settings to enable this",
+        on: { click: () => ctx.actions.openInJira(detail.key) },
+      }),
+      h("button", {
+        type: "button",
         class: "icon-button",
         testid: "detail-close",
         "aria-label": "Close details",

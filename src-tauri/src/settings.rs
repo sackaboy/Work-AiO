@@ -25,6 +25,25 @@ pub struct SettingsInput {
     pub enabled_types: Vec<EventKind>,
 }
 
+/// Where a ticket or wiki page opens when the user clicks a notification or
+/// an Activity entry.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenTarget {
+    #[default]
+    App,
+    Browser,
+}
+
+impl OpenTarget {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Browser => "browser",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssignmentStatus {

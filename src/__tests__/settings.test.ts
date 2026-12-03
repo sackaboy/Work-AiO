@@ -15,7 +15,7 @@ beforeEach(() => {
 
 async function open(overrides = {}, changed = () => {}) {
   const api = fakeApi(overrides);
-  const view = createSettingsView({ api, onChanged: changed, now: () => NOW });
+  const view = createSettingsView({ api, onChanged: changed, onOpenTargetChanged: () => {}, now: () => NOW });
   host.append(view.element);
   await view.load();
   await flush();

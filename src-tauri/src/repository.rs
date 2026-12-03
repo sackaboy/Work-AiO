@@ -10,7 +10,7 @@ use crate::{
     bookmarks::is_http_url,
     credentials::{ConnectionKind, ConnectionProfile},
     models::{Bookmark, BookmarkKind, Folder, SourceScope},
-    settings::{NotificationSettings, SettingsInput},
+    settings::{NotificationSettings, OpenTarget, SettingsInput},
 };
 
 const SETTINGS_KEY: &str = "notification_settings";
@@ -43,6 +43,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .map_err(db_error)?;
         connection
             .pragma_update(None, "user_version", 3)
+            .map_err(db_error)?;
+    }
+    if version < 4 {
+        connection
+            .execute_batch(include_str!("../migrations/004_notification_target.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 4)
             .map_err(db_error)?;
     }
     Ok(())
@@ -390,6 +398,33 @@ impl Repository {
             )
             .optional()
             .map_err(|error| error.to_string())
+    }
+
+    /// Where tickets and wiki pages open; the app unless the user chose the browser.
+    pub fn open_target(&self) -> Result<OpenTarget, String> {
+        let stored: Option<String> = self
+            .lock()?
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'open_target'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())?;
+        Ok(match stored.as_deref() {
+            Some("browser") => OpenTarget::Browser,
+            _ => OpenTarget::App,
+        })
+    }
+
+    pub fn set_open_target(&self, target: OpenTarget) -> Result<(), String> {
+        self.lock()?
+            .execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('open_target', ?1)",
+                [target.as_str()],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(())
     }
 
     pub fn save_bookmark(&self, draft: BookmarkDraft) -> Result<i64, String> {

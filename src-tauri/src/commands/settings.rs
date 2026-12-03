@@ -8,7 +8,7 @@ use crate::{
     credentials::{ConnectionKind, CredentialStore, KeychainCredentialStore},
     repository::Repository,
     scheduler::Scheduler,
-    settings::{NotificationSettings, SettingsInput, SettingsView},
+    settings::{NotificationSettings, OpenTarget, SettingsInput, SettingsView},
 };
 
 #[tauri::command]
@@ -51,6 +51,19 @@ pub fn set_web_url(
     url: String,
 ) -> Result<(), String> {
     repository.set_web_url(kind, &url)
+}
+
+#[tauri::command]
+pub fn get_open_target(repository: State<'_, Arc<Repository>>) -> Result<OpenTarget, String> {
+    repository.open_target()
+}
+
+#[tauri::command]
+pub fn set_open_target(
+    repository: State<'_, Arc<Repository>>,
+    target: OpenTarget,
+) -> Result<(), String> {
+    repository.set_open_target(target)
 }
 
 fn build_view(

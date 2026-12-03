@@ -45,6 +45,7 @@ function initialState(): State {
     activityError: null,
     appStatus: null,
     webUrls: { jira: null, confluence: null },
+    openTarget: "app",
     refreshing: false,
     syncError: null,
   };
@@ -82,16 +83,28 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
 
   const ctx = {} as Ctx;
   // Kept alive across renders so unsaved edits survive background refreshes.
-  const settingsView = createSettingsView({ api, onChanged: () => void refreshConnection() });
+  const settingsView = createSettingsView({
+    api,
+    onChanged: () => void refreshConnection(),
+    onOpenTargetChanged: (target) => {
+      state.openTarget = target;
+      render();
+    },
+  });
 
   /** Re-reads what Settings may have changed: who is connected and the link URLs. */
   async function refreshConnection(): Promise<void> {
     try {
-      const [settings, urls] = await Promise.all([api.getSettings(), api.getWebUrls()]);
+      const [settings, urls, openTarget] = await Promise.all([
+        api.getSettings(),
+        api.getWebUrls(),
+        api.getOpenTarget(),
+      ]);
       const jira = settings.connections.find((connection) => connection.kind === "jira");
       state.connected = Boolean(jira?.configured);
       state.username = jira?.username ?? null;
       state.webUrls = urls;
+      state.openTarget = openTarget;
     } catch {
       // Keep the previous values; Settings itself reports its own errors.
     }
@@ -402,6 +415,25 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       }
     },
 
+    openActivity(entry) {
+      const isTicket = entry.event.kind !== "confluence_mention";
+      if (state.openTarget === "browser") {
+        void actions.openActivityInBrowser(entry);
+      } else if (isTicket && state.detail?.key !== entry.event.source_id) {
+        void actions.selectTicket(entry.event.source_id);
+      }
+    },
+
+    async openActivityInBrowser(entry) {
+      const { kind, source_id, url } = entry.event;
+      if (url) await actions.openLink(url);
+      else if (kind !== "confluence_mention") await actions.openInJira(source_id);
+      else {
+        state.syncError = "Set the Confluence link URL in Settings to open wiki pages in the browser.";
+        render();
+      }
+    },
+
     addBookmark(prefill) {
       const folderId = state.view.kind === "folder" ? state.view.id : null;
       openBookmarkDialog(dialogHost, state.tree, bookmarkInput(prefill, folderId), saveBookmark);
@@ -519,11 +551,12 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
 
   async function boot(): Promise<void> {
     render();
-    const [settings, status, tree, urls] = await Promise.all([
+    const [settings, status, tree, urls, openTarget] = await Promise.all([
       api.getSettings().catch(() => null),
       api.getStatus().catch(() => null),
       api.listBookmarks().catch(() => state.tree),
       api.getWebUrls().catch(() => state.webUrls),
+      api.getOpenTarget().catch(() => state.openTarget),
     ]);
     const jira = settings?.connections.find((connection) => connection.kind === "jira");
     state.connected = settings ? Boolean(jira?.configured) : true;
@@ -531,9 +564,20 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
     state.appStatus = status;
     state.tree = tree;
     state.webUrls = urls;
+    state.openTarget = openTarget;
     render();
     await loadTickets();
   }
+
+  // A click on a system notification asks the app to show a ticket or Activity.
+  void api
+    .onOpenRequest((request) => {
+      if (request.type === "ticket") {
+        if (state.detail?.key !== request.key) void actions.selectTicket(request.key);
+      }
+      else actions.navigate({ kind: "activity" });
+    })
+    .catch(() => {});
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.detail && !dialogHost.hasChildNodes()) {

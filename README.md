@@ -16,7 +16,11 @@ Confluence: it only reads.
 - **Bookmarks** – nested folders holding Jira issues, JQL queries, Confluence
   pages and any web page. JQL bookmarks run on the Jira server.
 - **Settings** – connections, the date and time from which new assignments are
-  announced, which notification types are on, the check interval and *Run at login*.
+  announced, which notification types are on, the check interval, *Run at login*
+  and where tickets and wiki pages open (in the app or in the browser). The choice
+  applies to clicking a system notification and to Activity entries; every ticket
+  and Activity entry also has an *Open in browser* button. Wiki pages have no
+  in-app reader, so the app setting shows them in Activity.
 
 ## Requirements
 

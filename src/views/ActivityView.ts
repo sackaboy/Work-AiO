@@ -36,12 +36,30 @@ export function renderActivity(ctx: Ctx): HTMLElement {
           h(
             "div",
             { class: "activity-text" },
-            h("div", { class: "activity-title", text: entry.event.title }),
+            // Wiki pages have no in-app reader, so the title is a link only when it opens the browser.
+            state.openTarget === "browser" || entry.event.kind !== "confluence_mention"
+              ? h("button", {
+                  type: "button",
+                  class: "link-button activity-title",
+                  testid: "activity-open",
+                  data: { id: entry.id },
+                  text: entry.event.title,
+                  on: { click: () => actions.openActivity(entry) },
+                })
+              : h("div", { class: "activity-title", text: entry.event.title }),
             h("div", {
               class: "muted small",
               text: `${KIND_LABELS[entry.event.kind]} · ${formatRelative(entry.event.occurred_at)}`,
             }),
           ),
+          h("button", {
+            type: "button",
+            class: "button small",
+            testid: "activity-open-browser",
+            data: { id: entry.id },
+            text: "Open in browser",
+            on: { click: () => actions.openActivityInBrowser(entry) },
+          }),
         ),
       ),
     ),

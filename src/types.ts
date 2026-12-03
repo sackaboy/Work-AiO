@@ -7,6 +7,8 @@ export type EventKind =
   | "new_comment"
   | "confluence_mention";
 export type ConnectionKind = "jira" | "confluence";
+/** Where tickets and wiki pages open from notifications and Activity. */
+export type OpenTarget = "app" | "browser";
 export type BookmarkKind = "jira_issue" | "jira_jql" | "confluence_page" | "web_page";
 
 export interface Ticket {

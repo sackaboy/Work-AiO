@@ -5,6 +5,7 @@ import type {
   BookmarkTree,
   Folder,
   IssueDetail,
+  OpenTarget,
   Ticket,
   WebUrls,
 } from "./types";
@@ -55,6 +56,7 @@ export interface State {
 
   appStatus: AppStatus | null;
   webUrls: WebUrls;
+  openTarget: OpenTarget;
   refreshing: boolean;
   syncError: string | null;
 }
@@ -71,6 +73,9 @@ export interface Actions {
   selectTicket(key: string | null): void;
   openInJira(key: string): void;
   openLink(url: string): void;
+  /** Opens an Activity entry where the user chose: in the app or in the browser. */
+  openActivity(entry: ActivityEntry): void;
+  openActivityInBrowser(entry: ActivityEntry): void;
 
   addBookmark(prefill?: Partial<{ kind: Bookmark["kind"]; title: string; target: string }>): void;
   editBookmark(bookmark: Bookmark): void;

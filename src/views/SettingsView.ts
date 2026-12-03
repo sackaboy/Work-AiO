@@ -2,12 +2,14 @@ import { type Api, errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { isHttpUrl } from "../format";
 import { localParts, localToUtcIso, startOfToday, utcIsoToLocalParts, utcOffsetLabel } from "../time";
-import type { ConnectionKind, EventKind, SettingsView } from "../types";
+import type { ConnectionKind, EventKind, OpenTarget, SettingsView } from "../types";
 
 export interface SettingsDeps {
   api: Api;
   /** Called after anything that changes what the rest of the app should show. */
   onChanged: () => void;
+  /** The "open in" choice is cheap to apply; this avoids a full re-read of connections. */
+  onOpenTargetChanged: (target: OpenTarget) => void;
   now?: () => Date;
 }
 
@@ -55,6 +57,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
     confluence: blankConnection("confluence", "Confluence"),
   };
   let runAtLogin = false;
+  let openTarget: OpenTarget = "app";
   let loadError: string | null = null;
   let formError: string | null = null;
   let historyNote: string | null = null;
@@ -76,13 +79,14 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
 
   async function load(): Promise<void> {
     loadError = null;
-    const [settings, urls, autostart] = await Promise.all([
+    const [settings, urls, autostart, target] = await Promise.all([
       api.getSettings().catch((error) => {
         loadError = errorMessage(error);
         return null;
       }),
       api.getWebUrls().catch(() => ({ jira: null, confluence: null })),
       api.getRunAtLogin().catch(() => false),
+      api.getOpenTarget().catch(() => "app" as OpenTarget),
     ]);
     if (settings) {
       saved = settings;
@@ -101,6 +105,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
       }
     }
     runAtLogin = autostart;
+    openTarget = target;
     draw();
   }
 
@@ -254,6 +259,20 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
       systemMessage = { text: enabled ? "Work Noti will start when you log in." : "Run at login is off.", tone: "ok" };
     } catch (error) {
       runAtLogin = !enabled;
+      systemMessage = { text: errorMessage(error), tone: "error" };
+    }
+    draw();
+  }
+
+  async function chooseOpenTarget(target: OpenTarget): Promise<void> {
+    const previous = openTarget;
+    openTarget = target;
+    try {
+      await api.setOpenTarget(target);
+      systemMessage = { text: target === "app" ? "Tickets open in Work Noti." : "Tickets and wiki pages open in the browser.", tone: "ok" };
+      deps.onOpenTargetChanged(target);
+    } catch (error) {
+      openTarget = previous;
       systemMessage = { text: errorMessage(error), tone: "error" };
     }
     draw();
@@ -437,6 +456,25 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
         { class: "row-actions" },
         h("button", { type: "button", class: "button", testid: "test-notification", text: "Send test notification", on: { click: () => void systemAction(() => api.sendTestNotification(), "Test notification sent.") } }),
         h("button", { type: "button", class: "button", testid: "open-notification-settings", text: "Open notification settings", on: { click: () => void systemAction(() => api.openNotificationSettings(), "Opened System Settings.") } }),
+      ),
+      h(
+        "fieldset",
+        { class: "open-target" },
+        h("legend", { text: "Open tickets and wiki pages from notifications and Activity in" }),
+        ...(["app", "browser"] as const).map((target) =>
+          h(
+            "label",
+            { class: "toggle" },
+            h("input", {
+              type: "radio",
+              name: "open-target",
+              testid: `open-target-${target}`,
+              checked: openTarget === target,
+              on: { change: () => void chooseOpenTarget(target) },
+            }),
+            h("span", { text: target === "app" ? "Work Noti (wiki pages show in Activity)" : "Browser" }),
+          ),
+        ),
       ),
       systemMessage
         ? h("p", { class: `status-line ${systemMessage.tone}`, role: "status", testid: "system-message", text: systemMessage.text })

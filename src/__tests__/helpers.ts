@@ -67,6 +67,9 @@ export function fakeApi(overrides: Partial<Api> = {}): Mocked {
     testConnection: async (profile) => ({ ...profile, configured: true }),
     getWebUrls: async () => ({ jira: null, confluence: null }),
     setWebUrl: async () => {},
+    getOpenTarget: async () => "app",
+    setOpenTarget: async () => {},
+    onOpenRequest: async () => () => {},
     listAssigned: async () => ({
       items: [ticket("PROJ-1", "Fix login"), ticket("PROJ-2", "Write docs", "In Progress")],
       total: 2,

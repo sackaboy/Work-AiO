@@ -600,8 +600,30 @@ td.actions .button + .button {
   background: var(--accent);
 }
 
+.activity-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-row .button {
+  align-self: flex-start;
+  flex: none;
+}
+
 .activity-title {
   font-weight: 600;
+  text-align: left;
+}
+
+.open-target {
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+
+.open-target legend {
+  margin-bottom: 6px;
+  padding: 0;
 }
 
 /* ---------- detail panel ---------- */

@@ -617,6 +617,8 @@ impl SyncEngine {
                 title: item.title,
                 body: item.body,
                 url: item.url,
+                kind: Some(item.event_kind),
+                source_id: item.source_id,
             });
             match outcome {
                 Ok(()) => {

@@ -60,6 +60,7 @@ pub struct OutboxItem {
     pub title: String,
     pub body: String,
     pub url: String,
+    pub source_id: String,
 }
 
 pub fn scope_key(scope: &SourceScope) -> String {
@@ -114,17 +115,21 @@ impl Repository {
             }
         }
 
-        let queue =
-            |event_kind: &EventKind, occurred_at: &str, title: &str, body: &str, url: &str| {
-                transaction
+        let queue = |event_kind: &EventKind,
+                     occurred_at: &str,
+                     title: &str,
+                     body: &str,
+                     url: &str,
+                     source_id: &str| {
+            transaction
                 .execute(
-                    "INSERT INTO notification_outbox (event_kind, occurred_at, title, body, url)
-                     VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![event_kind.as_str(), occurred_at, title, body, url],
+                    "INSERT INTO notification_outbox (event_kind, occurred_at, title, body, url, source_id)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![event_kind.as_str(), occurred_at, title, body, url, source_id],
                 )
                 .map(|_| ())
                 .map_err(db_error)
-            };
+        };
         match &commit.notify {
             NotifyPlan::Each => {
                 for event in &recorded {
@@ -134,12 +139,13 @@ impl Repository {
                         event.kind.label(),
                         &event.title,
                         &event.url,
+                        &event.source_id,
                     )?;
                 }
             }
             NotifyPlan::Summary { title, body } => {
                 if let Some(latest) = recorded.iter().max_by_key(|event| &event.occurred_at) {
-                    queue(&latest.kind, &latest.occurred_at, title, body, "")?;
+                    queue(&latest.kind, &latest.occurred_at, title, body, "", "")?;
                 }
             }
             NotifyPlan::None => {}
@@ -191,7 +197,7 @@ impl Repository {
         let connection = self.lock()?;
         let mut statement = connection
             .prepare(
-                "SELECT id, event_kind, occurred_at, title, body, url
+                "SELECT id, event_kind, occurred_at, title, body, url, source_id
                  FROM notification_outbox WHERE state = 'pending' ORDER BY id",
             )
             .map_err(db_error)?;
@@ -204,12 +210,13 @@ impl Repository {
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
                     row.get::<_, String>(5)?,
+                    row.get::<_, String>(6)?,
                 ))
             })
             .map_err(db_error)?;
         let mut items = Vec::new();
         for row in rows {
-            let (id, kind, occurred_at, title, body, url) = row.map_err(db_error)?;
+            let (id, kind, occurred_at, title, body, url, source_id) = row.map_err(db_error)?;
             if let Some(event_kind) = EventKind::parse(&kind) {
                 items.push(OutboxItem {
                     id,
@@ -218,6 +225,7 @@ impl Repository {
                     title,
                     body,
                     url,
+                    source_id,
                 });
             }
         }

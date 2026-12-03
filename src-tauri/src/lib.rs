@@ -19,14 +19,17 @@ use std::{
 
 use chrono::Utc;
 use tauri::{
-    App, AppHandle, Manager, RunEvent, WindowEvent,
+    App, AppHandle, Emitter, Manager, RunEvent, WindowEvent,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
 };
+use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     live_sources::LiveSources,
-    notify::{Notifier, TauriNotifier},
+    models::EventKind,
+    notify::{ClickAction, Notifier, TauriNotifier, click_action},
     repository::Repository,
     scheduler::Scheduler,
     sync::SyncEngine,
@@ -53,6 +56,7 @@ pub fn run() {
         .setup(|app| {
             start_background_sync(app)?;
             build_tray(app)?;
+            handle_notification_clicks(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -66,6 +70,8 @@ pub fn run() {
             commands::system::open_notification_settings,
             commands::settings::get_web_urls,
             commands::settings::set_web_url,
+            commands::settings::get_open_target,
+            commands::settings::set_open_target,
             commands::tickets::list_assigned_tickets,
             commands::tickets::list_created_tickets,
             commands::tickets::run_jql,
@@ -151,6 +157,51 @@ fn build_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+/// A click on a system notification opens the ticket (or Activity) in the app,
+/// or the link in the browser, depending on the user's "open in" setting.
+fn handle_notification_clicks(app: &App) {
+    let handle = app.handle().clone();
+    let _ = app.notification().on_action(move |performed| {
+        if performed.action_id() != "tap" {
+            return;
+        }
+        let Some(notification) = performed.notification() else {
+            return;
+        };
+        let extra = |key: &str| {
+            notification
+                .extra()
+                .get(key)
+                .and_then(|value| value.as_str())
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let target = handle
+            .state::<Arc<Repository>>()
+            .open_target()
+            .unwrap_or_default();
+        let action = click_action(
+            target,
+            EventKind::parse(&extra("kind")),
+            &extra("source_id"),
+            &extra("url"),
+        );
+        match action {
+            ClickAction::OpenBrowser(url) => {
+                let _ = handle.opener().open_url(url, None::<&str>);
+            }
+            ClickAction::ShowTicket(key) => {
+                show_main_window(&handle);
+                let _ = handle.emit("open-ticket", key);
+            }
+            ClickAction::ShowActivity => {
+                show_main_window(&handle);
+                let _ = handle.emit("open-activity", ());
+            }
+        }
+    });
 }
 
 fn show_main_window(app: &AppHandle) {

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 import type {
   ActivityPage,
@@ -10,6 +11,7 @@ import type {
   ConnectionProfile,
   ConnectionView,
   IssueDetail,
+  OpenTarget,
   Page,
   SettingsInput,
   SettingsView,
@@ -17,6 +19,9 @@ import type {
   Ticket,
   WebUrls,
 } from "./types";
+
+/** Sent by the backend when the user clicks a system notification and the app is the target. */
+export type OpenRequest = { type: "ticket"; key: string } | { type: "activity" };
 
 /** Everything the UI may ask of the backend. The only module that touches Tauri. */
 export interface Api {
@@ -26,6 +31,10 @@ export interface Api {
   testConnection(profile: ConnectionProfile): Promise<ConnectionView>;
   getWebUrls(): Promise<WebUrls>;
   setWebUrl(kind: ConnectionKind, url: string): Promise<void>;
+  getOpenTarget(): Promise<OpenTarget>;
+  setOpenTarget(target: OpenTarget): Promise<void>;
+  /** Resolves to an unsubscribe function. */
+  onOpenRequest(handler: (request: OpenRequest) => void): Promise<() => void>;
 
   listAssigned(openOnly: boolean, start: number): Promise<Page<Ticket>>;
   listCreated(start: number): Promise<Page<Ticket>>;
@@ -61,6 +70,15 @@ export const tauriApi: Api = {
   testConnection: (profile) => invoke("test_connection", { profile }),
   getWebUrls: () => invoke("get_web_urls"),
   setWebUrl: (kind, url) => invoke("set_web_url", { kind, url }),
+  getOpenTarget: () => invoke("get_open_target"),
+  setOpenTarget: (target) => invoke("set_open_target", { target }),
+  onOpenRequest: async (handler) => {
+    const stops = await Promise.all([
+      listen<string>("open-ticket", (event) => handler({ type: "ticket", key: event.payload })),
+      listen("open-activity", () => handler({ type: "activity" })),
+    ]);
+    return () => stops.forEach((stop) => stop());
+  },
 
   listAssigned: (openOnly, start) => invoke("list_assigned_tickets", { openOnly, start }),
   listCreated: (start) => invoke("list_created_tickets", { start }),

@@ -36,6 +36,8 @@ pub fn send_test_notification(notifier: tauri::State<'_, Arc<dyn Notifier>>) -> 
         title: "Work Noti".to_owned(),
         body: "Notifications are working.".to_owned(),
         url: String::new(),
+        kind: None,
+        source_id: String::new(),
     })
 }
 
