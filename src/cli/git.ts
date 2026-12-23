@@ -3,6 +3,7 @@ import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { formatDateTime, formatRelative } from "../format";
 import type { Account, Branch, Branches, CliApi, GitAction, PullRequest, Target } from "./api";
+import { createCommitView } from "./commit";
 import type { SidePanel } from "./panel";
 
 const REFRESH_MS = 3000;
@@ -23,7 +24,7 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => void): SidePanel {
   let target: Target | null = null;
   let open = false;
-  let view: "branches" | "pulls" = "branches";
+  let view: "branches" | "pulls" | "commit" = "branches";
   let data: Branches | null = null;
   let pulls: PullRequest[] | null = null;
   let pullsError: string | null = null;
@@ -76,6 +77,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
   const filterRow = h("div", { class: "search-row git-filter" }, filter, newBranch);
   const list = h("div", { class: "side-list", testid: "git-list" });
   const footer = h("div", { class: "git-footer" });
+  const commit = createCommitView(api, (action) => run(action, "Committing…"));
   const element = h(
     "section",
     { class: "side-view git", "aria-label": "Git", testid: "git", hidden: true },
@@ -84,6 +86,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     tabs,
     filterRow,
     list,
+    commit.element,
     footer,
     h("label", { class: "git-account" }, h("span", { text: "Account" }), accountSelect),
   );
@@ -93,9 +96,10 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
 
   // ---------- actions ----------
 
-  async function run(action: GitAction, label: string): Promise<void> {
+  /** Resolves to whether it worked. */
+  async function run(action: GitAction, label: string): Promise<boolean> {
     const current = target;
-    if (busy || !current) return;
+    if (busy || !current) return false;
     busy = label;
     error = null;
     render();
@@ -111,6 +115,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     render();
     onChanged();
     await load();
+    return failure === null;
   }
 
   /** Uncommitted changes go along to another branch, so say so first. */
@@ -299,7 +304,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
         action("pull-refresh", "Refresh", () => void loadPulls()),
       ];
     }
-    if (!data.current) return [];
+    if (view === "commit" || !data.current) return [];
     if (merging) {
       return [h("span", { class: "git-hint", text: `Choose the branch to merge into ${data.current}` }), action("merge-cancel", "Cancel", toggleMerge)];
     }
@@ -338,6 +343,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
           merging = false;
           render();
           if (name === "pulls" && !pulls) void loadPulls();
+          if (name === "commit") void commit.load();
         },
       },
     });
@@ -359,13 +365,21 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     );
     message.replaceChildren(
       busy ? h("span", { class: "spinner", "aria-hidden": "true" }) : "",
-      h("span", { text: busy ?? error ?? readError ?? (data?.merging ? "A merge is not finished. Resolve the conflicts and commit, or abort it." : "") }),
+      h("span", { text: busy ?? error ?? readError ?? (data?.merging ? "A merge is not finished. Resolve the conflicts, then commit under Commit, or abort it." : "") }),
       data?.merging ? action("merge-abort", "Abort merge", () => void run({ type: "abort_merge" }, "Aborting…")) : "",
     );
     const failed = error !== null || readError !== null;
     message.hidden = !busy && !failed && !data?.merging;
     message.classList.toggle("error", !busy && failed);
-    tabs.replaceChildren(sideTab("branches", "Branches"), sideTab("pulls", "Pull Requests"));
+    tabs.replaceChildren(
+      sideTab("branches", "Branches"),
+      sideTab("pulls", "Pull Requests"),
+      sideTab("commit", data?.changed ? `Commit ${data.changed}` : "Commit"),
+    );
+    const committing = usable && view === "commit";
+    commit.element.hidden = !committing;
+    list.hidden = committing;
+    commit.setState({ branch: current, merging: data?.merging === true, busy: busy !== null });
     filterRow.hidden = !usable || view !== "branches";
     newBranch.disabled = busy !== null;
     const note = !target
@@ -398,6 +412,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       readError = null;
       if (!same) render();
       if (view === "pulls" && !pulls && !pullsError && !pullsLoading) void loadPulls();
+      if (view === "commit") void commit.load();
     } catch (thrown) {
       if (mine !== turn) return;
       readError = errorMessage(thrown);
@@ -448,6 +463,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       readError = null;
       merging = false;
       filter.value = "";
+      commit.show(next);
       render();
       void load();
     },

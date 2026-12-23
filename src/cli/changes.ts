@@ -5,7 +5,7 @@ import type { SidePanel } from "./panel";
 
 const REFRESH_MS = 3000;
 
-const STATUS: Record<FileStatus, { letter: string; label: string }> = {
+export const STATUS: Record<FileStatus, { letter: string; label: string }> = {
   modified: { letter: "M", label: "Modified" },
   added: { letter: "A", label: "Added" },
   deleted: { letter: "D", label: "Deleted" },
@@ -15,7 +15,7 @@ const STATUS: Record<FileStatus, { letter: string; label: string }> = {
 };
 
 /** The same path can be listed twice: deleted in the index and untracked on disk. */
-const keyOf = (file: ChangedFile): string => `${file.status}:${file.path}`;
+export const fileKey = (file: ChangedFile): string => `${file.status}:${file.path}`;
 
 function stageLabel(file: ChangedFile): string {
   if (!file.staged) return "";
@@ -46,7 +46,7 @@ export function createChangesPanel(
   function fileRow(file: ChangedFile): HTMLElement {
     const slash = file.path.replace(/\/$/, "").lastIndexOf("/") + 1;
     const { letter, label } = STATUS[file.status];
-    const active = keyOf(file) === selected;
+    const active = fileKey(file) === selected;
     return h(
       "li",
       {},
@@ -56,7 +56,7 @@ export function createChangesPanel(
           type: "button",
           class: `change${active ? " active" : ""}`,
           testid: "change",
-          data: { id: keyOf(file) },
+          data: { id: fileKey(file) },
           "aria-expanded": String(active),
           title: `${file.old_path ? `${file.old_path} → ` : ""}${file.path}\nDouble-click to open the file`,
           on: {
@@ -126,7 +126,7 @@ export function createChangesPanel(
   }
 
   function select(file: ChangedFile): void {
-    selected = keyOf(file) === selected ? null : keyOf(file);
+    selected = fileKey(file) === selected ? null : fileKey(file);
     diff = null;
     diffView.scrollTop = 0;
     renderList();
@@ -142,7 +142,7 @@ export function createChangesPanel(
     try {
       const next = await api.listChanges(current);
       if (mine !== turn) return;
-      const file = next.files.find((item) => keyOf(item) === selected);
+      const file = next.files.find((item) => fileKey(item) === selected);
       const nextDiff = file ? await api.readDiff(current, file.path, file.status) : null;
       if (mine !== turn) return;
       // Only what is different is drawn again: that keeps the scroll position and any click under way.

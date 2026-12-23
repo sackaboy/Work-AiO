@@ -69,8 +69,8 @@ Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu ba
 - **Changes** (right) – files that are not committed yet. Click one to see its
   difference from the last commit, or double-click to open the whole file.
 - **Git** (right) – branches and pull requests (merge requests on GitLab): switch,
-  create, merge, fetch, pull, push, and check out a pull request. Staging and
-  committing stay in the terminal.
+  create, merge, fetch, pull, push, and check out a pull request. *Commit* takes the
+  ticked files as they are on disk; what else is staged stays staged.
 
 The buttons at the top right switch between these three; the active one hides the side.
 

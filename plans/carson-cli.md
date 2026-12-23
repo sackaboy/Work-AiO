@@ -76,7 +76,7 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`, `cliTabs.test.ts`, `cliChanges.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
 
 - `src/cli/input.ts`, `activity.ts`, `agents.ts`, `resize.ts`: phím tắt, nhận biết agent đang chạy, tab Agents, kéo giãn.
-- `src/cli/panel.ts`, `files.ts`, `editor.ts`, `git.ts`: các tab bên phải và trình sửa file.
+- `src/cli/panel.ts`, `files.ts`, `editor.ts`, `git.ts`, `commit.ts`: các tab bên phải và trình sửa file.
 
 **Frontend: file sửa**
 - `package.json`: thêm xterm, addon fit/webgl/unicode11 và font JetBrains Mono.
@@ -117,6 +117,7 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
   - [x] `Cmd+W` đóng tab thay vì ẩn cửa sổ
   - [x] Bấm đúp file để mở tab xem và sửa code, không ghi đè thay đổi của agent
   - [x] Tab Files: cây thư mục đầy đủ
+  - [x] Commit các file được chọn trong tab Git
   - [x] Tab Git: nhánh, merge request, fetch, pull, push, merge; tài khoản lấy từ glab hoặc GitHub Desktop
 
 ## 5. Ý tưởng thêm (có trong ảnh, chưa làm nếu bạn không yêu cầu)
@@ -124,4 +125,4 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - Vòng xoay trạng thái trên tab.
 - Tạo, đổi tên, xoá file trong tab Files.
 - Ô **Search or run** (`⇧⌘P`) và mục **This computer**.
-- Khôi phục tab sau khi mở lại app; stage và commit ngay trong Changes.
+- Khôi phục tab sau khi mở lại app.

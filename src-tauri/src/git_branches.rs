@@ -2,7 +2,7 @@
 //! the user's own git, so its settings and hooks apply.
 
 use std::{
-    io::Read,
+    io::{Read, Write},
     path::Path,
     process::{Command, Output, Stdio},
     sync::{
@@ -15,12 +15,14 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    git_changes::{FileStatus, changed_files, git},
+    git_changes::{ChangedFile, FileStatus, changed_files, git},
     git_host::{Account, Remote},
     spaces::{current_branch, repository_root},
 };
 
 const TIMEOUT: Duration = Duration::from_secs(180);
+/// Before a commit or a push, hooks may run the tests of the project.
+const HOOKS_TIMEOUT: Duration = Duration::from_secs(1800);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Branch {
@@ -70,6 +72,13 @@ pub enum GitAction {
         remote: Option<String>,
     },
     AbortMerge,
+    /// Commits the current content of the chosen files, and of no others.
+    Commit {
+        /// Every change when it is missing.
+        paths: Option<Vec<String>>,
+        summary: String,
+        description: String,
+    },
     /// Gets the branch of a pull request; one from a fork becomes `pr/<number>`.
     CheckoutPull {
         number: u64,
@@ -174,7 +183,7 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             if !published {
                 command.args(["--set-upstream", &main_remote(&root)?, "HEAD"]);
             }
-            run(&mut command)
+            finish(output_with(&mut command, None, HOOKS_TIMEOUT)?)
         }
         GitAction::Switch { name, remote } => {
             check_name(&root, name)?;
@@ -204,6 +213,11 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             };
             explain_conflicts(&root, run(git(&root).args(["merge", "--no-edit", &source])))
         }
+        GitAction::Commit {
+            paths,
+            summary,
+            description,
+        } => commit(&root, paths.as_deref(), summary, description),
         GitAction::AbortMerge => run(git(&root).args(["merge", "--abort"])),
         GitAction::CheckoutPull {
             number,
@@ -235,6 +249,91 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             run(git(&root).args(["switch", "--create", &local, "FETCH_HEAD"]))
         }
     }
+}
+
+/// Like GitHub Desktop, commits whole files. What else is staged stays staged.
+fn commit(
+    root: &Path,
+    paths: Option<&[String]>,
+    summary: &str,
+    description: &str,
+) -> Result<(), String> {
+    if summary.trim().is_empty() {
+        return Err("a summary is required".to_owned());
+    }
+    let merging = is_merging(root);
+    // Read again: the list on screen may be some seconds old.
+    let files: Vec<ChangedFile> = changed_files(root)?
+        .into_iter()
+        // A path that ends with a slash is a repository of its own.
+        .filter(|file| !file.path.ends_with('/'))
+        .filter(|file| merging || paths.is_none_or(|paths| paths.contains(&file.path)))
+        .collect();
+    if files.is_empty() && !merging {
+        return Err("the chosen files have no changes any more".to_owned());
+    }
+    let unresolved: Vec<&str> = files
+        .iter()
+        .filter(|file| file.status == FileStatus::Conflicted && has_markers(&root.join(&file.path)))
+        .map(|file| file.path.as_str())
+        .collect();
+    if !unresolved.is_empty() {
+        return Err(format!(
+            "Still has conflict markers: {}",
+            unresolved.join(", ")
+        ));
+    }
+
+    let add = |chosen: Vec<&ChangedFile>| {
+        if chosen.is_empty() {
+            return Ok(());
+        }
+        let mut command = git(root);
+        command.args([
+            "add",
+            "--all",
+            "--pathspec-from-file=-",
+            "--pathspec-file-nul",
+        ]);
+        finish(output_with(
+            &mut command,
+            Some(path_list(&chosen)),
+            TIMEOUT,
+        )?)
+    };
+    let mut command = git(root);
+    command.args(["commit", "--message", summary]);
+    if !description.trim().is_empty() {
+        command.args(["--message", description]);
+    }
+    if merging {
+        // Git takes a merge only as a whole.
+        add(files.iter().collect())?;
+        return finish(output_with(&mut command, None, HOOKS_TIMEOUT)?);
+    }
+    // Git must know a new file before it can be named in a commit.
+    let new = |file: &&ChangedFile| file.status == FileStatus::Untracked;
+    add(files.iter().filter(new).collect())?;
+    command.args(["--only", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+    let chosen = path_list(&files.iter().collect::<Vec<_>>());
+    finish(output_with(&mut command, Some(chosen), HOOKS_TIMEOUT)?)
+}
+
+/// Marked as literal one by one. A setting for all of git would reach the hooks.
+fn path_list(files: &[&ChangedFile]) -> String {
+    files
+        .iter()
+        .flat_map(|file| file.old_path.iter().chain([&file.path]))
+        .map(|path| format!(":(top,literal){path}\0"))
+        .collect()
+}
+
+fn has_markers(file: &Path) -> bool {
+    std::fs::read(file).is_ok_and(|bytes| {
+        bytes
+            .split(|byte| *byte == b'\n')
+            .any(|line| line.starts_with(b"<<<<<<< ") || line.starts_with(b">>>>>>> "))
+    })
 }
 
 fn remotes(root: &Path) -> Result<Vec<String>, String> {
@@ -329,8 +428,13 @@ fn succeeds(command: &mut Command) -> bool {
 
 fn text(command: &mut Command) -> Result<String, String> {
     let output = output_of(command)?;
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    finish(output).map(|()| text)
+}
+
+fn finish(output: Output) -> Result<(), String> {
     if output.status.success() {
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(())
     } else {
         Err(failure(&output))
     }
@@ -351,6 +455,18 @@ fn failure(output: &Output) -> String {
 
 /// Runs a command to its end, or stops it after `TIMEOUT`.
 pub(crate) fn output_of(command: &mut Command) -> Result<Output, String> {
+    output_with(command, None, TIMEOUT)
+}
+
+/// Like `output_of`, with something to read for the program.
+fn output_with(
+    command: &mut Command,
+    input: Option<String>,
+    timeout: Duration,
+) -> Result<Output, String> {
+    if input.is_some() {
+        command.stdin(Stdio::piped());
+    }
     let mut child = command
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("SSH_ASKPASS_REQUIRE", "never")
@@ -360,6 +476,12 @@ pub(crate) fn output_of(command: &mut Command) -> Result<Output, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // Aside, because the program may print before it has read everything.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(input.as_bytes());
+        });
+    }
     // Read while it runs: a full pipe would stop it.
     let stdout = child.stdout.take().map(Reader::start);
     let stderr = child.stderr.take().map(Reader::start);
@@ -368,10 +490,10 @@ pub(crate) fn output_of(command: &mut Command) -> Result<Output, String> {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             break status;
         }
-        if started.elapsed() > TIMEOUT {
+        if started.elapsed() > timeout {
             let _ = child.kill();
             let _ = child.wait();
-            return Err("the server did not answer in time".to_owned());
+            return Err("git did not finish in time".to_owned());
         }
         std::thread::sleep(Duration::from_millis(5));
     };

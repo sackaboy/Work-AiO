@@ -109,6 +109,8 @@ export type GitAction =
   | { type: "create"; name: string }
   | { type: "merge"; name: string; remote: string | null }
   | { type: "abort_merge" }
+  /** `paths` null means every change. */
+  | { type: "commit"; paths: string[] | null; summary: string; description: string }
   | { type: "checkout_pull"; number: number; branch: string; fork: boolean };
 
 /** Whose sign-in is used on the server. */

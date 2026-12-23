@@ -915,6 +915,51 @@ input {
   font-size: 11px;
 }
 
+.commit-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.commit-heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px 6px;
+  color: var(--muted);
+}
+
+.commit-file {
+  align-items: center;
+}
+
+.commit-form {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.commit-form .space-search {
+  flex: none;
+}
+
+.commit-description {
+  height: auto;
+  padding: 7px 10px;
+  color: inherit;
+  font: inherit;
+  resize: vertical;
+}
+
+.commit-button {
+  justify-content: center;
+}
+
 .git-footer {
   display: flex;
   flex: none;

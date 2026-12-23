@@ -354,3 +354,129 @@ fn runs_hooks_like_a_terminal_does() {
         "a.txt\nUTF-8\n"
     );
 }
+
+fn commit_files(paths: Option<&[&str]>, summary: &str, description: &str) -> GitAction {
+    GitAction::Commit {
+        paths: paths.map(|paths| paths.iter().map(|path| (*path).to_owned()).collect()),
+        summary: summary.to_owned(),
+        description: description.to_owned(),
+    }
+}
+
+#[test]
+fn commits_only_the_chosen_files() {
+    let world = World::new("commit");
+    for file in ["gone.txt", "cũ.txt", "staged.txt", "left.txt"] {
+        world.commit("mine", file, "1\n2\n3\n");
+    }
+    let mine = world.0.join("mine");
+    fs::remove_file(mine.join("gone.txt")).unwrap();
+    world.git("mine", &["mv", "cũ.txt", "tên mới.txt"]);
+    fs::write(mine.join("staged.txt"), "staged by an agent").unwrap();
+    world.git("mine", &["add", "staged.txt"]);
+    fs::write(mine.join("left.txt"), "not chosen").unwrap();
+    // As a pattern this name would also match the next one.
+    fs::write(mine.join("[ab].md"), "x").unwrap();
+    fs::write(mine.join("a.md"), "x").unwrap();
+
+    let chosen = ["gone.txt", "tên mới.txt", "[ab].md", "never-changed.txt"];
+    world
+        .run(commit_files(
+            Some(&chosen),
+            "-m Sửa lỗi",
+            "Dòng một\n\nDòng hai",
+        ))
+        .unwrap();
+
+    let message = world.git("mine", &["log", "-1", "--format=%B"]);
+    assert_eq!(message, "-m Sửa lỗi\n\nDòng một\n\nDòng hai");
+    let list = [
+        "-c",
+        "core.quotePath=false",
+        "show",
+        "--format=",
+        "--name-status",
+        "-M",
+    ];
+    let mut committed: Vec<_> = world
+        .git("mine", &list)
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    committed.sort();
+    assert_eq!(
+        committed,
+        ["A\t[ab].md", "D\tgone.txt", "R100\tcũ.txt\ttên mới.txt"]
+    );
+    let left = world.git("mine", &["status", "--porcelain"]);
+    assert_eq!(left, "M left.txt\nM  staged.txt\n?? a.md");
+
+    world.run(commit_files(None, "Rest", "")).unwrap();
+    assert_eq!(world.read().changed, 0);
+    assert!(
+        world
+            .run(commit_files(Some(&["a.md"]), "Nothing", ""))
+            .is_err()
+    );
+    fs::write(mine.join("a.md"), "y").unwrap();
+    assert!(world.run(commit_files(None, "  ", "")).is_err());
+}
+
+#[test]
+fn commits_a_merge_once_the_conflicts_are_gone() {
+    let world = World::new("commit-merge");
+    world.run(create("clash")).unwrap();
+    world.commit("mine", "a.txt", "clash\n");
+    world.run(switch("main")).unwrap();
+    world.commit("mine", "a.txt", "main\n");
+    world.run(merge("clash")).unwrap_err();
+
+    let error = world.run(commit_files(None, "Merge", "")).unwrap_err();
+    assert!(error.contains("conflict markers: a.txt"), "{error}");
+    assert!(world.read().merging);
+
+    fs::write(world.0.join("mine/a.txt"), "both\n").unwrap();
+    world
+        .run(commit_files(Some(&["a.txt"]), "Merge", ""))
+        .unwrap();
+    let state = world.read();
+    assert!(!state.merging && state.changed == 0);
+    assert_eq!(
+        world
+            .git("mine", &["log", "-1", "--format=%P"])
+            .split(' ')
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn commits_first_and_reports_what_a_hook_says() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new("commit-hook");
+    world.git("", &["init", "-q", "-b", "main", "mine2"]);
+    world.identify("mine2");
+    fs::write(world.0.join("mine2/first.txt"), "1").unwrap();
+    run_action(
+        &world.0.join("mine2"),
+        &commit_files(Some(&["first.txt"]), "First", ""),
+        Account::Automatic,
+    )
+    .unwrap();
+
+    let hook = world.0.join("mine/.git/hooks/pre-commit");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    // Patterns work in hooks, and the hook sees the chosen file only.
+    let script =
+        "#!/bin/sh\necho \"Kiểm tra: $(git diff --cached --name-only -- '*.txt')\" >&2\nexit 1\n";
+    fs::write(&hook, script).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(world.0.join("mine/a.txt"), "x").unwrap();
+    fs::write(world.0.join("mine/b.txt"), "x").unwrap();
+    let error = world
+        .run(commit_files(Some(&["a.txt"]), "Refused", ""))
+        .unwrap_err();
+    assert!(error.contains("Kiểm tra: a.txt"), "{error}");
+    assert_eq!(world.read().changed, 2);
+}
