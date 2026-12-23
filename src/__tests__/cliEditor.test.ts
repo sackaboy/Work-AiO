@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChangedFile, CliApi, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import { createFilePane, keptDrafts, lineSeparatorOf, selectedLines } from "../cli/editor";
+import { createFilePane, keptDrafts, lineSeparatorOf, moveDrafts, selectedLines } from "../cli/editor";
 import { h } from "../dom";
 import { all, byId, click, flush, maybe } from "./helpers";
 
@@ -117,6 +117,26 @@ describe("File editor", () => {
     expect(await pane.isBusy()).toBe(false);
   });
 
+  it("goes on with a file that was renamed, with its unsaved edits", async () => {
+    const { api, disk, pane, insert, save, onTitle, root } = await openEditor("a");
+    insert(1, "b");
+    pane.move("lib/New.txt");
+    expect(onTitle).toHaveBeenLastCalledWith("New.txt ●");
+    expect(root.querySelector(".editor-path")!.textContent).toBe("lib/New.txt");
+    await save();
+    expect(disk.text).toBe("ab");
+    expect(api.writeFile).toHaveBeenLastCalledWith(TARGET, "lib/New.txt", "ab", "a");
+  });
+
+  it("drops unsaved edits when it is read from disk again", async () => {
+    const { disk, pane, view, insert } = await openEditor("a");
+    insert(1, "b");
+    disk.text = "new";
+    await pane.reload();
+    expect(view.state.sliceDoc()).toBe("new");
+    expect(await pane.isBusy()).toBe(false);
+  });
+
   it("says why a file cannot be opened or saved, and keeps the edit", async () => {
     const { api, pane, view, insert, save, root } = await openEditor("a");
     insert(1, "b");
@@ -161,6 +181,13 @@ describe("Edits that were not saved when the app was closed", () => {
     await second.save();
     expect(first.disk.text).toBe("agent");
     expect(byId(second.root, "editor-conflict").hidden).toBe(false);
+  });
+
+  it("move along with a renamed folder of the same project", () => {
+    const draft = (spaceId: number, path: string) => `carson-cli.draft:${JSON.stringify([spaceId, null, path])}`;
+    for (const key of [draft(1, "src/a.ts"), draft(1, "src2/a.ts"), draft(2, "src/a.ts")]) localStorage.setItem(key, "{}");
+    moveDrafts(TARGET, "src", "lib");
+    expect(Object.keys(localStorage).sort()).toEqual([draft(1, "lib/a.ts"), draft(1, "src2/a.ts"), draft(2, "src/a.ts")]);
   });
 
   it("are dropped when the tab is closed or the space was removed", async () => {

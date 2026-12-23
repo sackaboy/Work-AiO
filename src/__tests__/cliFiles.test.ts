@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EditorView } from "@codemirror/view";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CliApi, Folder, Target } from "../cli/api";
+import type { CliApi, Folder, Place, Target } from "../cli/api";
+import { createCliApp } from "../cli/app";
 import { createFilesPanel } from "../cli/files";
-import { all, byId, flush } from "./helpers";
+import { all, byId, click, flush, maybe, type } from "./helpers";
 
 const ONE: Target = { spaceId: 1, project: null };
 const TWO: Target = { spaceId: 2, project: "api" };
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  localStorage.clear();
 });
 
 /** Folders by path; names that end with a slash are folders. */
@@ -129,5 +132,243 @@ describe("Files", () => {
 
     expect(listDirectory).toHaveBeenLastCalledWith(ONE, path);
     expect(names(panel.element)).toEqual(["com.stove.social.coffice", "Application.java"]);
+  });
+});
+
+describe("The opened file in Files", () => {
+  const TREE = { "": ["src/", "a.ts"], src: ["cli/"], "src/cli": ["b.ts"] };
+  const marked = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll<HTMLElement>(".file-row.active"), (row) => row.dataset.id);
+  const scrolled: string[] = [];
+
+  beforeEach(() => {
+    scrolled.length = 0;
+    // There is no layout where the tests run.
+    Element.prototype.scrollIntoView = function (this: HTMLElement) {
+      scrolled.push(this.dataset.id!);
+    };
+  });
+  afterEach(() => Reflect.deleteProperty(Element.prototype, "scrollIntoView"));
+
+  it("is marked and scrolled to, with the folders above it opened", async () => {
+    const { panel, root } = start(TREE);
+    panel.show(ONE);
+    panel.follow("src/cli/b.ts");
+    await flush();
+    expect(names(root)).toEqual(["src", "cli", "b.ts", "a.ts"]);
+    expect(marked(root)).toEqual(["src/cli/b.ts"]);
+    expect(scrolled).toEqual(["src/cli/b.ts"]);
+
+    // The user closes the folder: it stays closed while the same file is open.
+    press(all(root, "tree-folder")[0], 1);
+    panel.follow("src/cli/b.ts");
+    await panel.refresh();
+    expect(names(root)).toEqual(["src", "a.ts"]);
+
+    panel.follow("a.ts");
+    expect(marked(root)).toEqual(["a.ts"]);
+  });
+
+  it("is found once Files is shown", async () => {
+    const { panel, root } = start(TREE);
+    panel.setOpen(false);
+    panel.show(ONE);
+    panel.follow("src/cli/b.ts");
+    await flush();
+    expect(scrolled).toEqual([]);
+    panel.setOpen(true);
+    await flush();
+    expect(marked(root)).toEqual(["src/cli/b.ts"]);
+    expect(scrolled).toEqual(["src/cli/b.ts"]);
+  });
+
+  it("is left alone when that is turned off, also the next time", async () => {
+    const first = start(TREE);
+    const button = byId(first.root, "files-follow");
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+    click(button);
+    first.panel.show(ONE);
+    first.panel.follow("src/cli/b.ts");
+    await flush();
+    expect(names(first.root)).toEqual(["src", "a.ts"]);
+    expect(marked(first.root)).toEqual([]);
+
+    const next = start(TREE);
+    next.panel.show(ONE);
+    next.panel.follow("src/cli/b.ts");
+    await flush();
+    expect(byId(next.root, "files-follow").getAttribute("aria-pressed")).toBe("false");
+    expect(marked(next.root)).toEqual([]);
+    // Turned on again, it goes to the file at once.
+    click(byId(next.root, "files-follow"));
+    await flush();
+    expect(marked(next.root)).toEqual(["src/cli/b.ts"]);
+  });
+});
+
+describe("Right click in Files", () => {
+  let root: HTMLElement;
+  let disk: Map<string, string>;
+  let api: Record<"copyEntry" | "renameEntry" | "deleteEntry" | "revealEntry", ReturnType<typeof vi.fn>>;
+
+  /** A project with `src/a.ts`, `src/b.ts` and `c.ts`; every file holds its first path. */
+  beforeEach(async () => {
+    localStorage.setItem("carson-cli.changes", "files");
+    disk = new Map(["src/a.ts", "src/b.ts", "c.ts"].map((path) => [path, path]));
+    const under = (path: string) => [...disk.keys()].filter((file) => file === path || file.startsWith(`${path}/`));
+    api = {
+      copyEntry: vi.fn(async (from: Place, _to: Target, folder: string) => {
+        const path = `${folder ? `${folder}/` : ""}${from.path.split("/").pop()}`;
+        disk.set(path, disk.get(from.path)!);
+        return path;
+      }),
+      renameEntry: vi.fn(async ({ path }: Place, name: string) => {
+        if (name === "taken") throw "“taken” already exists here";
+        const next = [...path.split("/").slice(0, -1), name].join("/");
+        for (const file of under(path)) {
+          disk.set(next + file.slice(path.length), disk.get(file)!);
+          disk.delete(file);
+        }
+        return next;
+      }),
+      deleteEntry: vi.fn(async ({ path }: Place) => under(path).forEach((file) => disk.delete(file))),
+      revealEntry: vi.fn(async () => {}),
+    };
+    const cliApi = {
+      ...api,
+      listTools: async () => ["shell"],
+      listSpaces: async () => [
+        { id: 1, kind: "project", missing: false, name: "one", path: "~/one", branch: "main", pinned: false, projects: [] },
+      ],
+      listChanges: async () => ({ repository: true, branch: "main", files: [], total: 0 }),
+      listDirectory: async (_target: Target, path: string | null) => {
+        const start = path ? `${path}/` : "";
+        const found = new Map<string, boolean>();
+        for (const file of [...disk.keys()].filter((name) => name.startsWith(start))) {
+          const [name, ...rest] = file.slice(start.length).split("/");
+          found.set(name, rest.length > 0);
+        }
+        return { entries: Array.from(found, ([name, folder]) => ({ name, path: start + name, folder })), total: found.size };
+      },
+      readFile: async (_target: Target, path: string) => {
+        const text = disk.get(path);
+        if (text === undefined) throw "this file no longer exists";
+        return { text, version: text };
+      },
+    } as unknown as CliApi;
+    root = document.createElement("div");
+    document.body.append(root);
+    await createCliApp(root, cliApi).ready;
+    await flush();
+  });
+
+  const row = (path: string) => root.querySelector<HTMLElement>(`.file-row[data-id="${path}"]`)!;
+  const tree = () => Array.from(root.querySelectorAll<HTMLElement>(".file-row"), (item) => item.dataset.id);
+  const tabs = () => all(root, "tab").map((tab) => tab.querySelector(".tab-title")!.textContent);
+  const open = async (path: string) => {
+    press(row(path), 2);
+    await flush();
+  };
+  const choose = async (path: string, item: string) => {
+    row(path).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    click(byId(root, item));
+    await flush();
+  };
+  const edit = () => {
+    const shown = all(root, "editor").find((element) => !element.hidden)!;
+    EditorView.findFromDOM(shown)!.dispatch({ changes: { from: 0, insert: "x" } });
+  };
+  const confirm = async () => {
+    click(byId(root, "confirm-ok"));
+    await flush();
+  };
+  const place = (path: string) => ({ spaceId: 1, project: null, path });
+
+  it("offers Paste only after Copy, and pastes into the folder or next to the file", async () => {
+    row("c.ts").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(Array.from(byId(root, "menu").children, (item) => item.textContent)).toEqual([
+      "Copy", "Rename…", "Delete…", "Reload from Disk", "Reveal in Finder",
+    ]);
+    click(byId(root, "file-copy"));
+
+    await choose("src", "file-paste");
+    expect(api.copyEntry).toHaveBeenLastCalledWith(place("c.ts"), ONE, "src");
+    // The folder is opened to show the copy.
+    expect(tree()).toContain("src/c.ts");
+    expect(row("src/c.ts").classList).toContain("active");
+    await choose("src/a.ts", "file-paste");
+    expect(api.copyEntry).toHaveBeenLastCalledWith(place("c.ts"), ONE, "src");
+    await choose("c.ts", "file-paste");
+    expect(api.copyEntry).toHaveBeenLastCalledWith(place("c.ts"), ONE, "");
+  });
+
+  it("renames a folder and keeps its open files with their edits", async () => {
+    press(row("src"), 1);
+    await flush();
+    await open("src/a.ts");
+    edit();
+    await choose("src", "file-rename");
+    expect(byId<HTMLInputElement>(root, "field-name").value).toBe("src");
+    type(byId(root, "field-name"), "taken");
+    click(byId(root, "dialog-save"));
+    await flush();
+    expect(byId(root, "dialog-error").textContent).toContain("already exists");
+
+    type(byId(root, "field-name"), "lib");
+    click(byId(root, "dialog-save"));
+    await flush();
+    expect(maybe(root, "dialog")).toBeNull();
+    expect(tabs()).toEqual(["a.ts ●"]);
+    expect(root.querySelector(".editor-path")!.textContent).toBe("lib/a.ts");
+    // Opening it again goes to the same tab.
+    await open("lib/a.ts");
+    expect(tabs()).toEqual(["a.ts ●"]);
+  });
+
+  it("asks before it deletes, and closes the tabs of what is gone", async () => {
+    press(row("src"), 1);
+    await flush();
+    await open("src/a.ts");
+    await open("c.ts");
+    await open("src/b.ts");
+    edit();
+    await choose("src", "file-delete");
+    const message = byId(root, "confirm-message").textContent;
+    expect(message).toContain("Move src and everything in it to the Trash?");
+    expect(message).toContain("not saved are lost: src/b.ts.");
+    click(byId(root, "dialog-cancel"));
+    expect(api.deleteEntry).not.toHaveBeenCalled();
+
+    await choose("src", "file-delete");
+    await confirm();
+    expect(api.deleteEntry).toHaveBeenCalledExactlyOnceWith(place("src"));
+    expect(tabs()).toEqual(["c.ts"]);
+    expect(tree()).toEqual(["c.ts"]);
+  });
+
+  it("reads from disk again, and asks first when edits would be lost", async () => {
+    await open("c.ts");
+    disk.set("c.ts", "new");
+    disk.set("d.ts", "");
+    await choose("c.ts", "file-reload");
+    expect(maybe(root, "dialog")).toBeNull();
+    expect(root.querySelector(".cm-content")!.textContent).toBe("new");
+    expect(tree()).toContain("d.ts");
+
+    edit();
+    await choose("c.ts", "file-reload");
+    expect(byId(root, "confirm-message").textContent).toContain("c.ts");
+    expect(tabs()).toEqual(["c.ts ●"]);
+    await confirm();
+    expect(tabs()).toEqual(["c.ts"]);
+    expect(root.querySelector(".cm-content")!.textContent).toBe("new");
+  });
+
+  it("shows it in Finder, or says why not", async () => {
+    await choose("c.ts", "file-reveal");
+    expect(api.revealEntry).toHaveBeenCalledExactlyOnceWith(place("c.ts"));
+    api.revealEntry.mockRejectedValueOnce("this file no longer exists");
+    await choose("c.ts", "file-reveal");
+    expect(byId(root, "notice").textContent).toBe("this file no longer exists");
   });
 });

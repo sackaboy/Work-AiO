@@ -76,6 +76,10 @@ sidebar of the Jira and wiki window.
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an
   agent, changed the file meanwhile, saving asks before it overwrites.
+  The file of the open tab is selected in the tree; `◎` turns that off and on.
+  Right-click a file or folder to copy, paste, rename or delete it, to read it from disk
+  again, or to show it in Finder. Pasting never replaces a file, and *Delete* asks first
+  and moves to the Trash.
 - **Changes** (right) – files that are not committed yet. Click one to see its
   difference from the last commit, or double-click to open the whole file.
 - **Git** (right) – branches and pull requests (merge requests on GitLab): switch,

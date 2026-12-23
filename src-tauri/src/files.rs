@@ -1,7 +1,12 @@
 //! Text files of a project, opened and saved in the editor of Carson CLI.
 
-use std::path::{Path, PathBuf};
+use std::{
+    fs, io,
+    os::unix::fs::{MetadataExt, symlink},
+    path::{Path, PathBuf},
+};
 
+use objc2_foundation::{NSFileManager, NSString, NSURL};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -160,6 +165,134 @@ pub fn write_file(
     // Written in place, which keeps the file's permissions.
     std::fs::write(&file, text).map_err(|error| error.to_string())?;
     Ok(Some(version_of(text.as_bytes())))
+}
+
+/// Copies a file or a folder into `folder` of the project in `to`, and returns the
+/// path there. What is already there stays: the copy gets a name of its own.
+pub fn copy_entry(directory: &Path, path: &str, to: &Path, folder: &str) -> Result<String, String> {
+    let source = locate_entry(directory, path)?;
+    let place = locate(to, folder)?;
+    if !place.is_dir() {
+        return Err("this is not a folder".to_owned());
+    }
+    let is_folder = !source.is_symlink() && source.is_dir();
+    if is_folder && place.starts_with(source.canonicalize().map_err(|error| error.to_string())?) {
+        return Err("a folder cannot be copied into itself".to_owned());
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("this name cannot be read")?;
+    let name = free_name(&place, name, is_folder);
+    copy_all(&source, &place.join(&name))?;
+    path_text(&Path::new(folder).join(name))
+}
+
+/// Gives a file or a folder another name in the same place and returns its new path.
+pub fn rename_entry(directory: &Path, path: &str, name: &str) -> Result<String, String> {
+    let source = locate_entry(directory, path)?;
+    if name.trim().is_empty() || name == "." || name == ".." || name.contains('/') {
+        return Err("this is not a valid name".to_owned());
+    }
+    if name.eq_ignore_ascii_case(".git") {
+        return Err("this name belongs to git".to_owned());
+    }
+    let target = source.with_file_name(name);
+    // Where case does not matter, `a.ts` is already there when it becomes `A.ts`.
+    let same_file = |found: &fs::Metadata| {
+        source
+            .symlink_metadata()
+            .is_ok_and(|old| (old.dev(), old.ino()) == (found.dev(), found.ino()))
+    };
+    if target
+        .symlink_metadata()
+        .is_ok_and(|found| !same_file(&found))
+    {
+        return Err(format!("“{name}” already exists here"));
+    }
+    fs::rename(&source, &target).map_err(|error| error.to_string())?;
+    path_text(&Path::new(path).with_file_name(name))
+}
+
+/// Moves a file or a folder to the Trash and returns where it is there.
+pub fn trash_entry(directory: &Path, path: &str) -> Result<PathBuf, String> {
+    let place = path_text(&locate_entry(directory, path)?)?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&place));
+    let mut trashed = None;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, Some(&mut trashed))
+        .map_err(|error| error.localizedDescription().to_string())?;
+    let trashed = trashed.and_then(|url| url.path());
+    Ok(trashed
+        .map(|path| PathBuf::from(path.to_string()))
+        .unwrap_or_default())
+}
+
+/// Like `locate`, but a link is meant itself and not what it leads to. Never the
+/// top folder.
+pub fn locate_entry(directory: &Path, path: &str) -> Result<PathBuf, String> {
+    let path = Path::new(path);
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err("choose a file or a folder of the project".to_owned());
+    };
+    if name.eq_ignore_ascii_case(".git") {
+        return Err("files of git itself cannot be changed".to_owned());
+    }
+    let place = locate(directory, &path_text(parent)?)?.join(name);
+    place
+        .symlink_metadata()
+        .map_err(|_| "this file no longer exists".to_owned())?;
+    Ok(place)
+}
+
+/// `a.ts`, or else `a copy.ts`, `a copy 2.ts` and so on.
+fn free_name(place: &Path, name: &str, is_folder: bool) -> String {
+    let (stem, extension) = match name.rfind('.') {
+        Some(dot) if dot > 0 && !is_folder => name.split_at(dot),
+        _ => (name, ""),
+    };
+    let mut free = name.to_owned();
+    let mut copies = 0;
+    while place.join(&free).symlink_metadata().is_ok() {
+        copies += 1;
+        free = match copies {
+            1 => format!("{stem} copy{extension}"),
+            _ => format!("{stem} copy {copies}{extension}"),
+        };
+    }
+    free
+}
+
+/// Links are copied as links: what they lead to may be anywhere.
+fn copy_all(from: &Path, to: &Path) -> Result<(), String> {
+    let failed = |error: io::Error| format!("copying stopped at {}: {error}", from.display());
+    let metadata = from.symlink_metadata().map_err(failed)?;
+    if metadata.is_symlink() {
+        let target = fs::read_link(from).map_err(failed)?;
+        return symlink(target, to).map_err(failed);
+    }
+    if metadata.is_dir() {
+        fs::create_dir(to).map_err(failed)?;
+        for entry in fs::read_dir(from).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            copy_all(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        // Last, as the folder may be one that cannot be written to.
+        return fs::set_permissions(to, metadata.permissions()).map_err(failed);
+    }
+    // Reading a pipe would wait forever.
+    if !metadata.is_file() {
+        return Err(format!(
+            "copying stopped at {}: this is not a file",
+            from.display()
+        ));
+    }
+    fs::copy(from, to).map(drop).map_err(failed)
+}
+
+fn path_text(path: &Path) -> Result<String, String> {
+    let text = path.to_str().ok_or("this name cannot be read")?;
+    Ok(text.to_owned())
 }
 
 fn read(file: &Path) -> Result<Vec<u8>, String> {

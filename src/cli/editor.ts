@@ -8,6 +8,7 @@ import { basicSetup } from "codemirror";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import type { CliApi, Target } from "./api";
+import { isWithin } from "./files";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
 import type { TerminalPane } from "./terminal";
@@ -15,6 +16,10 @@ import type { TerminalPane } from "./terminal";
 export interface FilePane extends TerminalPane {
   /** Shows what others wrote to the file, unless there are unsaved edits. */
   refresh(): Promise<void>;
+  /** Shows what is on disk, also when that drops unsaved edits. */
+  reload(): Promise<void>;
+  /** The file has a new name or place. Unsaved edits stay. */
+  move(path: string): void;
   /** Puts the cursor there and scrolls to it, once the file is shown. */
   reveal(line: number, column?: number): void;
 }
@@ -58,6 +63,19 @@ export function keptDrafts(spaceIds: number[]): string[] {
   return paths;
 }
 
+/** Keeps drafts with their files when `from`, a file or a folder, becomes `to`. */
+export function moveDrafts({ spaceId, project }: Target, from: string, to: string): void {
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(DRAFT)) continue;
+    const [space, name, path] = JSON.parse(key.slice(DRAFT.length)) as [number, string | null, string];
+    if (space !== spaceId || name !== project || !isWithin(path, from)) continue;
+    const draft = localStorage.getItem(key)!;
+    // Removed first: both together may be more than there is room for.
+    localStorage.removeItem(key);
+    localStorage.setItem(draftKey({ spaceId, project }, to + path.slice(from.length)), draft);
+  }
+}
+
 /** Windows line ends only when every line has them; otherwise nothing is converted. */
 export function lineSeparatorOf(text: string): string {
   return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
@@ -83,7 +101,7 @@ export function createFilePane(
   /** Returns false to leave it to the system menu. */
   onCodeMenu: (menu: CodeMenu) => boolean = () => false,
 ): FilePane {
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  let name = path.slice(path.lastIndexOf("/") + 1);
   const status = h("span", { class: "editor-status", testid: "editor-status" });
   const saveButton = h("button", {
     type: "button",
@@ -112,11 +130,12 @@ export function createFilePane(
       on: { click: () => void save(true) },
     }),
   );
+  const place = h("span", { class: "editor-path", text: path });
   const body = h("div", { class: "editor-body" });
   const element = h(
     "div",
     { class: "editor-pane", testid: "editor" },
-    h("div", { class: "editor-bar" }, h("span", { class: "editor-path", text: path }), status, saveButton),
+    h("div", { class: "editor-bar" }, place, status, saveButton),
     conflict,
     body,
   );
@@ -130,7 +149,7 @@ export function createFilePane(
   let error: string | null = null;
   let saving = false;
   let disposed = false;
-  const key = draftKey(target, path);
+  let key = draftKey(target, path);
   let draftTimer = 0;
   let pending: { line: number; column: number } | null = null;
 
@@ -309,7 +328,7 @@ export function createFilePane(
 
   async function loadLanguage(): Promise<void> {
     support = (await LanguageDescription.matchFilename(languages, name)?.load()) ?? null;
-    if (support) view?.dispatch({ effects: language.reconfigure(support) });
+    view?.dispatch({ effects: language.reconfigure(support ?? []) });
   }
 
   return {
@@ -331,6 +350,16 @@ export function createFilePane(
     },
     async refresh() {
       if (!isDirty()) await load();
+    },
+    reload: () => load(true),
+    move(next) {
+      path = next;
+      name = path.slice(path.lastIndexOf("/") + 1);
+      key = draftKey(target, path);
+      place.textContent = path;
+      error = null;
+      update();
+      void loadLanguage().catch(() => {});
     },
     dispose() {
       disposed = true;

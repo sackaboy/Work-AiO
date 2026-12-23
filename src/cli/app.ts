@@ -2,10 +2,10 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
-import type { CliApi, Project, Space, SpaceKind, Target, Tool } from "./api";
+import type { CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
-import { type CodeMenu, createFilePane, type FilePane, keptDrafts } from "./editor";
-import { createFilesPanel } from "./files";
+import { type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
+import { createFilesPanel, isWithin, parentOf } from "./files";
 import { createGitPanel } from "./git";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
@@ -17,7 +17,7 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reveal">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal">>;
   /** The file in the editor. */
   path: string | null;
 }
@@ -62,6 +62,8 @@ export function createCliApp(
   let lastTab = 0;
   let side: "spaces" | "agents" = "spaces";
   let agents: AgentView[] = [];
+  /** What Paste in Files copies. */
+  let copied: Place | null = null;
 
   // Stays in the page while the list below is drawn again: replacing it would break typing with an input method.
   const search = h("input", {
@@ -115,7 +117,7 @@ export function createCliApp(
       }
     },
   );
-  const files = createFilesPanel(api, (path) => openFile(path));
+  const files = createFilesPanel(api, (path) => openFile(path), fileMenu);
   const git = createGitPanel(api, host, () => {
     void reload();
     void changes.refresh();
@@ -277,6 +279,7 @@ export function createCliApp(
       ),
     );
     for (const panel of Object.values(rightPanels)) panel.show(selected);
+    files.follow(tab?.path ?? null);
     findByFocusKey(root, focused)?.focus();
     header.replaceChildren(
       h("strong", { testid: "project-name", text: project?.name ?? "Carson CLI" }),
@@ -381,12 +384,129 @@ export function createCliApp(
           path,
           setTitle,
           () => void changes.refresh(),
-          (goal, symbol) => void goTo(goal, path, symbol),
+          // The file may have been renamed since.
+          (goal, symbol) => void goTo(goal, currentTab()?.path ?? path, symbol),
           (menu) => codeMenu(target, menu),
         ),
       );
     }
     if (line) currentTab()?.pane.reveal?.(line, column);
+  }
+
+  /** Open files that are `path` or, when it is a folder, somewhere in it. */
+  const filesIn = (target: Target, path: string): Tab[] =>
+    (groups.get(keyOf(target))?.tabs ?? []).filter((tab) => tab.path !== null && isWithin(tab.path, path));
+
+  async function unsavedIn(target: Target, path: string): Promise<string> {
+    const tabs = filesIn(target, path);
+    const busy = await Promise.all(tabs.map((tab) => tab.pane.isBusy()));
+    return tabs.filter((_, index) => busy[index]).map((tab) => tab.path).join(", ");
+  }
+
+  /** A right click in Files. */
+  function fileMenu(entry: Entry, anchor: HTMLElement, point: { x: number; y: number }): void {
+    const target = selected;
+    if (!target) return;
+    const place: Place = { ...target, path: entry.path };
+    const attempt = (work: () => Promise<void>) => async (): Promise<void> => {
+      error = null;
+      try {
+        await work();
+      } catch (thrown) {
+        error = errorMessage(thrown);
+      }
+      render();
+    };
+    const source = copied;
+    openMenu(
+      host,
+      anchor,
+      [
+        { label: "Copy", testid: "file-copy", run: () => (copied = place) },
+        ...(source
+          ? [
+              {
+                label: `Paste “${source.path.slice(source.path.lastIndexOf("/") + 1)}”`,
+                testid: "file-paste",
+                run: attempt(() => pasteEntry(source, target, entry.folder ? entry.path : parentOf(entry.path))),
+              },
+            ]
+          : []),
+        { label: "Rename…", testid: "file-rename", run: () => renameEntry(place) },
+        { label: "Delete…", testid: "file-delete", run: attempt(() => deleteEntry(place, entry.folder)) },
+        { label: "Reload from Disk", testid: "file-reload", run: attempt(() => reloadEntry(place)) },
+        { label: "Reveal in Finder", testid: "file-reveal", run: attempt(() => api.revealEntry(place)) },
+      ],
+      point,
+    );
+  }
+
+  async function pasteEntry(source: Place, target: Target, folder: string): Promise<void> {
+    try {
+      const path = await api.copyEntry(source, target, folder);
+      if (sameTarget(selected, target)) files.reveal(path);
+    } finally {
+      // Also when only a part was copied.
+      void files.refresh();
+      void changes.refresh();
+    }
+  }
+
+  function renameEntry(place: Place): void {
+    const { path } = place;
+    openNameDialog(host, {
+      title: "Rename",
+      label: "Name",
+      name: path.slice(path.lastIndexOf("/") + 1),
+      submitLabel: "Rename",
+      submit: async (name) => {
+        const next = await api.renameEntry(place, name);
+        moveDrafts(place, path, next);
+        for (const tab of filesIn(place, path)) {
+          tab.path = next + tab.path!.slice(path.length);
+          tab.pane.move?.(tab.path);
+        }
+        render();
+        if (sameTarget(selected, place)) files.reveal(next);
+        void changes.refresh();
+      },
+    });
+  }
+
+  async function deleteEntry(place: Place, folder: boolean): Promise<void> {
+    const unsaved = await unsavedIn(place, place.path);
+    openConfirmDialog(host, {
+      title: folder ? "Delete folder?" : "Delete file?",
+      message:
+        `Move ${place.path}${folder ? " and everything in it" : ""} to the Trash?` +
+        (unsaved ? ` Edits that are not saved are lost: ${unsaved}.` : ""),
+      confirmLabel: "Move to Trash",
+      confirm: async () => {
+        await api.deleteEntry(place);
+        const group = groups.get(keyOf(place));
+        if (group) removeTabs(group, filesIn(place, place.path));
+        void files.refresh();
+        void changes.refresh();
+      },
+    });
+  }
+
+  async function reloadEntry(place: Place): Promise<void> {
+    const reloadAll = async (): Promise<void> => {
+      await Promise.all([
+        files.refresh(),
+        changes.refresh(),
+        ...filesIn(place, place.path).map((tab) => tab.pane.reload?.()),
+      ]);
+    };
+    const unsaved = await unsavedIn(place, place.path);
+    if (!unsaved) return reloadAll();
+    openConfirmDialog(host, {
+      title: "Discard changes?",
+      message: `Edits that are not saved: ${unsaved}. Reloading from disk discards them.`,
+      confirmLabel: "Discard changes",
+      confirm: reloadAll,
+    });
   }
 
   /** Offers selected code to the agents that are open in the project. */

@@ -9,6 +9,13 @@ path = "src/lib.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSError",
+    "NSFileManager",
+    "NSString",
+    "NSURL",
+] }
 portable-pty = "0.9.0"
 regex = "1.13.2"
 rusqlite = { version = "0.43.0", features = ["bundled"] }

@@ -293,6 +293,71 @@ pub fn write_file<R: Runtime>(
     files::write_file(&directory, &path, &text, version.as_deref())
 }
 
+/// Copies `path` of one project into `folder` of another, or of the same.
+#[tauri::command(async)]
+pub fn copy_entry<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    to_space_id: i64,
+    to_project: Option<String>,
+    folder: String,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    let to = repository
+        .space(to_space_id)?
+        .directory(to_project.as_deref())?;
+    files::copy_entry(&directory, &path, &to, &folder)
+}
+
+#[tauri::command(async)]
+pub fn rename_entry<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    name: String,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    files::rename_entry(&directory, &path, &name)
+}
+
+/// Moves it to the Trash, where the user can get it back.
+#[tauri::command(async)]
+pub fn delete_entry<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    files::trash_entry(&directory, &path).map(drop)
+}
+
+/// Shows a file or a folder in Finder.
+#[tauri::command(async)]
+pub fn reveal_entry<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    window
+        .opener()
+        .reveal_item_in_dir(files::locate_entry(&directory, &path)?)
+        .map_err(|error| error.to_string())
+}
+
 /// Reads the user's shell profile, which can take a moment.
 #[tauri::command(async)]
 pub fn list_tools<R: Runtime>(

@@ -604,6 +604,15 @@ input {
   font-weight: 600;
 }
 
+.files-follow {
+  margin: -2px -6px -2px auto;
+}
+
+.files-follow[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--text);
+}
+
 .changes-count {
   color: var(--muted);
   font-weight: 400;

@@ -55,6 +55,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::find_symbol,
             cli::read_file,
             cli::write_file,
+            cli::copy_entry,
+            cli::rename_entry,
+            cli::delete_entry,
+            cli::reveal_entry,
             cli::list_tools,
             cli::open_terminal,
             cli::write_terminal,
@@ -106,6 +110,16 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             "write_file",
             json!({ "spaceId": 1, "path": "a", "text": "" }),
         ),
+        (
+            "copy_entry",
+            json!({ "spaceId": 1, "path": "a", "toSpaceId": 1, "folder": "" }),
+        ),
+        (
+            "rename_entry",
+            json!({ "spaceId": 1, "path": "a", "name": "b" }),
+        ),
+        ("delete_entry", json!({ "spaceId": 1, "path": "a" })),
+        ("reveal_entry", json!({ "spaceId": 1, "path": "a" })),
         (
             "read_diff",
             json!({ "spaceId": 1, "path": "a", "status": "modified" }),
@@ -195,7 +209,16 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         "write_file",
         json!({ "spaceId": id, "project": null, "path": "a.txt", "text": "z", "version": version }),
     );
+    let copied = read(
+        "copy_entry",
+        json!({ "spaceId": id, "project": null, "path": "a.txt", "toSpaceId": id, "toProject": null, "folder": "" }),
+    );
+    let renamed = read(
+        "rename_entry",
+        json!({ "spaceId": id, "project": null, "path": "a copy.txt", "name": "b.txt" }),
+    );
     std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!((copied, renamed), (json!("a copy.txt"), json!("b.txt")));
     assert_eq!(file["text"], "x\n");
     assert!(saved.is_string() && refused.is_null(), "{saved} {refused}");
     assert_eq!(

@@ -71,6 +71,11 @@ export interface Entry {
   folder: boolean;
 }
 
+/** A file or folder of a project. */
+export interface Place extends Target {
+  path: string;
+}
+
 export interface Folder {
   entries: Entry[];
   /** Can be more than `entries` holds. */
@@ -214,6 +219,14 @@ export interface CliApi {
    * Without a version it is overwritten.
    */
   writeFile(target: Target, path: string, text: string, version: string | null): Promise<string | null>;
+  /** Copies a file or folder into a folder, where "" is the top one. Nothing is replaced. Resolves to the new path. */
+  copyEntry(from: Place, to: Target, folder: string): Promise<string>;
+  /** Resolves to the new path. */
+  renameEntry(place: Place, name: string): Promise<string>;
+  /** Moves it to the Trash. */
+  deleteEntry(place: Place): Promise<void>;
+  /** Shows it in Finder. */
+  revealEntry(place: Place): Promise<void>;
 
   searchText(target: Target, query: TextQuery): Promise<{ hits: Hit[]; more: boolean }>;
   /** Methods, functions and fields whose name contains the query. */
@@ -254,6 +267,11 @@ export const tauriCliApi: CliApi = {
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
   writeFile: ({ spaceId, project }, path, text, version) =>
     invoke("write_file", { spaceId, project, path, text, version }),
+  copyEntry: ({ spaceId, project, path }, to, folder) =>
+    invoke("copy_entry", { spaceId, project, path, toSpaceId: to.spaceId, toProject: to.project, folder }),
+  renameEntry: ({ spaceId, project, path }, name) => invoke("rename_entry", { spaceId, project, path, name }),
+  deleteEntry: ({ spaceId, project, path }) => invoke("delete_entry", { spaceId, project, path }),
+  revealEntry: ({ spaceId, project, path }) => invoke("reveal_entry", { spaceId, project, path }),
 
   searchText: ({ spaceId, project }, query) => invoke("search_text", { spaceId, project, query }),
   searchSymbols: ({ spaceId, project }, query) => invoke("search_symbols", { spaceId, project, query }),

@@ -4,7 +4,9 @@ use std::{
     path::PathBuf,
 };
 
-use work_noti::files::{list_directory, read_file, write_file};
+use work_noti::files::{
+    copy_entry, list_directory, locate_entry, read_file, rename_entry, trash_entry, write_file,
+};
 
 /// A folder that holds a project (`repo`) and a file next to it.
 struct TestFolder(PathBuf);
@@ -215,4 +217,130 @@ fn joins_folders_that_hold_only_the_next_one() {
             row("Application.java", &format!("{app}/Application.java")),
         ]
     );
+}
+
+#[test]
+fn copies_next_to_what_is_there_and_never_over_it() {
+    let folder = TestFolder::new("copy");
+    let repo = folder.repo();
+    fs::set_permissions(repo.join(FILE), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(repo.join(".env"), "a").unwrap();
+    let copy = |path: &str, to: &str| copy_entry(&repo, path, &repo, to);
+
+    assert_eq!(copy(FILE, "").unwrap(), "tệp.ts");
+    assert_eq!(copy(FILE, "thư mục").unwrap(), "thư mục/tệp copy.ts");
+    assert_eq!(copy(FILE, "thư mục").unwrap(), "thư mục/tệp copy 2.ts");
+    assert_eq!(copy(".env", "").unwrap(), ".env copy");
+    let copied = repo.join("thư mục/tệp copy.ts");
+    assert_eq!(fs::read_to_string(&copied).unwrap(), "một\r\nhai");
+    assert_eq!(
+        copied.metadata().unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+
+    // A folder with everything in it; links stay links.
+    fs::create_dir(repo.join("thư mục/v1.2")).unwrap();
+    symlink("../missing", repo.join("thư mục/v1.2/link")).unwrap();
+    assert_eq!(copy("thư mục", "").unwrap(), "thư mục copy");
+    let link = fs::read_link(repo.join("thư mục copy/v1.2/link")).unwrap();
+    assert_eq!(link, PathBuf::from("../missing"));
+    assert_eq!(
+        copy("thư mục/v1.2", "thư mục").unwrap(),
+        "thư mục/v1.2 copy"
+    );
+
+    for inside in ["thư mục", "thư mục/v1.2"] {
+        assert!(copy("thư mục", inside).is_err(), "{inside}");
+    }
+
+    // From one project to another.
+    let other = folder.0.join("other");
+    fs::create_dir_all(other.join(".git")).unwrap();
+    assert_eq!(copy_entry(&repo, FILE, &other, "").unwrap(), "tệp.ts");
+    assert!(other.join("tệp.ts").exists());
+}
+
+#[test]
+fn renames_without_replacing_another_file() {
+    let folder = TestFolder::new("rename");
+    let repo = folder.repo();
+    fs::write(repo.join("a.ts"), "a").unwrap();
+    fs::write(repo.join("b.ts"), "b").unwrap();
+
+    for name in [
+        "b.ts", "", "  ", ".", "..", "x/y", "../a.ts", ".git", ".GIT", "x\0",
+    ] {
+        assert!(rename_entry(&repo, "a.ts", name).is_err(), "{name:?}");
+    }
+    assert_eq!(fs::read_to_string(repo.join("b.ts")).unwrap(), "b");
+
+    // Only the case changes, which is the same file on most Macs.
+    assert_eq!(rename_entry(&repo, "a.ts", "A.ts").unwrap(), "A.ts");
+    let names: Vec<_> = list_directory(&repo, None)
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|entry| entry.name)
+        .collect();
+    assert_eq!(names, ["thư mục", "A.ts", "b.ts"]);
+    assert_eq!(
+        rename_entry(&repo, FILE, "mới.ts").unwrap(),
+        "thư mục/mới.ts"
+    );
+    assert_eq!(rename_entry(&repo, "thư mục", "src").unwrap(), "src");
+    assert!(repo.join("src/mới.ts").exists());
+}
+
+#[test]
+fn moves_to_the_trash_and_leaves_what_a_link_leads_to() {
+    let folder = TestFolder::new("trash");
+    let repo = folder.repo();
+    symlink(repo.join(FILE), repo.join("link.ts")).unwrap();
+
+    let trashed = [
+        trash_entry(&repo, "link.ts").unwrap(),
+        trash_entry(&repo, "thư mục").unwrap(),
+    ];
+
+    assert!(repo.join("link.ts").symlink_metadata().is_err());
+    assert!(!repo.join("thư mục").exists());
+    assert!(trashed[0].is_symlink());
+    assert!(trashed[1].join("tệp.ts").is_file());
+    fs::remove_file(&trashed[0]).unwrap();
+    fs::remove_dir_all(&trashed[1]).unwrap();
+}
+
+#[test]
+fn changes_nothing_outside_of_the_project_or_in_git() {
+    let folder = TestFolder::new("entries");
+    let repo = folder.repo();
+    symlink(&folder.0, repo.join("up")).unwrap();
+    symlink(repo.join(".git"), repo.join("git-link")).unwrap();
+    let absolute = folder.0.join("secret.txt");
+
+    for path in [
+        "",
+        ".",
+        "..",
+        "../secret.txt",
+        "thư mục/..",
+        "up/secret.txt",
+        absolute.to_str().unwrap(),
+        ".git",
+        ".GIT",
+        ".git/config",
+        "git-link/config",
+        "missing.txt",
+    ] {
+        assert!(locate_entry(&repo, path).is_err(), "locate {path}");
+        assert!(copy_entry(&repo, path, &repo, "").is_err(), "copy {path}");
+        assert!(rename_entry(&repo, path, "x").is_err(), "rename {path}");
+        assert!(trash_entry(&repo, path).is_err(), "trash {path}");
+    }
+    for to in ["..", "up", ".git", "git-link", "missing", FILE] {
+        assert!(copy_entry(&repo, FILE, &repo, to).is_err(), "to {to}");
+    }
+    assert!(absolute.exists() && repo.join(".git/config").exists());
+    // The link itself belongs to the project.
+    assert!(locate_entry(&repo, "up").unwrap().is_symlink());
 }

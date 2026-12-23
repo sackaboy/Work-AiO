@@ -3,28 +3,68 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import type { CliApi, Entry, Folder, Target } from "./api";
 import type { SidePanel } from "./panel";
 
+const FOLLOW_KEY = "carson-cli.follow";
 const REFRESH_MS = 3000;
 /** Key of the project's own folder among the folders that were read. */
 const TOP = "";
 
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
+/** The folder that `path` is in; empty for the top one. */
+export const parentOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+
+/** Whether `path` is `folder` itself or somewhere below it. */
+export const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
+
+export interface FilesPanel extends SidePanel {
+  /** Tells which file is open in the editor. It is shown in the tree unless the user turned that off. */
+  follow(path: string | null): void;
+  /** Opens the folders above, selects the row and scrolls to it. */
+  reveal(path: string): void;
+}
+
 /** All files of the project as a tree. A folder is read when it is opened. */
-export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): SidePanel {
+export function createFilesPanel(
+  api: CliApi,
+  onOpen: (path: string) => void,
+  onMenu: (entry: Entry, anchor: HTMLElement, point: { x: number; y: number }) => void = () => {},
+): FilesPanel {
   let target: Target | null = null;
   let open = false;
   let folders = new Map<string, Folder>();
   let selected: string | null = null;
   let error: string | null = null;
   let turn = 0;
+  let following = localStorage.getItem(FOLLOW_KEY) !== "off";
+  /** The file in the editor. */
+  let current: string | null = null;
+  /** Scrolled to as soon as its row is there. */
+  let wanted: string | null = null;
   /** Opened folders of each project, kept while another one is shown. */
   const expandedIn = new Map<string, Set<string>>();
 
+  const followButton = h("button", {
+    type: "button",
+    class: "icon-button files-follow",
+    testid: "files-follow",
+    title: "Always select the opened file",
+    "aria-label": "Always select the opened file",
+    "aria-pressed": String(following),
+    text: "◎",
+    on: {
+      click: () => {
+        following = !following;
+        localStorage.setItem(FOLLOW_KEY, following ? "on" : "off");
+        followButton.setAttribute("aria-pressed", String(following));
+        if (following && current !== null) reveal(current);
+      },
+    },
+  });
   const list = h("div", { class: "side-list", role: "tree", "aria-label": "Files" });
   const element = h(
     "section",
     { class: "side-view", "aria-label": "Files", testid: "files", hidden: true },
-    h("div", { class: "changes-heading" }, h("span", { text: "Files" })),
+    h("div", { class: "changes-heading" }, h("span", { text: "Files" }), followButton),
     list,
   );
 
@@ -60,6 +100,12 @@ export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): S
             // No count means the keyboard.
             if (event.detail === 0 || event.detail === 2) onOpen(entry.path);
           },
+          contextmenu: (event) => {
+            event.preventDefault();
+            selected = entry.path;
+            render();
+            onMenu(entry, rowAt(entry.path) ?? list, { x: event.clientX, y: event.clientY });
+          },
         },
       },
       h("span", { class: "file-arrow", text: entry.folder ? (isOpen ? "▾" : "▸") : "" }),
@@ -93,6 +139,17 @@ export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): S
     if (document.activeElement === document.body) findByFocusKey(list, focused)?.focus();
   }
 
+  const rowAt = (path: string): HTMLElement | undefined =>
+    Array.from(list.querySelectorAll<HTMLElement>("[data-id]")).find((item) => item.dataset.id === path);
+
+  function reveal(path: string): void {
+    for (let folder = parentOf(path); folder; folder = parentOf(folder)) expanded().add(folder);
+    selected = path;
+    wanted = path;
+    render();
+    void load();
+  }
+
   function toggle(path: string): void {
     if (!expanded().delete(path)) expanded().add(path);
     render();
@@ -101,14 +158,14 @@ export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): S
 
   /** Reads the project's folder and every opened one again. */
   async function load(): Promise<void> {
-    const current = target;
-    if (!open || !current) return;
+    const project = target;
+    if (!open || !project) return;
     const mine = (turn += 1);
     const next = new Map<string, Folder>();
     let failure: string | null = null;
     const read = async (path: string): Promise<void> => {
       try {
-        const folder = await api.listDirectory(current, path || null);
+        const folder = await api.listDirectory(project, path || null);
         next.set(path, folder);
         await Promise.all(
           folder.entries.filter((entry) => entry.folder && expanded().has(entry.path)).map((entry) => read(entry.path)),
@@ -125,6 +182,9 @@ export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): S
     folders = next;
     error = failure;
     if (!same) render();
+    // Everything is read now: a row that is still missing is not going to come.
+    if (wanted !== null) rowAt(wanted)?.scrollIntoView?.({ block: "nearest" });
+    wanted = null;
   }
 
   window.setInterval(() => {
@@ -140,6 +200,8 @@ export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): S
       turn += 1;
       folders = new Map();
       selected = null;
+      current = null;
+      wanted = null;
       error = null;
       render();
       void load();
@@ -150,5 +212,12 @@ export function createFilesPanel(api: CliApi, onOpen: (path: string) => void): S
       void load();
     },
     refresh: load,
+    // Only when another file comes up, so that a folder the user closes stays closed.
+    follow(path) {
+      if (path === current) return;
+      current = path;
+      if (following && path !== null) reveal(path);
+    },
+    reveal,
   };
 }
