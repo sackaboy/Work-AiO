@@ -8,14 +8,16 @@ import { createFilePane, type FilePane, keptDrafts } from "./editor";
 import { createFilesPanel } from "./files";
 import { createGitPanel } from "./git";
 import { type MenuItem, openMenu } from "./menu";
+import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
 import { createResizer } from "./resize";
+import { openEverywhere, openSymbolList, openTextSearch } from "./search";
 import { firstTarget, renderSpaces, sameTarget } from "./spaces";
 import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, toolIcon } from "./tabs";
 import { createTerminalPane, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reveal">>;
   /** The file in the editor. */
   path: string | null;
 }
@@ -32,6 +34,8 @@ const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git" };
 type RightView = keyof typeof RIGHT_VIEWS;
 const AGENTS_REFRESH_MS = 1000;
 const FILE_REFRESH_MS = 3000;
+/** Two taps of Shift within this time open the search. */
+const DOUBLE_TAP_MS = 400;
 
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
@@ -110,7 +114,7 @@ export function createCliApp(
       }
     },
   );
-  const files = createFilesPanel(api, openFile);
+  const files = createFilesPanel(api, (path) => openFile(path));
   const git = createGitPanel(api, host, () => {
     void reload();
     void changes.refresh();
@@ -354,17 +358,59 @@ export function createCliApp(
     );
   }
 
-  function openFile(path: string): void {
+  function openFile(path: string, line?: number, column?: number): void {
     const target = selected;
     // A path that ends with a slash is a repository of its own.
     if (!target || path.endsWith("/")) return;
     error = null;
     const open = currentGroup()?.tabs.find((tab) => tab.path === path);
-    if (open) {
-      selectTab(open.id);
-      return;
+    if (open) selectTab(open.id);
+    else {
+      addTab(target, "file", path, (setTitle) =>
+        createFile(api, target, path, setTitle, () => void changes.refresh(), (goal, symbol) => void goTo(goal, path, symbol)),
+      );
     }
-    addTab(target, "file", path, (setTitle) => createFile(api, target, path, setTitle, () => void changes.refresh()));
+    if (line) currentTab()?.pane.reveal?.(line, column);
+  }
+
+  /** From a name in an open file to where it is declared, implemented or used. */
+  async function goTo(goal: SymbolGoal, path: string, symbol: SymbolAt): Promise<void> {
+    const target = selected;
+    if (!target) return;
+    const { name, line, qualifier } = symbol;
+    try {
+      const result = await api.findSymbol(target, { name, path, line, qualifier });
+      // Only while the user still looks at the same file.
+      if (target !== selected || currentTab()?.path !== path || host.hasChildNodes()) return;
+      const [first] = result.definitions;
+      const isHere = result.definitions.some((hit) => hit.path === path && hit.line === line);
+      if (goal === "implementations" && result.implementations.length) {
+        const [only, ...others] = result.implementations;
+        if (others.length) openSymbolList(host, name, result, ["implementations"], openFile);
+        else openFile(only.path, only.line, only.column);
+      } else if (goal === "definition" && first && !isHere) {
+        if (result.certain) openFile(first.path, first.line, first.column);
+        else openSymbolList(host, name, result, ["definitions", "implementations"], openFile);
+      } else {
+        // Already at the declaration, or it is in a library: show where the name leads.
+        openSymbolList(host, name, result, goal === "usages" ? ["usages"] : ["implementations", "usages"], openFile);
+      }
+    } catch (thrown) {
+      error = errorMessage(thrown);
+      render();
+    }
+  }
+
+  function searchText(): void {
+    if (!selected || host.hasChildNodes()) return;
+    const text = window.getSelection()?.toString().trim() ?? "";
+    openTextSearch(host, api, selected, text.includes("\n") ? "" : text, openFile);
+  }
+
+  function searchEverywhere(): void {
+    if (!selected || host.hasChildNodes()) return;
+    const recent = (currentGroup()?.tabs ?? []).flatMap((tab) => tab.path ?? []);
+    openEverywhere(host, api, selected, recent, openFile);
   }
 
   function selectTab(id: number): void {
@@ -519,6 +565,43 @@ export function createCliApp(
       event.stopPropagation();
       const tab = currentTab();
       if (tab && !event.repeat && !host.hasChildNodes()) void closeTab(tab.id);
+    },
+    true,
+  );
+
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key.toLowerCase() !== "f" || !event.metaKey || !event.shiftKey || event.ctrlKey || event.altKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      searchText();
+    },
+    true,
+  );
+
+  // Shift twice, with nothing in between: Shift also starts capital letters and selections.
+  let tapped = -Infinity;
+  let alone = false;
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      alone = event.key === "Shift" && !event.metaKey && !event.ctrlKey && !event.altKey && (alone || !event.repeat);
+      if (!alone) tapped = -Infinity;
+    },
+    true,
+  );
+  window.addEventListener("mousedown", () => (alone = false), true);
+  window.addEventListener(
+    "keyup",
+    (event) => {
+      if (event.key !== "Shift" || !alone) return;
+      alone = false;
+      const now = event.timeStamp;
+      if (now - tapped < DOUBLE_TAP_MS) {
+        tapped = -Infinity;
+        searchEverywhere();
+      } else tapped = now;
     },
     true,
   );

@@ -120,9 +120,15 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
   - [x] Commit các file được chọn trong tab Git
   - [x] Tab Git: nhánh, merge request, fetch, pull, push, merge; tài khoản lấy từ glab hoặc GitHub Desktop
 
+- [x] **Tìm kiếm và đi theo code (giống IntelliJ)**
+  - [x] `Cmd+Click` tới khai báo, `Cmd+Option+Click` tới implementation, `Option+F7` xem nơi dùng
+  - [x] `Cmd+Shift+F` tìm trong mọi file, `Shift` hai lần tìm class, file, method
+  - [x] `Shift` hai lần tìm theo path API của Spring: `/{orderId}/cancel`, `/{}/cancel`, `POST /orders`, hoặc dán cả URL
+  - [x] File mới: `src-tauri/src/code_search.rs`, `endpoints.rs`, `src/cli/finder.ts`, `search.ts`, `navigation.ts`, `match.ts`
+
 ## 5. Ý tưởng thêm (có trong ảnh, chưa làm nếu bạn không yêu cầu)
 
 - Vòng xoay trạng thái trên tab.
 - Tạo, đổi tên, xoá file trong tab Files.
-- Ô **Search or run** (`⇧⌘P`) và mục **This computer**.
+- Mục **This computer**; đi tới class trong thư viện và JDK; quay lại vị trí trước (`Cmd+[`).
 - Khôi phục tab sau khi mở lại app.

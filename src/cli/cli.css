@@ -1000,6 +1000,184 @@ input {
   font: inherit;
 }
 
+/* ---------- search ---------- */
+
+.cm-symbol-link {
+  color: #6ea8ff !important;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.cm-symbol-link * {
+  color: inherit !important;
+}
+
+.finder-overlay {
+  align-items: flex-start;
+  padding-top: 10vh;
+}
+
+.finder {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, calc(100vw - 48px));
+  max-height: 72vh;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.finder-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px 8px 16px;
+}
+
+.finder-head strong {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finder-option {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.finder-option:hover {
+  background: var(--raised);
+}
+
+.finder-option[aria-pressed="true"] {
+  background: #2f4470;
+  color: #fff;
+}
+
+.finder-files {
+  width: 210px;
+  margin-left: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.finder-input {
+  flex: none;
+  padding: 10px 16px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  outline: none;
+  background: var(--bg);
+  font-size: 15px;
+}
+
+.finder-list {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 6px;
+  overflow-y: auto;
+}
+
+.finder-list h2 {
+  margin: 0;
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.finder-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: default;
+}
+
+.finder-row:hover {
+  background: #1f2126;
+}
+
+.finder-row[aria-selected="true"] {
+  background: #2f4470;
+}
+
+.finder-badge {
+  flex: none;
+  width: 16px;
+  color: #8fb0f0;
+  font-weight: 600;
+  text-align: center;
+}
+
+.finder-badge.c {
+  color: #ffd166;
+}
+
+.finder-badge.e {
+  color: #7ee2a8;
+}
+
+.finder-badge.m {
+  color: #d58bff;
+}
+
+.finder-text {
+  flex: 1 1 60%;
+  min-width: 0;
+  overflow: hidden;
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* The end of a path tells the most, so long ones are shown whole. */
+.finder-badge.e + .finder-text {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.finder-text mark {
+  border-radius: 2px;
+  background: #6b5a1e;
+  color: #fff;
+}
+
+.finder-detail {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.finder-row[aria-selected="true"] .finder-detail {
+  color: #c9d3ea;
+}
+
+.finder-note {
+  margin: 0;
+  padding: 8px 16px;
+  color: var(--muted);
+}
+
+.finder-note:empty {
+  display: none;
+}
+
 /* ---------- menus and dialogs ---------- */
 
 .menu {

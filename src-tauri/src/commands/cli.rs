@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     bookmarks::is_http_url,
+    code_search::{self, Names, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
     files::{self, FileContent, Folder},
     git_branches::{self, Branches, GitAction},
     git_changes::{self, Changes, FileDiff, FileStatus},
@@ -210,6 +211,57 @@ pub fn open_pull<R: Runtime>(
         .opener()
         .open_url(address, None::<&str>)
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+pub fn search_text<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    query: TextQuery,
+) -> Result<TextResult, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    code_search::search_text(&directory, &query)
+}
+
+#[tauri::command(async)]
+pub fn search_symbols<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    query: String,
+) -> Result<Vec<Symbol>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    code_search::search_symbols(&directory, &query)
+}
+
+#[tauri::command(async)]
+pub fn list_names<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Names, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    code_search::list_names(&directory)
+}
+
+#[tauri::command(async)]
+pub fn find_symbol<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    query: SymbolQuery,
+) -> Result<SymbolResult, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    code_search::find_symbol(&directory, &query)
 }
 
 #[tauri::command(async)]

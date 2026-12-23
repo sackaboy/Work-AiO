@@ -88,9 +88,28 @@ to go back to the default width.
 | --- | --- |
 | `Cmd+C` / `Cmd+V` | Copy the selection / paste text or an image |
 | `Cmd+W` | Close the tab; it asks first when something still runs |
+| `Shift` twice | Search everywhere, see below |
 | `Option+Click` | Move the cursor to where you click |
 | `Option+←` / `Option+→` | Move by word |
 | `Cmd+←` / `Cmd+→` | Go to the start / end of the line |
+
+Finding things in the chosen project works like in IntelliJ:
+
+| Anywhere in the window | |
+| --- | --- |
+| `Shift` twice | Search classes, files and methods by name; `OrSeIm` finds `OrderServiceImpl`, `App.ts:20` opens line 20; `/{}/cancel`, `POST /orders` or a pasted address finds endpoints of Spring controllers |
+| `Cmd+Shift+F` | Find text in all files, with case, whole words, regular expressions and file masks |
+
+| In an open file | |
+| --- | --- |
+| `Cmd+Click` / `Cmd+B` | Go to the declaration; on the declaration itself, show implementations and usages |
+| `Cmd+Option+Click` / `Cmd+Option+B` | Go to the implementations |
+| `Option+F7` | Show the usages |
+
+There is no index and nothing to install: git searches the files, and imports, packages
+and declared types tell which declaration is meant. When that is not certain, you choose
+from a list. Classes of libraries and the JDK are not part of the project, so only their
+usages are shown.
 
 A pasted image is saved to a temporary file and its path is typed in, which is how
 Claude Code and Codex take images.

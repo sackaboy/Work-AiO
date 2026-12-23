@@ -1,8 +1,10 @@
 pub mod activity;
 pub mod adapters;
 pub mod bookmarks;
+pub mod code_search;
 pub mod commands;
 pub mod credentials;
+pub mod endpoints;
 pub mod files;
 pub mod git_branches;
 pub mod git_changes;
@@ -117,6 +119,10 @@ pub fn run() {
             commands::cli::run_git,
             commands::cli::list_pulls,
             commands::cli::open_pull,
+            commands::cli::search_text,
+            commands::cli::search_symbols,
+            commands::cli::list_names,
+            commands::cli::find_symbol,
             commands::cli::read_file,
             commands::cli::write_file,
             commands::cli::list_tools,

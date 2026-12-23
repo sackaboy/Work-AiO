@@ -128,6 +128,62 @@ export interface PullRequest {
   url: string;
 }
 
+/** A place in a file. Lines and columns count from 1. */
+export interface Hit {
+  path: string;
+  line: number;
+  column: number;
+  text: string;
+}
+
+export interface TextQuery {
+  text: string;
+  case_sensitive: boolean;
+  words: boolean;
+  regex: boolean;
+  /** Such as `*.java, !*Test.java`; empty means every file. */
+  files: string;
+}
+
+export interface SymbolQuery {
+  name: string;
+  path: string;
+  line: number;
+  qualifier: string | null;
+}
+
+export interface SymbolResult {
+  /** The most likely one first. */
+  definitions: Hit[];
+  /** The first definition is meant, as far as the code tells. */
+  certain: boolean;
+  implementations: Hit[];
+  usages: Hit[];
+  /** Can be more than `usages` holds. */
+  total: number;
+}
+
+export interface NamedPlace {
+  name: string;
+  path: string;
+  line: number;
+}
+
+/** An HTTP endpoint of a Spring controller. */
+export interface Endpoint extends NamedPlace {
+  /** `GET`, `GET,HEAD`, or `ANY`. */
+  method: string;
+  url: string;
+  /** Declared by a Feign client: a call to another service. */
+  client: boolean;
+}
+
+export interface Names {
+  files: string[];
+  types: NamedPlace[];
+  endpoints: Endpoint[];
+}
+
 export interface TerminalSize {
   rows: number;
   cols: number;
@@ -158,6 +214,12 @@ export interface CliApi {
    * Without a version it is overwritten.
    */
   writeFile(target: Target, path: string, text: string, version: string | null): Promise<string | null>;
+
+  searchText(target: Target, query: TextQuery): Promise<{ hits: Hit[]; more: boolean }>;
+  /** Methods, functions and fields whose name contains the query. */
+  searchSymbols(target: Target, query: string): Promise<NamedPlace[]>;
+  listNames(target: Target): Promise<Names>;
+  findSymbol(target: Target, query: SymbolQuery): Promise<SymbolResult>;
 
   listBranches(target: Target): Promise<Branches>;
   runGit(target: Target, action: GitAction, account: Account): Promise<void>;
@@ -192,6 +254,11 @@ export const tauriCliApi: CliApi = {
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
   writeFile: ({ spaceId, project }, path, text, version) =>
     invoke("write_file", { spaceId, project, path, text, version }),
+
+  searchText: ({ spaceId, project }, query) => invoke("search_text", { spaceId, project, query }),
+  searchSymbols: ({ spaceId, project }, query) => invoke("search_symbols", { spaceId, project, query }),
+  listNames: ({ spaceId, project }) => invoke("list_names", { spaceId, project }),
+  findSymbol: ({ spaceId, project }, query) => invoke("find_symbol", { spaceId, project, query }),
 
   listBranches: ({ spaceId, project }) => invoke("list_branches", { spaceId, project }),
   runGit: ({ spaceId, project }, action, account) => invoke("run_git", { spaceId, project, action, account }),

@@ -8,11 +8,14 @@ import { basicSetup } from "codemirror";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import type { CliApi, Target } from "./api";
+import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
 import type { TerminalPane } from "./terminal";
 
 export interface FilePane extends TerminalPane {
   /** Shows what others wrote to the file, unless there are unsaved edits. */
   refresh(): Promise<void>;
+  /** Puts the cursor there and scrolls to it, once the file is shown. */
+  reveal(line: number, column?: number): void;
 }
 
 const look = EditorView.theme(
@@ -56,6 +59,7 @@ export function createFilePane(
   path: string,
   onTitle: (title: string) => void,
   onSaved: () => void,
+  onSymbol: (goal: SymbolGoal, symbol: SymbolAt) => void = () => {},
 ): FilePane {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const status = h("span", { class: "editor-status", testid: "editor-status" });
@@ -106,6 +110,7 @@ export function createFilePane(
   let disposed = false;
   const key = draftKey(target, path);
   let draftTimer = 0;
+  let pending: { line: number; column: number } | null = null;
 
   const isDirty = (): boolean => view !== null && saved !== null && !view.state.doc.eq(saved);
 
@@ -143,6 +148,7 @@ export function createFilePane(
       extensions: [
         EditorState.lineSeparator.of(lineSeparatorOf(text)),
         keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }]),
+        codeNavigation(onSymbol),
         basicSetup,
         look,
         oneDark,
@@ -174,6 +180,16 @@ export function createFilePane(
       changes: { from: start, to: from.length - end, insert: next.slice(start, to.length - end) },
       annotations: Transaction.addToHistory.of(false),
     });
+  }
+
+  function reveal(): void {
+    if (!view || !pending) return;
+    const { doc } = view.state;
+    const line = doc.line(Math.max(1, Math.min(doc.lines, pending.line)));
+    const position = Math.min(line.to, line.from + pending.column - 1);
+    pending = null;
+    view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "center" }) });
+    view.focus();
   }
 
   /** Reads the file. Unsaved edits are dropped only when the user asked for that. */
@@ -232,12 +248,17 @@ export function createFilePane(
       update();
       await load();
       view?.focus();
+      reveal();
       // Without colours the file can still be edited.
       await loadLanguage().catch(() => {});
     },
     focus: () => view?.focus(),
     isBusy: async () => isDirty(),
     state: () => "idle",
+    reveal(line, column = 1) {
+      pending = { line, column };
+      reveal();
+    },
     async refresh() {
       if (!isDirty()) await load();
     },

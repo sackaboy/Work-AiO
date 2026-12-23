@@ -49,6 +49,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::run_git,
             cli::list_pulls,
             cli::open_pull,
+            cli::search_text,
+            cli::search_symbols,
+            cli::list_names,
+            cli::find_symbol,
             cli::read_file,
             cli::write_file,
             cli::list_tools,
@@ -86,6 +90,16 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         (
             "open_pull",
             json!({ "spaceId": 1, "url": "https://example.test" }),
+        ),
+        ("list_names", json!({ "spaceId": 1 })),
+        ("search_symbols", json!({ "spaceId": 1, "query": "a" })),
+        (
+            "search_text",
+            json!({ "spaceId": 1, "query": { "text": "a", "case_sensitive": false, "words": false, "regex": false, "files": "" } }),
+        ),
+        (
+            "find_symbol",
+            json!({ "spaceId": 1, "query": { "name": "a", "path": "a", "line": 1, "qualifier": null } }),
         ),
         ("read_file", json!({ "spaceId": 1, "path": "a" })),
         (
