@@ -64,6 +64,8 @@ Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu ba
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
   closes.
+  Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
+  files without asking. For a session that asks, type `claude` in a terminal tab.
 - **Files** (right) – every file of the project, hidden ones included. Folders that hold
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an

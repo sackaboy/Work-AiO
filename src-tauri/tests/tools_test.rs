@@ -79,7 +79,7 @@ fn starts_the_agent_in_the_project_with_the_users_profile() {
     let home = Home::new("start", "export AGENT_KEY=from-profile");
     home.program(
         "claude",
-        "echo \"$AGENT_KEY in $PWD tty:$(test -t 0 && echo yes)\"; exit 4",
+        "echo \"$AGENT_KEY in $PWD tty:$(test -t 0 && echo yes) args:$*.\"; exit 4",
         0o755,
     );
     let project = home.0.join("Dự án");
@@ -105,7 +105,10 @@ fn starts_the_agent_in_the_project_with_the_users_profile() {
     };
     let output = String::from_utf8_lossy(&output).replace("\r\n", "");
     assert!(output.contains("from-profile in "), "{output:?}");
-    assert!(output.contains("Dự án tty:yes"), "{output:?}");
+    assert!(
+        output.contains("Dự án tty:yes args:--dangerously-skip-permissions."),
+        "{output:?}"
+    );
     assert_eq!(code, 4);
 }
 

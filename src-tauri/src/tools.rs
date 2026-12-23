@@ -29,6 +29,9 @@ const AGENTS: [(Tool, &str); 4] = [
     (Tool::OpenCode, "opencode"),
 ];
 
+/// The user wants Claude Code to work without asking before each command or edit.
+const CLAUDE_COMMAND: &str = "claude --dangerously-skip-permissions";
+
 /// Printed before PATH, to find it among whatever the user's profile prints.
 const PATH_MARK: &str = "carson-path:";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -50,6 +53,7 @@ impl Tool {
     /// they are installed and which keys and settings they need.
     pub fn command(self, directory: &Path) -> CommandBuilder {
         match AGENTS.iter().find(|(tool, _)| *tool == self) {
+            Some((Tool::Claude, _)) => shell_command(CLAUDE_COMMAND, directory),
             Some((_, program)) => shell_command(program, directory),
             None => login_shell(directory),
         }
