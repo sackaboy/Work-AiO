@@ -10,7 +10,8 @@ use crate::{
     repository::Repository,
     show_cli_window,
     spaces::{SpaceKind, SpaceView},
-    terminal::{Size, TerminalEvent, Terminals, login_shell, save_pasted_image},
+    terminal::{Size, TerminalEvent, Terminals, save_pasted_image},
+    tools::{Tool, installed_tools, path_probe},
 };
 
 type Repo<'a> = State<'a, Arc<Repository>>;
@@ -89,6 +90,16 @@ pub fn remove_space<R: Runtime>(
     repository.remove_space(id)
 }
 
+/// Reads the user's shell profile, which can take a moment.
+#[tauri::command(async)]
+pub fn list_tools<R: Runtime>(
+    window: WebviewWindow<R>,
+    terminals: State<'_, Arc<Terminals>>,
+) -> Result<Vec<Tool>, String> {
+    require_cli(&window)?;
+    installed_tools(&terminals, path_probe())
+}
+
 /// `project` names a repository inside a folder space.
 /// Sends output as raw bytes and the end of the session as `{"exit": code}`.
 #[tauri::command(async)]
@@ -98,19 +109,26 @@ pub fn open_terminal<R: Runtime>(
     terminals: State<'_, Arc<Terminals>>,
     space_id: i64,
     project: Option<String>,
+    tool: Tool,
     rows: u16,
     cols: u16,
     on_event: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    terminals.open(login_shell(&directory), Size { rows, cols }, move |event| {
-        // Sending fails only when the window is gone.
-        let _ = on_event.send(match event {
-            TerminalEvent::Output(bytes) => InvokeResponseBody::Raw(bytes),
-            TerminalEvent::Exit(code) => InvokeResponseBody::Json(format!("{{\"exit\":{code}}}")),
-        });
-    })
+    terminals.open(
+        tool.command(&directory),
+        Size { rows, cols },
+        move |event| {
+            // Sending fails only when the window is gone.
+            let _ = on_event.send(match event {
+                TerminalEvent::Output(bytes) => InvokeResponseBody::Raw(bytes),
+                TerminalEvent::Exit(code) => {
+                    InvokeResponseBody::Json(format!("{{\"exit\":{code}}}"))
+                }
+            });
+        },
+    )
 }
 
 #[tauri::command(async)]
@@ -147,6 +165,16 @@ pub fn terminal_drawn<R: Runtime>(
     require_cli(&window)?;
     terminals.drawn(id, bytes);
     Ok(())
+}
+
+#[tauri::command]
+pub fn terminal_busy<R: Runtime>(
+    window: WebviewWindow<R>,
+    terminals: State<'_, Arc<Terminals>>,
+    id: u32,
+) -> Result<bool, String> {
+    require_cli(&window)?;
+    Ok(terminals.is_busy(id))
 }
 
 #[tauri::command]

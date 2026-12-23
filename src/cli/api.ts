@@ -23,6 +23,9 @@ export interface Target {
   project: string | null;
 }
 
+/** What a tab runs: the shell or an installed coding agent. */
+export type Tool = "shell" | "claude" | "codex" | "gemini" | "opencode";
+
 export interface TerminalSize {
   rows: number;
   cols: number;
@@ -41,11 +44,15 @@ export interface CliApi {
   renameSpace(id: number, name: string): Promise<void>;
   removeSpace(id: number): Promise<void>;
 
-  openTerminal(target: Target, size: TerminalSize, events: TerminalEvents): Promise<number>;
+  /** The shell and the agents installed on this computer. */
+  listTools(): Promise<Tool[]>;
+  openTerminal(target: Target, tool: Tool, size: TerminalSize, events: TerminalEvents): Promise<number>;
   writeTerminal(id: number, data: string): Promise<void>;
   resizeTerminal(id: number, size: TerminalSize): Promise<void>;
   /** Tells the backend how much output is on screen, so it can send more. */
   terminalDrawn(id: number, bytes: number): Promise<void>;
+  /** True while the shell runs a command. */
+  terminalBusy(id: number): Promise<boolean>;
   closeTerminal(id: number): Promise<void>;
   /** Stores the image in a temporary file and resolves to its path. */
   pasteImage(bytes: Uint8Array): Promise<string>;
@@ -57,16 +64,18 @@ export const tauriCliApi: CliApi = {
   renameSpace: (id, name) => invoke("rename_space", { id, name }),
   removeSpace: (id) => invoke("remove_space", { id }),
 
-  openTerminal: ({ spaceId, project }, { rows, cols }, events) => {
+  listTools: () => invoke("list_tools"),
+  openTerminal: ({ spaceId, project }, tool, { rows, cols }, events) => {
     const onEvent = new Channel<ArrayBuffer | { exit: number }>((message) => {
       if (message instanceof ArrayBuffer) events.output(new Uint8Array(message));
       else events.exit(message.exit);
     });
-    return invoke("open_terminal", { spaceId, project, rows, cols, onEvent });
+    return invoke("open_terminal", { spaceId, project, tool, rows, cols, onEvent });
   },
   writeTerminal: (id, data) => invoke("write_terminal", { id, data }),
   resizeTerminal: (id, { rows, cols }) => invoke("resize_terminal", { id, rows, cols }),
   terminalDrawn: (id, bytes) => invoke("terminal_drawn", { id, bytes }),
+  terminalBusy: (id) => invoke("terminal_busy", { id }),
   closeTerminal: (id) => invoke("close_terminal", { id }),
   pasteImage: (bytes) => invoke("paste_image", bytes),
 };

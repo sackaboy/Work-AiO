@@ -52,11 +52,12 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 **Rust: file mới**
 - `src-tauri/migrations/005_spaces.sql`: bảng Space gồm tên, đường dẫn, loại (project hoặc folder).
 - `src-tauri/src/spaces.rs`: thêm, đổi tên, gỡ Space và quét repo con.
-- `src-tauri/src/terminal.rs`: mở, ghi, đổi kích thước, đóng phiên PTY; tìm công cụ đã cài.
+- `src-tauri/src/terminal.rs`: mở, ghi, đổi kích thước, đóng phiên PTY.
+- `src-tauri/src/tools.rs`: tìm công cụ đã cài và lệnh mở từng công cụ.
 - `src-tauri/src/git_changes.rs`: đọc nhánh, danh sách thay đổi và diff.
 - `src-tauri/src/commands/cli.rs`: các Tauri command cho cửa sổ `cli`, gồm cả lưu ảnh dán.
 - `src-tauri/capabilities/cli.json`: quyền riêng cho cửa sổ `cli`.
-- `src-tauri/tests/spaces_test.rs`, `terminal_test.rs`, `git_changes_test.rs`: test cho ba module trên.
+- `src-tauri/tests/spaces_test.rs`, `terminal_test.rs`, `tools_test.rs`, `git_changes_test.rs`, `cli_window_test.rs`: test cho các module trên và quyền của cửa sổ.
 
 **Rust: file sửa**
 - `src-tauri/Cargo.toml`: thêm `portable-pty` và `tauri-plugin-dialog`.
@@ -69,7 +70,7 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - `src/cli/main.ts`, `api.ts`, `app.ts`: khởi động, gọi Rust, quản lý state.
 - `src/cli/spaces.ts`, `tabs.ts`, `terminal.ts`, `changes.ts`: bốn phần giao diện; `menu.ts`: menu thả xuống dùng chung.
 - `src/cli/cli.css`: giao diện tối và bảng màu terminal.
-- `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
+- `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`, `cliTabs.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
 
 **Frontend: file sửa**
 - `package.json`: thêm xterm, addon fit/webgl/unicode11 và font JetBrains Mono.
@@ -90,9 +91,9 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
   - [x] Migration, thêm project, mở folder chứa nhiều project
   - [x] Danh sách bên trái, nhánh git, đổi tên, gỡ
   - [x] Mở lại app vẫn còn danh sách
-- [ ] **Chặng 3: tab và menu mở công cụ**
-  - [ ] Tab theo từng Space, menu `＋` chỉ hiện công cụ đã cài
-  - [ ] Hỏi lại khi đóng tab đang chạy, dừng hết tiến trình khi Quit
+- [x] **Chặng 3: tab và menu mở công cụ**
+  - [x] Tab theo từng Space, menu `＋` chỉ hiện công cụ đã cài
+  - [x] Hỏi lại khi đóng tab đang chạy, dừng hết tiến trình khi Quit
 - [ ] **Chặng 4: Changes**
   - [ ] Danh sách file và diff có màu, kể cả file mới, file xóa, file đổi tên và tên file tiếng Việt
   - [ ] Tự làm mới; trạng thái riêng cho thư mục không phải git và repo không có thay đổi

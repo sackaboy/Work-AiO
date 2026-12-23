@@ -4,7 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 
 import { h } from "../dom";
-import type { CliApi, Target } from "./api";
+import type { CliApi, Target, Tool } from "./api";
 import { createInputQueue, cursorKeys, pastedImage, typedText } from "./input";
 import { terminalTheme } from "./theme";
 
@@ -32,11 +32,18 @@ export interface TerminalPane {
   /** Call once the element is in the page. */
   start(): Promise<void>;
   focus(): void;
+  /** True when closing would stop something the user started. */
+  isBusy(): Promise<boolean>;
   /** Stops the program and frees the terminal. */
   dispose(): void;
 }
 
-export function createTerminalPane(api: CliApi, target: Target): TerminalPane {
+export function createTerminalPane(
+  api: CliApi,
+  target: Target,
+  tool: Tool,
+  onTitle: (title: string) => void,
+): TerminalPane {
   const element = h("div", { class: "terminal-pane", testid: "terminal" });
   const term = new Terminal({
     allowProposedApi: true,
@@ -62,6 +69,7 @@ export function createTerminalPane(api: CliApi, target: Target): TerminalPane {
     try {
       const opened = await api.openTerminal(
         target,
+        tool,
         { rows: term.rows, cols: term.cols },
         {
           output: (bytes) =>
@@ -101,6 +109,7 @@ export function createTerminalPane(api: CliApi, target: Target): TerminalPane {
     if (id !== null) send(data);
     else if (data === "\r") void open();
   });
+  term.onTitleChange(onTitle);
   term.onResize((size) => {
     if (id !== null) void api.resizeTerminal(id, size).catch(() => {});
   });
@@ -162,6 +171,10 @@ export function createTerminalPane(api: CliApi, target: Target): TerminalPane {
       await open();
     },
     focus: () => term.focus(),
+    async isBusy() {
+      if (id === null) return false;
+      return tool !== "shell" || api.terminalBusy(id);
+    },
     dispose() {
       disposed = true;
       observer.disconnect();

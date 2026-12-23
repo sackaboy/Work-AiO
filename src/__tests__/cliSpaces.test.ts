@@ -30,6 +30,7 @@ const folder = (id: number, name: string, ...names: string[]): Space => ({
 
 async function start(spaces: Space[], overrides: Partial<CliApi> = {}) {
   const api = {
+    listTools: vi.fn(async () => ["shell"]),
     listSpaces: vi.fn(async () => structuredClone(spaces)),
     addSpace: vi.fn(async () => null),
     renameSpace: vi.fn(async (id: number, name: string) => {
@@ -46,7 +47,7 @@ async function start(spaces: Space[], overrides: Partial<CliApi> = {}) {
   const opened: Array<{ target: Target; element: HTMLElement; dispose: ReturnType<typeof vi.fn> }> = [];
   await createCliApp(root, api, (_api, target) => {
     const element = h("div");
-    const pane = { target, element, start: async () => {}, focus: vi.fn(), dispose: vi.fn(() => element.remove()) };
+    const pane = { target, element, start: async () => {}, focus: vi.fn(), isBusy: async () => false, dispose: vi.fn(() => element.remove()) };
     opened.push(pane);
     return pane;
   }).ready;

@@ -13,6 +13,7 @@ pub mod settings;
 pub mod spaces;
 pub mod sync;
 pub mod terminal;
+pub mod tools;
 
 use std::{
     sync::{Arc, Mutex},
@@ -103,10 +104,12 @@ pub fn run() {
             commands::cli::add_space,
             commands::cli::rename_space,
             commands::cli::remove_space,
+            commands::cli::list_tools,
             commands::cli::open_terminal,
             commands::cli::write_terminal,
             commands::cli::resize_terminal,
             commands::cli::terminal_drawn,
+            commands::cli::terminal_busy,
             commands::cli::close_terminal,
             commands::cli::paste_image
         ])

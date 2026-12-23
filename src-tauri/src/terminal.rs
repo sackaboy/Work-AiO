@@ -44,6 +44,7 @@ struct Session {
     master: Box<dyn MasterPty + Send>,
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    process: Option<u32>,
     flow: Arc<Flow>,
 }
 
@@ -134,6 +135,7 @@ impl Terminals {
                 master: pair.master,
                 writer: Arc::new(Mutex::new(writer)),
                 killer: child.clone_killer(),
+                process: child.process_id(),
                 flow: flow.clone(),
             },
         );
@@ -187,6 +189,14 @@ impl Terminals {
         }
     }
 
+    /// True while the shell runs a command: that command then has the terminal.
+    pub fn is_busy(&self, id: u32) -> bool {
+        lock(&self.sessions).get(&id).is_some_and(|session| {
+            let owner = session.master.process_group_leader();
+            owner.map(i32::unsigned_abs) != session.process
+        })
+    }
+
     /// Hangs up like closing a terminal window: the shell and what it runs stop.
     pub fn close(&self, id: u32) {
         if let Some(session) = lock(&self.sessions).remove(&id) {
@@ -210,7 +220,18 @@ fn hang_up(mut session: Session) {
 /// The user's login shell. It reads the user's profile, so PATH is right even
 /// when the app was started by Finder.
 pub fn login_shell(directory: &Path) -> CommandBuilder {
-    let mut command = CommandBuilder::new_default_prog();
+    terminal_command(CommandBuilder::new_default_prog(), directory)
+}
+
+/// Runs one command line in the user's shell, with the same profile as a terminal.
+pub fn shell_command(script: &str, directory: &Path) -> CommandBuilder {
+    let shell = CommandBuilder::new_default_prog().get_shell();
+    let mut command = CommandBuilder::new(shell);
+    command.args(["-l", "-i", "-c", script]);
+    terminal_command(command, directory)
+}
+
+fn terminal_command(mut command: CommandBuilder, directory: &Path) -> CommandBuilder {
     command.cwd(directory);
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");

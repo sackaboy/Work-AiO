@@ -1,0 +1,87 @@
+//! Programs a tab can start: the shell, or a coding agent installed by the user.
+
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    sync::mpsc::channel,
+    time::{Duration, Instant},
+};
+
+use portable_pty::CommandBuilder;
+use serde::{Deserialize, Serialize};
+
+use crate::terminal::{Size, TerminalEvent, Terminals, login_shell, shell_command};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Tool {
+    Shell,
+    Claude,
+    Codex,
+    Gemini,
+    OpenCode,
+}
+
+const AGENTS: [(Tool, &str); 4] = [
+    (Tool::Claude, "claude"),
+    (Tool::Codex, "codex"),
+    (Tool::Gemini, "gemini"),
+    (Tool::OpenCode, "opencode"),
+];
+
+/// Printed before PATH, to find it among whatever the user's profile prints.
+const PATH_MARK: &str = "carson-path:";
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+impl Tool {
+    /// Agents are started by the user's shell too: only its profile knows where
+    /// they are installed and which keys and settings they need.
+    pub fn command(self, directory: &Path) -> CommandBuilder {
+        match AGENTS.iter().find(|(tool, _)| *tool == self) {
+            Some((_, program)) => shell_command(program, directory),
+            None => login_shell(directory),
+        }
+    }
+}
+
+/// Prints the PATH that the user has in a terminal.
+pub fn path_probe() -> CommandBuilder {
+    let script = format!("printf '\\n{PATH_MARK}%s\\n' \"$PATH\"");
+    shell_command(&script, Path::new("/"))
+}
+
+/// The shell and the agents found on the PATH that `probe` prints. Only the
+/// shell when the profile takes too long or fails.
+pub fn installed_tools(terminals: &Terminals, probe: CommandBuilder) -> Result<Vec<Tool>, String> {
+    let (sender, events) = channel();
+    // The profile may refuse to run without a terminal, so it gets one.
+    let id = terminals.open(probe, Size { rows: 24, cols: 80 }, move |event| {
+        let _ = sender.send(event);
+    })?;
+    let started = Instant::now();
+    let mut output = Vec::new();
+    while let Ok(TerminalEvent::Output(bytes)) =
+        events.recv_timeout(PROBE_TIMEOUT.saturating_sub(started.elapsed()))
+    {
+        output.extend(bytes);
+    }
+    terminals.close(id);
+
+    let output = String::from_utf8_lossy(&output);
+    let path = output
+        .lines()
+        .find_map(|line| line.strip_prefix(PATH_MARK))
+        .unwrap_or_default();
+    let found = AGENTS
+        .iter()
+        .filter(|(_, program)| {
+            std::env::split_paths(path).any(|dir| is_program(&dir.join(program)))
+        })
+        .map(|(tool, _)| *tool);
+    Ok(std::iter::once(Tool::Shell).chain(found).collect())
+}
+
+fn is_program(path: &Path) -> bool {
+    path.metadata()
+        .is_ok_and(|file| file.is_file() && file.permissions().mode() & 0o111 != 0)
+}

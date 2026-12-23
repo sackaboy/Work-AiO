@@ -197,23 +197,97 @@ input {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 4px;
   height: 40px;
-  padding: 0 16px;
-  overflow: hidden;
-  color: var(--muted);
-  white-space: nowrap;
-  cursor: default;
+  padding: 0 12px 0 8px;
   user-select: none;
   -webkit-user-select: none;
 }
 
-.titlebar strong {
+.tab-list {
+  display: flex;
+  align-self: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+
+.tab {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  min-width: 64px;
+  max-width: 240px;
+  height: 34px;
+  padding: 0 6px 0 12px;
+  border-radius: 10px 10px 0 0;
+  color: var(--muted);
+}
+
+.tab:hover {
+  background: #1b1c21;
+}
+
+.tab.active {
+  background: var(--panel);
+  color: var(--text);
+}
+
+.tab-link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab:not(.active) .tool-icon {
+  opacity: 0.6;
+}
+
+.tool-icon {
+  flex: none;
+  width: 14px;
+  text-align: center;
+}
+
+.panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0 8px 8px;
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.panel-header {
+  display: flex;
+  flex: none;
+  gap: 10px;
+  padding: 9px 16px 5px;
+  overflow: hidden;
+  color: var(--muted);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.panel-header strong {
   color: var(--text);
   font-weight: 600;
 }
 
-.titlebar span {
+.panel-header span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -235,13 +309,10 @@ input {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  margin: 0 8px 8px;
-  border-radius: 10px;
-  background: var(--panel);
 }
 
 .terminal-pane {
-  padding: 12px 6px 8px 14px;
+  padding: 6px 6px 8px 14px;
   overflow: hidden;
 }
 
@@ -279,6 +350,9 @@ input {
 }
 
 .menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 6px 10px;
   border: 0;
   border-radius: 6px;
@@ -343,6 +417,9 @@ input {
 }
 
 .button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 6px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;

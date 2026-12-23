@@ -2,6 +2,7 @@ import { h } from "../dom";
 
 export interface MenuItem {
   label: string;
+  icon?: HTMLElement;
   testid: string;
   run(): void;
 }
@@ -12,19 +13,23 @@ export function openMenu(host: HTMLElement, anchor: HTMLElement, items: MenuItem
     "div",
     { class: "menu", role: "menu", testid: "menu" },
     ...items.map((item) =>
-      h("button", {
-        type: "button",
-        class: "menu-item",
-        role: "menuitem",
-        testid: item.testid,
-        text: item.label,
-        on: {
-          click: () => {
-            close();
-            item.run();
+      h(
+        "button",
+        {
+          type: "button",
+          class: "menu-item",
+          role: "menuitem",
+          testid: item.testid,
+          on: {
+            click: () => {
+              close();
+              item.run();
+            },
           },
         },
-      }),
+        item.icon,
+        item.label,
+      ),
     ),
   );
 

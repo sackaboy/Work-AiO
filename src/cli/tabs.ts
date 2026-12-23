@@ -1,0 +1,88 @@
+import { h } from "../dom";
+import type { Tool } from "./api";
+
+export const TOOLS: Record<Tool, { label: string; icon: string; color: string }> = {
+  shell: { label: "Terminal", icon: "❯", color: "#8be36b" },
+  claude: { label: "Claude Code", icon: "✻", color: "#e08a63" },
+  codex: { label: "Codex", icon: "◎", color: "#8fc7d4" },
+  gemini: { label: "Gemini", icon: "✦", color: "#7aa7ff" },
+  opencode: { label: "OpenCode", icon: "▣", color: "#c9a0e8" },
+};
+
+export interface TabView {
+  id: number;
+  tool: Tool;
+  title: string | null;
+}
+
+export interface TabsProps {
+  tabs: TabView[];
+  active: number | null;
+  select(id: number): void;
+  close(id: number): void;
+  add(anchor: HTMLElement): void;
+}
+
+export const tabTitle = (tab: TabView): string => tab.title ?? TOOLS[tab.tool].label;
+
+export function toolIcon(tool: Tool): HTMLElement {
+  const { icon, color } = TOOLS[tool];
+  return h("span", { class: "tool-icon", "aria-hidden": "true", style: `color: ${color}`, text: icon });
+}
+
+/**
+ * What a program calls its window, without the leading symbols: agents animate
+ * those, and drawing the tabs again for each frame would get in the way.
+ */
+export function cleanTitle(title: string): string | null {
+  return title.replace(/^[^\p{L}\p{N}~/]+/u, "").trim() || null;
+}
+
+export function renderTabs(props: TabsProps): HTMLElement[] {
+  return [
+    h(
+      "div",
+      { class: "tab-list", role: "tablist", "data-tauri-drag-region": true },
+      ...props.tabs.map((tab) => {
+        const active = tab.id === props.active;
+        const title = tabTitle(tab);
+        return h(
+          "div",
+          { class: `tab${active ? " active" : ""}`, role: "presentation" },
+          h(
+            "button",
+            {
+              type: "button",
+              class: "tab-link",
+              role: "tab",
+              testid: "tab",
+              data: { id: tab.id },
+              "aria-selected": String(active),
+              title,
+              on: { click: () => props.select(tab.id) },
+            },
+            toolIcon(tab.tool),
+            h("span", { class: "tab-title", text: title }),
+          ),
+          h("button", {
+            type: "button",
+            class: "icon-button",
+            testid: "tab-close",
+            data: { id: tab.id },
+            "aria-label": `Close ${title}`,
+            text: "×",
+            on: { click: () => props.close(tab.id) },
+          }),
+        );
+      }),
+    ),
+    h("button", {
+      type: "button",
+      class: "icon-button",
+      testid: "add-tab",
+      "aria-label": "New tab",
+      text: "＋",
+      on: { click: (event) => props.add(event.currentTarget as HTMLElement) },
+    }),
+  ];
+}

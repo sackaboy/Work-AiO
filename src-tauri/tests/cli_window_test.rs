@@ -40,10 +40,12 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::add_space,
             cli::rename_space,
             cli::remove_space,
+            cli::list_tools,
             cli::open_terminal,
             cli::write_terminal,
             cli::resize_terminal,
             cli::terminal_drawn,
+            cli::terminal_busy,
             cli::close_terminal,
             cli::paste_image
         ])
@@ -58,9 +60,11 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let calls = [
         (
             "open_terminal",
-            json!({ "spaceId": 1, "rows": 24, "cols": 80, "onEvent": "__CHANNEL__:1" }),
+            json!({ "spaceId": 1, "tool": "claude", "rows": 24, "cols": 80, "onEvent": "__CHANNEL__:1" }),
         ),
         ("list_spaces", json!({})),
+        ("list_tools", json!({})),
+        ("terminal_busy", json!({ "id": 99 })),
         ("add_space", json!({ "kind": "project" })),
         ("rename_space", json!({ "id": 1, "name": "x" })),
         ("remove_space", json!({ "id": 1 })),
@@ -88,7 +92,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         InvokeBody::Json(json!({ "id": 99 })),
     );
     assert!(close.is_ok(), "{close:?}");
-    let open = json!({ "spaceId": 1, "rows": 24, "cols": 80, "onEvent": "__CHANNEL__:1" });
+    let open = json!({ "spaceId": 1, "tool": "claude", "rows": 24, "cols": 80, "onEvent": "__CHANNEL__:1" });
     let unknown = call(&cli, "open_terminal", InvokeBody::Json(open)).unwrap_err();
     assert_eq!(unknown, "this space was removed");
 }
