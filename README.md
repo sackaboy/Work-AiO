@@ -105,6 +105,9 @@ Finding things in the chosen project works like in IntelliJ:
 | `Cmd+Click` / `Cmd+B` | Go to the declaration; on the declaration itself, show implementations and usages |
 | `Cmd+Option+Click` / `Cmd+Option+B` | Go to the implementations |
 | `Option+F7` | Show the usages |
+| Right-click selected code | *Send to* an agent that is open in the project: shows its tab and types in the file and lines, such as `src/App.ts:3-7` |
+
+Right-click a tab to close all code tabs, or all but that one. Terminals and agents stay open.
 
 There is no index and nothing to install: git searches the files, and imports, packages
 and declared types tell which declaration is meant. When that is not certain, you choose

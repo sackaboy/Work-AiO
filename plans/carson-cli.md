@@ -126,6 +126,10 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
   - [x] `Shift` hai lần tìm theo path API của Spring: `/{orderId}/cancel`, `/{}/cancel`, `POST /orders`, hoặc dán cả URL
   - [x] File mới: `src-tauri/src/code_search.rs`, `endpoints.rs`, `src/cli/finder.ts`, `search.ts`, `navigation.ts`, `match.ts`
 
+- [x] **Đưa code cho agent và đóng nhanh tab code**
+  - [x] Chuột phải vào đoạn code đang chọn: chuyển sang tab agent đang mở và chèn `đường/dẫn/file:từ-đến`
+  - [x] Chuột phải vào tab: đóng tất cả tab code, hoặc trừ tab đó; không đụng tab terminal và agent
+
 ## 5. Ý tưởng thêm (có trong ảnh, chưa làm nếu bạn không yêu cầu)
 
 - Vòng xoay trạng thái trên tab.

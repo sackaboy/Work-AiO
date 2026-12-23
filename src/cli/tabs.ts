@@ -25,6 +25,7 @@ export interface TabsProps {
   select(id: number): void;
   close(id: number): void;
   add(anchor: HTMLElement): void;
+  menu(id: number, anchor: HTMLElement, point: { x: number; y: number }): void;
 }
 
 export const tabTitle = (tab: TabView): string => tab.title ?? TOOLS[tab.tool].label;
@@ -52,7 +53,16 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
         const title = tabTitle(tab);
         return h(
           "div",
-          { class: `tab${active ? " active" : ""}`, role: "presentation" },
+          {
+            class: `tab${active ? " active" : ""}`,
+            role: "presentation",
+            on: {
+              contextmenu: (event) => {
+                event.preventDefault();
+                props.menu(tab.id, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });
+              },
+            },
+          },
           h(
             "button",
             {

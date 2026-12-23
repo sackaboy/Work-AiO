@@ -39,6 +39,8 @@ export interface TerminalPane {
   /** True when closing would stop something the user started. */
   isBusy(): Promise<boolean>;
   state(): PaneState;
+  /** Types text in, as a paste: nothing is sent off. Only where a program runs. */
+  paste?(text: string): void;
   /** Stops the program and frees the terminal. */
   dispose(): void;
 }
@@ -195,6 +197,7 @@ export function createTerminalPane(
       return tool !== "shell" || api.terminalBusy(id);
     },
     state: () => (ended ? "ended" : activity.working() ? "working" : "idle"),
+    paste: (text) => term.paste(text),
     dispose() {
       disposed = true;
       observer.disconnect();

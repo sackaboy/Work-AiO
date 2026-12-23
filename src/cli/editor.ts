@@ -8,6 +8,7 @@ import { basicSetup } from "codemirror";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import type { CliApi, Target } from "./api";
+import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
 import type { TerminalPane } from "./terminal";
 
@@ -16,6 +17,16 @@ export interface FilePane extends TerminalPane {
   refresh(): Promise<void>;
   /** Puts the cursor there and scrolls to it, once the file is shown. */
   reveal(line: number, column?: number): void;
+}
+
+/** A right click on selected code. */
+export interface CodeMenu {
+  /** `src/App.ts:3-7`, or `src/App.ts:3` for a single line. */
+  reference: string;
+  anchor: HTMLElement;
+  point: { x: number; y: number };
+  /** What the system menu would offer for the selection. */
+  edit: MenuItem[];
 }
 
 const look = EditorView.theme(
@@ -52,6 +63,15 @@ export function lineSeparatorOf(text: string): string {
   return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
 }
 
+/** Where the selected code is. A selection that ends at the start of a line does not include that line. */
+export function selectedLines({ doc, selection }: EditorState, path: string): string {
+  const { from, to } = selection.main;
+  const first = doc.lineAt(from).number;
+  const end = doc.lineAt(to);
+  const last = to === end.from && end.number > first ? end.number - 1 : end.number;
+  return `${path}:${first}${last > first ? `-${last}` : ""}`;
+}
+
 /** A tab with a whole file, to read and to edit. */
 export function createFilePane(
   api: CliApi,
@@ -60,6 +80,8 @@ export function createFilePane(
   onTitle: (title: string) => void,
   onSaved: () => void,
   onSymbol: (goal: SymbolGoal, symbol: SymbolAt) => void = () => {},
+  /** Returns false to leave it to the system menu. */
+  onCodeMenu: (menu: CodeMenu) => boolean = () => false,
 ): FilePane {
   const name = path.slice(path.lastIndexOf("/") + 1);
   const status = h("span", { class: "editor-status", testid: "editor-status" });
@@ -142,6 +164,34 @@ export function createFilePane(
     if (isDirty()) version = draft.version;
   }
 
+  function codeMenu(event: MouseEvent, editor: EditorView): boolean {
+    const { from, to } = editor.state.selection.main;
+    const position = editor.posAtCoords({ x: event.clientX, y: event.clientY }, false);
+    if (from === to || position < from || position > to) return false;
+    const copy = (): void => {
+      void navigator.clipboard.writeText(editor.state.sliceDoc(from, to));
+      editor.focus();
+    };
+    const shown = onCodeMenu({
+      reference: selectedLines(editor.state, path),
+      anchor: editor.contentDOM,
+      point: { x: event.clientX, y: event.clientY },
+      edit: [
+        {
+          label: "Cut",
+          testid: "code-cut",
+          run() {
+            copy();
+            editor.dispatch(editor.state.replaceSelection(""), { userEvent: "delete.cut" });
+          },
+        },
+        { label: "Copy", testid: "code-copy", run: copy },
+      ],
+    });
+    if (shown) event.preventDefault();
+    return shown;
+  }
+
   function newState(text: string): EditorState {
     return EditorState.create({
       doc: text,
@@ -149,6 +199,7 @@ export function createFilePane(
         EditorState.lineSeparator.of(lineSeparatorOf(text)),
         keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }]),
         codeNavigation(onSymbol),
+        EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
         look,
         oneDark,

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChangedFile, CliApi, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import { createFilePane, keptDrafts, lineSeparatorOf } from "../cli/editor";
+import { createFilePane, keptDrafts, lineSeparatorOf, selectedLines } from "../cli/editor";
 import { h } from "../dom";
 import { all, byId, click, flush, maybe } from "./helpers";
 
@@ -174,6 +175,171 @@ describe("Edits that were not saved when the app was closed", () => {
     await pause();
     expect(keptDrafts([2])).toEqual([]);
     expect(localStorage.length).toBe(0);
+  });
+});
+
+it("names the selected lines", () => {
+  const lines = (anchor: number, head: number) =>
+    selectedLines(EditorState.create({ doc: "one\ntwo\nthree\n", selection: { anchor, head } }), "src/A.java");
+  expect(lines(1, 2)).toBe("src/A.java:1");
+  expect(lines(1, 10)).toBe("src/A.java:1-3");
+  expect(lines(10, 1)).toBe("src/A.java:1-3");
+  // Whole lines end at the start of the next one.
+  expect(lines(0, 8)).toBe("src/A.java:1-2");
+  expect(lines(0, 4)).toBe("src/A.java:1");
+});
+
+describe("Tabs with files and programs", () => {
+  const file = (path: string) => ({ path, old_path: null, status: "modified", staged: false, unstaged: true });
+  let panes: Array<{ tool: string; state: "idle" | "ended"; paste: ReturnType<typeof vi.fn>; setTitle(title: string): void }>;
+  let root: HTMLElement;
+
+  async function start(paths: string[], tools: string[]) {
+    panes = [];
+    root = h("div");
+    document.body.append(root);
+    const api = {
+      listTools: async () => ["shell", "claude", "codex"],
+      listSpaces: async () =>
+        ["one", "two"].map((name, index) => ({
+          id: index + 1, kind: "project", missing: false, name, path: `~/${name}`, branch: "main", pinned: false, projects: [],
+        })),
+      listChanges: async () => ({ repository: true, branch: "main", files: paths.map(file), total: paths.length }),
+      readDiff: async () => ({ binary: false, truncated: false, lines: [] }),
+      readFile: async () => ({ text: "one\ntwo\nthree\n", version: "1" }),
+    } as unknown as CliApi;
+    await createCliApp(root, api, (_api, _target, tool, setTitle) => {
+      const element = h("div");
+      const pane = { tool, state: "idle" as "idle" | "ended", paste: vi.fn(), setTitle };
+      panes.push(pane);
+      return {
+        element,
+        start: async () => {},
+        focus: () => {},
+        isBusy: async () => true,
+        state: () => pane.state,
+        paste: pane.paste,
+        dispose: () => element.remove(),
+      };
+    }).ready;
+    await flush();
+    for (const tool of tools) open(tool);
+    for (const [index] of paths.entries()) {
+      for (const detail of [1, 2]) {
+        all(root, "change")[index].dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+      }
+      await flush();
+    }
+  }
+  const open = (tool: string) => {
+    click(byId(root, "add-tab"));
+    click(byId(root, `new-${tool}`));
+  };
+  const titles = () => all(root, "tab").map((tab) => tab.querySelector(".tab-title")!.textContent);
+  const shown = () => all(root, "tab").findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+  const items = () => Array.from(root.querySelectorAll(".menu-item"), (item) => item.textContent);
+  const rightClick = (element: Element) => {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  const editor = () => EditorView.findFromDOM(all(root, "editor").find((element) => !element.hidden)!)!;
+  /** Right click at `at`, while `from`-`to` is selected. */
+  const rightClickCode = (from: number, to: number, at = from) => {
+    const view = editor();
+    view.dispatch({ selection: { anchor: from, head: to } });
+    // There is no layout where the tests run.
+    vi.spyOn(view, "posAtCoords").mockReturnValue(at);
+    return rightClick(view.contentDOM);
+  };
+
+  it("sends the selected lines to an agent of this project and shows its tab", async () => {
+    await start(["src/A.java"], ["shell", "claude", "codex", "claude"]);
+    panes[1].setTitle("✳ Sửa lỗi");
+    panes[3].state = "ended";
+
+    expect(rightClickCode(1, 10)).toBe(true);
+    expect(items()).toEqual(["✻Send to Claude Code · Sửa lỗi", "◎Send to Codex", "Cut", "Copy"]);
+    click(all(root, "send-code")[1]);
+
+    expect(shown()).toBe(2);
+    expect(panes[2].paste).toHaveBeenCalledExactlyOnceWith(" src/A.java:1-3 ");
+    expect(panes[1].paste).not.toHaveBeenCalled();
+    expect(maybe(root, "menu")).toBeNull();
+  });
+
+  it("leaves other right clicks in the code to the system", async () => {
+    await start(["src/A.java"], ["claude"]);
+    expect(rightClickCode(2, 2)).toBe(false);
+    expect(rightClickCode(1, 3, 9)).toBe(false);
+    expect(maybe(root, "menu")).toBeNull();
+
+    // No agent in this project; the one of another project does not count.
+    panes[0].state = "ended";
+    click(all(root, "project")[1]);
+    open("codex");
+    click(all(root, "project")[0]);
+    expect(rightClickCode(1, 3)).toBe(false);
+  });
+
+  it("still cuts and copies from its own menu", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    await start(["src/A.java"], ["claude"]);
+    rightClickCode(0, 4);
+    click(byId(root, "code-copy"));
+    expect(editor().state.sliceDoc()).toBe("one\ntwo\nthree\n");
+    rightClickCode(0, 4);
+    click(byId(root, "code-cut"));
+    expect(editor().state.sliceDoc()).toBe("two\nthree\n");
+    expect(writeText.mock.calls).toEqual([["one\n"], ["one\n"]]);
+    vi.unstubAllGlobals();
+  });
+
+  it("closes all code tabs but no terminal or agent", async () => {
+    await start(["a.ts", "b.ts"], ["shell", "claude"]);
+    rightClick(all(root, "tab")[1]);
+    expect(items()).toEqual(["Close all code tabs"]);
+    click(byId(root, "close-files"));
+    await flush();
+    expect(maybe(root, "dialog")).toBeNull();
+    expect(titles()).toEqual(["Terminal", "Claude Code"]);
+    expect(shown()).toBe(1);
+
+    // Nothing left to close.
+    expect(rightClick(all(root, "tab")[0])).toBe(true);
+    expect(maybe(root, "menu")).toBeNull();
+  });
+
+  it("closes the other code tabs and shows the one that stays", async () => {
+    await start(["a.ts", "b.ts", "c.ts"], ["claude"]);
+    rightClick(all(root, "tab")[1]);
+    click(byId(root, "close-other-files"));
+    await flush();
+    expect(titles()).toEqual(["Claude Code", "a.ts"]);
+    expect(shown()).toBe(1);
+
+    rightClick(all(root, "tab")[1]);
+    expect(items()).toEqual(["Close all code tabs"]);
+  });
+
+  it("asks once before unsaved edits are lost, and closes nothing when cancelled", async () => {
+    await start(["a.ts", "b.ts"], ["claude"]);
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    const closeAll = async () => {
+      rightClick(all(root, "tab")[0]);
+      click(byId(root, "close-files"));
+      await flush();
+    };
+    await closeAll();
+    expect(byId(root, "confirm-message").textContent).toContain("not saved: b.ts.");
+    click(byId(root, "dialog-cancel"));
+    expect(titles()).toEqual(["Claude Code", "a.ts", "b.ts ●"]);
+
+    await closeAll();
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(titles()).toEqual(["Claude Code"]);
   });
 });
 

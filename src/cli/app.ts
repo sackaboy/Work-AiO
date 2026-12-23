@@ -4,7 +4,7 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { CliApi, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
-import { createFilePane, type FilePane, keptDrafts } from "./editor";
+import { type CodeMenu, createFilePane, type FilePane, keptDrafts } from "./editor";
 import { createFilesPanel } from "./files";
 import { createGitPanel } from "./git";
 import { type MenuItem, openMenu } from "./menu";
@@ -37,6 +37,7 @@ const FILE_REFRESH_MS = 3000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
+const isAgent = (tab: TabView): boolean => tab.tool !== "shell" && tab.tool !== "file";
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
 function findProject(spaces: Space[], target: Target | null): Project | null {
@@ -177,7 +178,7 @@ export function createCliApp(
     const active = currentTab();
     return Array.from(groups.values()).flatMap(({ target, tabs }) =>
       tabs
-        .filter((tab) => tab.tool !== "shell" && tab.tool !== "file" && tab.pane.state() !== "ended")
+        .filter((tab) => isAgent(tab) && tab.pane.state() !== "ended")
         .map((tab) => ({
           id: tab.id,
           tool: tab.tool,
@@ -245,7 +246,14 @@ export function createCliApp(
     const tab = currentTab();
     tabBar.replaceChildren(
       ...(group
-        ? renderTabs({ tabs: group.tabs, active: group.active, select: selectTab, close: (id) => void closeTab(id), add: tabMenu })
+        ? renderTabs({
+            tabs: group.tabs,
+            active: group.active,
+            select: selectTab,
+            close: (id) => void closeTab(id),
+            add: newTabMenu,
+            menu: tabMenu,
+          })
         : []),
       h(
         "div",
@@ -367,10 +375,36 @@ export function createCliApp(
     if (open) selectTab(open.id);
     else {
       addTab(target, "file", path, (setTitle) =>
-        createFile(api, target, path, setTitle, () => void changes.refresh(), (goal, symbol) => void goTo(goal, path, symbol)),
+        createFile(
+          api,
+          target,
+          path,
+          setTitle,
+          () => void changes.refresh(),
+          (goal, symbol) => void goTo(goal, path, symbol),
+          (menu) => codeMenu(target, menu),
+        ),
       );
     }
     if (line) currentTab()?.pane.reveal?.(line, column);
+  }
+
+  /** Offers selected code to the agents that are open in the project. */
+  function codeMenu(target: Target, { reference, anchor, point, edit }: CodeMenu): boolean {
+    const running = (groups.get(keyOf(target))?.tabs ?? []).filter((tab) => isAgent(tab) && tab.pane.state() !== "ended");
+    if (!running.length) return false;
+    const send = running.map((tab) => ({
+      label: `Send to ${TOOLS[tab.tool].label}${tab.title ? ` · ${tab.title}` : ""}`,
+      icon: toolIcon(tab.tool),
+      testid: "send-code",
+      run() {
+        selectTab(tab.id);
+        // Spaces around it, so it does not stick to what is already typed.
+        tab.pane.paste?.(` ${reference} `);
+      },
+    }));
+    openMenu(host, anchor, [...send, ...edit], point);
+    return true;
   }
 
   /** From a name in an open file to where it is declared, implemented or used. */
@@ -423,19 +457,41 @@ export function createCliApp(
     void currentTab()?.pane.refresh?.();
   }
 
+  /** When the tab on screen goes, `next` is shown, or else its neighbour. */
+  function removeTabs(group: Group, tabs: Tab[], next?: Tab): void {
+    const gone = group.tabs.filter((tab) => tabs.includes(tab));
+    if (!gone.length) return;
+    const stays = (tab: Tab): boolean => !gone.includes(tab);
+    const index = group.tabs.findIndex((tab) => tab.id === group.active);
+    if (gone.some((tab) => tab.id === group.active)) {
+      const neighbour = group.tabs.slice(index).find(stays) ?? group.tabs.slice(0, index).reverse().find(stays);
+      group.active = (next ?? neighbour)?.id ?? null;
+    }
+    group.tabs = group.tabs.filter(stays);
+    for (const tab of gone) tab.pane.dispose();
+    render();
+    currentTab()?.pane.focus();
+  }
+
+  /** Closes open files, never terminals or agents. `keep` stays open. */
+  async function closeFiles(group: Group, keep?: Tab): Promise<void> {
+    const files = group.tabs.filter((tab) => tab.tool === "file" && tab !== keep);
+    const unsaved = (await Promise.all(files.map(async (tab) => ((await tab.pane.isBusy()) ? tab : [])))).flat();
+    const close = async (): Promise<void> => removeTabs(group, files, keep);
+    if (!unsaved.length) return close();
+    openConfirmDialog(host, {
+      title: "Discard changes?",
+      message: `Edits that are not saved: ${unsaved.map((tab) => tab.path).join(", ")}. Closing the tabs discards them.`,
+      confirmLabel: "Discard changes",
+      confirm: close,
+    });
+  }
+
   async function closeTab(id: number): Promise<void> {
     const found = findTab(id);
     if (!found) return;
     const { group, tab } = found;
-    const close = async (): Promise<void> => {
-      const index = group.tabs.indexOf(tab);
-      if (index < 0) return;
-      group.tabs.splice(index, 1);
-      tab.pane.dispose();
-      if (group.active === id) group.active = (group.tabs[index] ?? group.tabs[index - 1])?.id ?? null;
-      render();
-      currentTab()?.pane.focus();
-    };
+    const close = async (): Promise<void> => removeTabs(group, [tab]);
     // When in doubt, ask: closing cannot be undone.
     if (!(await tab.pane.isBusy().catch(() => true))) return close();
     const project = findProject(spaces, group.target)?.name ?? group.target.project ?? "this project";
@@ -500,8 +556,23 @@ export function createCliApp(
       run: () => openTab(tool, target),
     }));
 
-  function tabMenu(anchor: HTMLElement): void {
+  function newTabMenu(anchor: HTMLElement): void {
     if (selected) openMenu(host, anchor, toolItems(selected));
+  }
+
+  function tabMenu(id: number, anchor: HTMLElement, point: { x: number; y: number }): void {
+    const found = findTab(id);
+    if (!found) return;
+    const { group, tab } = found;
+    const files = group.tabs.filter((item) => item.tool === "file").length;
+    if (!files) return;
+    const items: MenuItem[] = [
+      { label: "Close all code tabs", testid: "close-files", run: () => void closeFiles(group) },
+    ];
+    if (tab.tool === "file" && files > 1) {
+      items.push({ label: "Close other code tabs", testid: "close-other-files", run: () => void closeFiles(group, tab) });
+    }
+    openMenu(host, anchor, items, point);
   }
 
   const addItems = (): MenuItem[] => [
