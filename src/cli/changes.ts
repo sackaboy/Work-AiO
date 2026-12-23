@@ -1,6 +1,7 @@
 import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
 import type { ChangedFile, Changes, CliApi, FileDiff, FileStatus, Target } from "./api";
+import type { SidePanel } from "./panel";
 
 const REFRESH_MS = 3000;
 
@@ -13,14 +14,6 @@ const STATUS: Record<FileStatus, { letter: string; label: string }> = {
   conflicted: { letter: "!", label: "Conflict" },
 };
 
-export interface ChangesPanel {
-  element: HTMLElement;
-  /** Shows the changes of a project, or nothing. */
-  show(target: Target | null): void;
-  setOpen(open: boolean): void;
-  refresh(): Promise<void>;
-}
-
 /** The same path can be listed twice: deleted in the index and untracked on disk. */
 const keyOf = (file: ChangedFile): string => `${file.status}:${file.path}`;
 
@@ -30,7 +23,11 @@ function stageLabel(file: ChangedFile): string {
 }
 
 /** Uncommitted changes of the current project. It only reads; it never changes the repository. */
-export function createChangesPanel(api: CliApi, onBranch: (branch: string | null) => void): ChangesPanel {
+export function createChangesPanel(
+  api: CliApi,
+  onBranch: (branch: string | null) => void,
+  onOpen: (file: ChangedFile) => void = () => {},
+): SidePanel {
   let target: Target | null = null;
   let open = false;
   let changes: Changes | null = null;
@@ -44,7 +41,7 @@ export function createChangesPanel(api: CliApi, onBranch: (branch: string | null
   const heading = h("div", { class: "changes-heading" });
   const list = h("ul", { class: "changes-list" });
   const diffView = h("div", { class: "diff", testid: "diff" });
-  const element = h("aside", { class: "changes", "aria-label": "Changes", testid: "changes" }, heading, list, diffView);
+  const element = h("section", { class: "side-view", "aria-label": "Changes", testid: "changes" }, heading, list, diffView);
 
   function fileRow(file: ChangedFile): HTMLElement {
     const slash = file.path.replace(/\/$/, "").lastIndexOf("/") + 1;
@@ -61,8 +58,14 @@ export function createChangesPanel(api: CliApi, onBranch: (branch: string | null
           testid: "change",
           data: { id: keyOf(file) },
           "aria-expanded": String(active),
-          title: file.old_path ? `${file.old_path} → ${file.path}` : file.path,
-          on: { click: () => select(file) },
+          title: `${file.old_path ? `${file.old_path} → ` : ""}${file.path}\nDouble-click to open the file`,
+          on: {
+            // Counted here rather than with "dblclick": the first click draws the list again.
+            click: (event) => {
+              if (event.detail < 2) select(file);
+              else if (event.detail === 2) onOpen(file);
+            },
+          },
         },
         h("span", { class: `change-status ${file.status}`, "aria-label": label, text: letter }),
         h("span", { class: "change-name", text: file.path.slice(slash) }),

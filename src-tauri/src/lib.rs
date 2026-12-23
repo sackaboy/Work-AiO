@@ -3,7 +3,10 @@ pub mod adapters;
 pub mod bookmarks;
 pub mod commands;
 pub mod credentials;
+pub mod files;
+pub mod git_branches;
 pub mod git_changes;
+pub mod git_host;
 pub mod live_sources;
 pub mod mcp;
 pub mod models;
@@ -109,6 +112,13 @@ pub fn run() {
             commands::cli::pin_project,
             commands::cli::list_changes,
             commands::cli::read_diff,
+            commands::cli::list_directory,
+            commands::cli::list_branches,
+            commands::cli::run_git,
+            commands::cli::list_pulls,
+            commands::cli::open_pull,
+            commands::cli::read_file,
+            commands::cli::write_file,
             commands::cli::list_tools,
             commands::cli::open_terminal,
             commands::cli::write_terminal,

@@ -3,7 +3,7 @@
 use std::{
     os::unix::fs::PermissionsExt,
     path::Path,
-    sync::mpsc::channel,
+    sync::{OnceLock, mpsc::channel},
     time::{Duration, Instant},
 };
 
@@ -32,6 +32,18 @@ const AGENTS: [(Tool, &str); 4] = [
 /// Printed before PATH, to find it among whatever the user's profile prints.
 const PATH_MARK: &str = "carson-path:";
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// PATH of the user's terminals, once it has been read.
+static USER_PATH: OnceLock<String> = OnceLock::new();
+
+/// Where to find programs such as glab, git-lfs and what git hooks run: the PATH
+/// of an app started by Finder has none of them.
+pub fn search_path() -> String {
+    USER_PATH.get().cloned().unwrap_or_else(|| {
+        let path = std::env::var("PATH").unwrap_or_default();
+        format!("{path}:/usr/bin:/opt/homebrew/bin:/usr/local/bin")
+    })
+}
 
 impl Tool {
     /// Agents are started by the user's shell too: only its profile knows where
@@ -72,6 +84,9 @@ pub fn installed_tools(terminals: &Terminals, probe: CommandBuilder) -> Result<V
         .lines()
         .find_map(|line| line.strip_prefix(PATH_MARK))
         .unwrap_or_default();
+    if !path.is_empty() {
+        let _ = USER_PATH.set(path.to_owned());
+    }
     let found = AGENTS
         .iter()
         .filter(|(_, program)| {

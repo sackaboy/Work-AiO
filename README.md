@@ -63,9 +63,21 @@ Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu ba
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
   closes.
-- **Changes** (right) – files that are not committed yet, with their difference from
-  the last commit. It refreshes every few seconds and only reads: staging and
-  committing stay in the terminal. The **Changes** button hides it.
+- **Files** (right) – every file of the project, hidden ones included. Double-click a
+  file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an
+  agent, changed the file meanwhile, saving asks before it overwrites.
+- **Changes** (right) – files that are not committed yet. Click one to see its
+  difference from the last commit, or double-click to open the whole file.
+- **Git** (right) – branches and pull requests (merge requests on GitLab): switch,
+  create, merge, fetch, pull, push, and check out a pull request. Staging and
+  committing stay in the terminal.
+
+The buttons at the top right switch between these three; the active one hides the side.
+
+**Account** in Git chooses who signs in to the server. *Automatic* takes `glab` for
+GitLab, also self-hosted, and GitHub Desktop for GitHub. Carson CLI stores no token of
+its own: `glab` answers from its configuration, and GitHub Desktop keeps its accounts in
+the Keychain, so macOS asks before they are read.
 
 Drag the inner edge of the left list or of Changes to resize it; double-click the edge
 to go back to the default width.
@@ -73,6 +85,7 @@ to go back to the default width.
 | In a terminal | |
 | --- | --- |
 | `Cmd+C` / `Cmd+V` | Copy the selection / paste text or an image |
+| `Cmd+W` | Close the tab; it asks first when something still runs |
 | `Option+Click` | Move the cursor to where you click |
 | `Option+←` / `Option+→` | Move by word |
 | `Cmd+←` / `Cmd+→` | Go to the start / end of the line |
@@ -101,6 +114,9 @@ encrypted**. Only your macOS account can read the file, but copies of it, such a
 backups, contain the tokens too: do not share it. Tokens are never written to logs or
 to Git, and the interface never shows a saved token again. They are handed to
 `mcp-remote` through environment variables, not command-line arguments.
+
+Earlier versions kept tokens in the Keychain. They are not taken over: after the update,
+enter each token once more in **Settings → Connections**.
 
 ## Notification start time
 

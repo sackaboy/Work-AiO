@@ -1,17 +1,21 @@
 import { h } from "../dom";
 import type { Tool } from "./api";
 
-export const TOOLS: Record<Tool, { label: string; icon: string; color: string }> = {
+/** What a tab holds: a program, or a file in the editor. */
+export type TabKind = Tool | "file";
+
+export const TOOLS: Record<TabKind, { label: string; icon: string; color: string }> = {
   shell: { label: "Terminal", icon: "❯", color: "#8be36b" },
   claude: { label: "Claude Code", icon: "✻", color: "#e08a63" },
   codex: { label: "Codex", icon: "◎", color: "#8fc7d4" },
   gemini: { label: "Gemini", icon: "✦", color: "#7aa7ff" },
   opencode: { label: "OpenCode", icon: "▣", color: "#c9a0e8" },
+  file: { label: "File", icon: "≡", color: "#8fb0f0" },
 };
 
 export interface TabView {
   id: number;
-  tool: Tool;
+  tool: TabKind;
   title: string | null;
 }
 
@@ -25,7 +29,7 @@ export interface TabsProps {
 
 export const tabTitle = (tab: TabView): string => tab.title ?? TOOLS[tab.tool].label;
 
-export function toolIcon(tool: Tool): HTMLElement {
+export function toolIcon(tool: TabKind): HTMLElement {
   const { icon, color } = TOOLS[tool];
   return h("span", { class: "tool-icon", "aria-hidden": "true", style: `color: ${color}`, text: icon });
 }

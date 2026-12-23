@@ -59,6 +59,73 @@ export interface FileDiff {
   lines: DiffLine[];
 }
 
+export interface FileContent {
+  text: string;
+  /** Changes whenever the content does. */
+  version: string;
+}
+
+export interface Entry {
+  name: string;
+  path: string;
+  folder: boolean;
+}
+
+export interface Folder {
+  entries: Entry[];
+  /** Can be more than `entries` holds. */
+  total: number;
+}
+
+export interface Branch {
+  name: string;
+  /** Set when the branch is only on this remote, not on this computer yet. */
+  remote: string | null;
+  updated: string;
+}
+
+export interface Branches {
+  repository: boolean;
+  current: string | null;
+  default: string | null;
+  /** Newest first. */
+  branches: Branch[];
+  has_remote: boolean;
+  /** The current branch exists on the remote. */
+  published: boolean;
+  ahead: number;
+  behind: number;
+  /** A merge stopped at conflicts. */
+  merging: boolean;
+  /** Files with uncommitted changes. */
+  changed: number;
+}
+
+export type GitAction =
+  | { type: "fetch" }
+  | { type: "pull" }
+  | { type: "push" }
+  | { type: "switch"; name: string; remote: string | null }
+  | { type: "create"; name: string }
+  | { type: "merge"; name: string; remote: string | null }
+  | { type: "abort_merge" }
+  | { type: "checkout_pull"; number: number; branch: string; fork: boolean };
+
+/** Whose sign-in is used on the server. */
+export type Account = "automatic" | "github_desktop" | "glab";
+
+export interface PullRequest {
+  number: number;
+  title: string;
+  author: string;
+  branch: string;
+  /** The branch is in someone's copy of the repository. */
+  fork: boolean;
+  draft: boolean;
+  updated: string;
+  url: string;
+}
+
 export interface TerminalSize {
   rows: number;
   cols: number;
@@ -81,6 +148,20 @@ export interface CliApi {
   listChanges(target: Target): Promise<Changes>;
   /** Difference between the last commit and the file on disk. */
   readDiff(target: Target, path: string, status: FileStatus): Promise<FileDiff>;
+  /** Lists a folder; null is the project itself. */
+  listDirectory(target: Target, path: string | null): Promise<Folder>;
+  readFile(target: Target, path: string): Promise<FileContent>;
+  /**
+   * Resolves to the new version, or to null when the file is no longer the given version and was left alone.
+   * Without a version it is overwritten.
+   */
+  writeFile(target: Target, path: string, text: string, version: string | null): Promise<string | null>;
+
+  listBranches(target: Target): Promise<Branches>;
+  runGit(target: Target, action: GitAction, account: Account): Promise<void>;
+  listPulls(target: Target, account: Account): Promise<PullRequest[]>;
+  /** Opens a pull request, or the page to write one, in the browser. */
+  openPull(target: Target, page: { url: string } | { branch: string }): Promise<void>;
 
   /** The shell and the agents installed on this computer. */
   listTools(): Promise<Tool[]>;
@@ -105,6 +186,15 @@ export const tauriCliApi: CliApi = {
 
   listChanges: ({ spaceId, project }) => invoke("list_changes", { spaceId, project }),
   readDiff: ({ spaceId, project }, path, status) => invoke("read_diff", { spaceId, project, path, status }),
+  listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
+  readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
+  writeFile: ({ spaceId, project }, path, text, version) =>
+    invoke("write_file", { spaceId, project, path, text, version }),
+
+  listBranches: ({ spaceId, project }) => invoke("list_branches", { spaceId, project }),
+  runGit: ({ spaceId, project }, action, account) => invoke("run_git", { spaceId, project, action, account }),
+  listPulls: ({ spaceId, project }, account) => invoke("list_pulls", { spaceId, project, account }),
+  openPull: ({ spaceId, project }, page) => invoke("open_pull", { spaceId, project, ...page }),
 
   listTools: () => invoke("list_tools"),
   openTerminal: ({ spaceId, project }, tool, { rows, cols }, events) => {

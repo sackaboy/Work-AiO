@@ -178,6 +178,53 @@ describe("Tabs", () => {
     expect(cleanTitle("✳ ")).toBeNull();
   });
 
+  describe("Cmd+W", () => {
+    const press = (init: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent("keydown", { key: "w", metaKey: true, bubbles: true, cancelable: true, ...init });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it("closes the tab on screen, never the window", async () => {
+      const { panes, shown } = await start();
+      open("shell");
+
+      expect(press()).toBe(true);
+      await flush();
+      expect(panes[1].dispose).toHaveBeenCalledOnce();
+      expect(shown()).toEqual([panes[0]]);
+
+      press();
+      await flush();
+      expect(titles()).toEqual([]);
+      // Without this the system would close the window.
+      expect(press()).toBe(true);
+    });
+
+    it("asks once before it ends a session, however often it is pressed", async () => {
+      const { panes } = await start();
+      open("claude");
+      panes[1].busy = true;
+
+      press();
+      press({ repeat: true });
+      await flush();
+      press();
+      await flush();
+
+      expect(all(root, "dialog")).toHaveLength(1);
+      expect(panes[1].dispose).not.toHaveBeenCalled();
+      expect(titles()).toHaveLength(2);
+    });
+
+    it("leaves other shortcuts alone", async () => {
+      await start();
+      expect(press({ metaKey: false, ctrlKey: true })).toBe(false);
+      expect(press({ shiftKey: true })).toBe(false);
+      expect(titles()).toHaveLength(1);
+    });
+  });
+
   describe("right click", () => {
     const rightClick = (element: HTMLElement) => {
       const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 90 });

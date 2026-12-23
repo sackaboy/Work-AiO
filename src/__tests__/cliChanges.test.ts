@@ -70,7 +70,7 @@ describe("Changes", () => {
       ["R", "new.ts", "", "staged"],
       ["U", "notes.md", "", ""],
     ]);
-    expect(all(root, "change")[1].title).toBe("old.ts → new.ts");
+    expect(all(root, "change")[1].title).toContain("old.ts → new.ts");
     expect(byId(root, "changes-count").textContent).toBe("603");
     expect(root.textContent).toContain("and 600 more files");
   });

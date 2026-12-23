@@ -5,9 +5,14 @@ use tauri::{
     ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
 };
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{
+    bookmarks::is_http_url,
+    files::{self, FileContent, Folder},
+    git_branches::{self, Branches, GitAction},
     git_changes::{self, Changes, FileDiff, FileStatus},
+    git_host::{self, Account, PullRequest, Remote},
     repository::Repository,
     show_cli_window,
     spaces::{SpaceKind, SpaceView},
@@ -127,6 +132,113 @@ pub fn read_diff<R: Runtime>(
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     git_changes::read_diff(&directory, &path, status)
+}
+
+#[tauri::command(async)]
+pub fn list_directory<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: Option<String>,
+) -> Result<Folder, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    files::list_directory(&directory, path.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn list_branches<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Branches, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_branches::read_branches(&directory)
+}
+
+#[tauri::command(async)]
+pub fn run_git<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    action: GitAction,
+    account: Account,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_branches::run_action(&directory, &action, account)
+}
+
+#[tauri::command(async)]
+pub fn list_pulls<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    account: Account,
+) -> Result<Vec<PullRequest>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_host::list_pulls(&directory, account)
+}
+
+/// Opens a page in the browser: an existing pull request by its address, or the
+/// page to write one for `branch`.
+#[tauri::command(async)]
+pub fn open_pull<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    url: Option<String>,
+    branch: Option<String>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let address = match url {
+        Some(url) if is_http_url(&url) => url,
+        Some(_) => return Err("this is not a web address".to_owned()),
+        None => {
+            let directory = repository.space(space_id)?.directory(project.as_deref())?;
+            Remote::of(&directory)?.new_pull_url(&branch.ok_or("check out a branch first")?)
+        }
+    };
+    window
+        .opener()
+        .open_url(address, None::<&str>)
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+pub fn read_file<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+) -> Result<FileContent, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    files::read_file(&directory, &path)
+}
+
+/// `version` is the one that was read; without it a newer file is overwritten.
+#[tauri::command(async)]
+pub fn write_file<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    text: String,
+    version: Option<String>,
+) -> Result<Option<String>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    files::write_file(&directory, &path, &text, version.as_deref())
 }
 
 /// Reads the user's shell profile, which can take a moment.

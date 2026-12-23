@@ -494,11 +494,82 @@ input {
   gap: 8px;
 }
 
+/* ---------- editor ---------- */
+
+.editor-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.editor-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 12px 8px 16px;
+  color: var(--muted);
+}
+
+.editor-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-status {
+  flex: none;
+  margin-left: auto;
+  color: #ffd166;
+}
+
+.editor-status.error {
+  color: var(--danger);
+}
+
+.editor-conflict {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editor-conflict span {
+  flex: 1;
+}
+
+.editor-conflict .button {
+  color: var(--text);
+}
+
+.editor-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 0 0 10px 10px;
+}
+
+.button.small {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.button:disabled {
+  opacity: 0.5;
+}
+
 /* ---------- changes ---------- */
+
+.right-toggles {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
+}
 
 .changes-toggle {
   flex: none;
-  margin-left: auto;
   padding: 4px 10px;
   border: 0;
   border-radius: 6px;
@@ -669,6 +740,219 @@ input {
   margin: 4px 0;
   background: #1d2230;
   color: #8fa6d6;
+}
+
+/* ---------- files and git ---------- */
+
+.side-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.side-list {
+  flex: 1;
+  min-height: 0;
+  padding: 0 6px 8px;
+  overflow-y: auto;
+}
+
+.file-row {
+  align-items: center;
+  gap: 5px;
+}
+
+.file-arrow {
+  flex: none;
+  width: 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.file-name,
+.git-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-icon,
+.git-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.file-icon.folder {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.2c0-.7.5-1.2 1.2-1.2h2.9l1.5 1.7h5.2c.7 0 1.2.5 1.2 1.2v5.9c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2z'/%3E%3C/svg%3E");
+  color: #8fc7d4;
+}
+
+.file-icon.file {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 2.3h5l3 3v8.4H4zM9 2.5v3h3'/%3E%3C/svg%3E");
+  color: var(--muted);
+}
+
+.git-icon.branch {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='4.5' cy='3.5' r='1.8'/%3E%3Ccircle cx='4.5' cy='12.5' r='1.8'/%3E%3Ccircle cx='11.5' cy='4.5' r='1.8'/%3E%3Cpath d='M4.5 5.3v5.4M11.5 6.3c0 2.7-3.5 2.2-6.4 4.6'/%3E%3C/svg%3E");
+}
+
+.git-icon.merge {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='4.5' cy='3.5' r='1.8'/%3E%3Ccircle cx='4.5' cy='12.5' r='1.8'/%3E%3Ccircle cx='11.5' cy='9' r='1.8'/%3E%3Cpath d='M4.5 5.3v5.4M4.7 5.3c.6 2.3 2.3 3.6 5 3.7'/%3E%3C/svg%3E");
+}
+
+.git-icon.pull {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='4' cy='3.5' r='1.8'/%3E%3Ccircle cx='4' cy='12.5' r='1.8'/%3E%3Ccircle cx='12' cy='12.5' r='1.8'/%3E%3Cpath d='M4 5.3v5.4M12 10.7V6.5c0-1.7-1-2.5-2.5-2.5H8M9.5 2.3 7.8 4l1.7 1.7'/%3E%3C/svg%3E");
+  color: #8be36b;
+}
+
+.git-icon.check {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 8.5 3.2 3.2L13 4.8'/%3E%3C/svg%3E");
+}
+
+.git-sync {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  padding: 10px 12px;
+}
+
+.git-message {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  max-height: 120px;
+  margin: 0 12px 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--raised);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.git-message span:not(.spinner) {
+  flex: 1;
+}
+
+.git-message.error {
+  background: #3a1f26;
+  color: var(--danger);
+}
+
+.git-tabs {
+  display: flex;
+  flex: none;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.git-tab {
+  flex: 1;
+  height: 34px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  background: transparent;
+}
+
+.git-tab + .git-tab {
+  border-left: 1px solid var(--border);
+}
+
+.git-tab.active {
+  border-bottom-color: #3f7ae0;
+}
+
+.git-filter {
+  gap: 8px;
+  margin: 10px 12px 0;
+}
+
+.git .side-list h2 {
+  margin: 0;
+  padding: 12px 8px 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.git-row {
+  align-items: center;
+  min-height: 30px;
+}
+
+.git-row:disabled {
+  opacity: 0.55;
+}
+
+.git-row.pull {
+  min-height: 46px;
+}
+
+.git-time {
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.space-row:hover .git-time {
+  visibility: hidden;
+}
+
+.git-chip {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.git-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.git-footer:empty {
+  display: none;
+}
+
+.git-hint {
+  flex: 1;
+}
+
+.git-merge {
+  width: 100%;
+  min-width: 0;
+}
+
+.git-account {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 10px;
+  color: var(--muted);
+}
+
+.git-account select {
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
 }
 
 /* ---------- menus and dialogs ---------- */

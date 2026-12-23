@@ -4,14 +4,20 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { CliApi, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
+import { createFilePane, type FilePane, keptDrafts } from "./editor";
+import { createFilesPanel } from "./files";
+import { createGitPanel } from "./git";
 import { type MenuItem, openMenu } from "./menu";
+import type { SidePanel } from "./panel";
 import { createResizer } from "./resize";
 import { firstTarget, renderSpaces, sameTarget } from "./spaces";
-import { cleanTitle, renderTabs, TOOLS, type TabView, tabTitle, toolIcon } from "./tabs";
+import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, toolIcon } from "./tabs";
 import { createTerminalPane, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh">>;
+  /** The file in the editor. */
+  path: string | null;
 }
 
 /** The tabs of one project. */
@@ -21,8 +27,11 @@ interface Group {
   active: number | null;
 }
 
-const CHANGES_KEY = "carson-cli.changes";
+const RIGHT_KEY = "carson-cli.changes";
+const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git" };
+type RightView = keyof typeof RIGHT_VIEWS;
 const AGENTS_REFRESH_MS = 1000;
+const FILE_REFRESH_MS = 3000;
 
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
@@ -36,6 +45,7 @@ export function createCliApp(
   root: HTMLElement,
   api: CliApi,
   createPane: typeof createTerminalPane = createTerminalPane,
+  createFile: typeof createFilePane = createFilePane,
 ): { ready: Promise<void> } {
   let spaces: Space[] = [];
   let selected: Target | null = null;
@@ -85,13 +95,35 @@ export function createCliApp(
   const stage = h("div", { class: "stage" });
   const empty = h("div", { class: "empty", testid: "empty" });
   const host = h("div");
-  const changes = createChangesPanel(api, (branch) => {
-    // Switched in a terminal; the list on the left still shows the old one.
-    if (branch !== findProject(spaces, selected)?.branch) void reload();
+  const changes = createChangesPanel(
+    api,
+    (branch) => {
+      // Switched in a terminal; the list on the left still shows the old one.
+      if (branch !== findProject(spaces, selected)?.branch) void reload();
+    },
+    (file) => {
+      if (file.status === "deleted") {
+        error = `${file.path} was deleted, so there is no file to open.`;
+        render();
+      } else {
+        openFile(file.path);
+      }
+    },
+  );
+  const files = createFilesPanel(api, openFile);
+  const git = createGitPanel(api, host, () => {
+    void reload();
+    void changes.refresh();
+    void files.refresh();
+    void currentTab()?.pane.refresh?.();
   });
-  let changesOpen = localStorage.getItem(CHANGES_KEY) !== "closed";
-  changes.setOpen(changesOpen);
-  const work = h("div", { class: "work" }, h("div", { class: "panel" }, header, stage, empty), changes.element);
+  const rightPanels: Record<RightView, SidePanel> = { files, changes, git };
+  const right = h("aside", { class: "changes", "aria-label": "Project" }, files.element, changes.element, git.element);
+  const storedView = localStorage.getItem(RIGHT_KEY);
+  /** Nothing when the right side is closed. */
+  let rightView: RightView | null = null;
+  showRight(storedView === "closed" ? null : storedView === "files" || storedView === "git" ? storedView : "changes");
+  const work = h("div", { class: "work" }, h("div", { class: "panel" }, header, stage, empty), right);
   sidebar.append(
     createResizer({
       label: "Resize Spaces",
@@ -103,11 +135,11 @@ export function createCliApp(
       max: 520,
     }),
   );
-  changes.element.append(
+  right.append(
     createResizer({
-      label: "Resize Changes",
+      label: "Resize the right side",
       testid: "resize-changes",
-      panel: changes.element,
+      panel: right,
       edge: "left",
       variable: "--changes-width",
       min: 240,
@@ -116,11 +148,10 @@ export function createCliApp(
   );
   root.replaceChildren(sidebar, h("main", { class: "main" }, tabBar, notice, work), host);
 
-  function toggleChanges(): void {
-    changesOpen = !changesOpen;
-    localStorage.setItem(CHANGES_KEY, changesOpen ? "open" : "closed");
-    changes.setOpen(changesOpen);
-    render();
+  function showRight(next: RightView | null): void {
+    rightView = next;
+    right.hidden = next === null;
+    for (const [name, panel] of Object.entries(rightPanels)) panel.setOpen(name === next);
   }
 
   const currentGroup = (): Group | undefined => (selected ? groups.get(keyOf(selected)) : undefined);
@@ -142,7 +173,7 @@ export function createCliApp(
     const active = currentTab();
     return Array.from(groups.values()).flatMap(({ target, tabs }) =>
       tabs
-        .filter((tab) => tab.tool !== "shell" && tab.pane.state() !== "ended")
+        .filter((tab) => tab.tool !== "shell" && tab.tool !== "file" && tab.pane.state() !== "ended")
         .map((tab) => ({
           id: tab.id,
           tool: tab.tool,
@@ -212,16 +243,28 @@ export function createCliApp(
       ...(group
         ? renderTabs({ tabs: group.tabs, active: group.active, select: selectTab, close: (id) => void closeTab(id), add: tabMenu })
         : []),
-      h("button", {
-        type: "button",
-        class: `changes-toggle${changesOpen ? " active" : ""}`,
-        testid: "toggle-changes",
-        "aria-pressed": String(changesOpen),
-        text: "Changes",
-        on: { click: toggleChanges },
-      }),
+      h(
+        "div",
+        { class: "right-toggles" },
+        ...Object.entries(RIGHT_VIEWS).map(([name, label]) =>
+          h("button", {
+            type: "button",
+            class: `changes-toggle${rightView === name ? " active" : ""}`,
+            testid: `toggle-${name}`,
+            "aria-pressed": String(rightView === name),
+            text: label,
+            on: {
+              click: () => {
+                showRight(rightView === name ? null : (name as RightView));
+                localStorage.setItem(RIGHT_KEY, rightView ?? "closed");
+                render();
+              },
+            },
+          }),
+        ),
+      ),
     );
-    changes.show(selected);
+    for (const panel of Object.values(rightPanels)) panel.show(selected);
     findByFocusKey(root, focused)?.focus();
     header.replaceChildren(
       h("strong", { testid: "project-name", text: project?.name ?? "Carson CLI" }),
@@ -283,24 +326,47 @@ export function createCliApp(
     openTab("shell", target);
   }
 
-  function openTab(tool: Tool, target: Target): void {
+  /** Adds a tab and shows it. `create` gets the function that names the tab. */
+  function addTab(
+    target: Target,
+    tool: TabKind,
+    path: string | null,
+    create: (setTitle: (title: string | null) => void) => Tab["pane"],
+  ): void {
     selected = target;
     const group = groups.get(keyOf(target)) ?? { target, tabs: [], active: null };
     groups.set(keyOf(target), group);
-    const id = (lastTab += 1);
-    const pane = createPane(api, target, tool, (title) => {
-      // A shell reports its folder, which the header already shows.
-      const next = tool === "shell" ? null : cleanTitle(title);
-      if (next === tab.title) return;
-      tab.title = next;
+    const pane = create((title) => {
+      if (title === tab.title) return;
+      tab.title = title;
       render();
     });
-    const tab: Tab = { id, tool, title: null, pane };
+    const tab: Tab = { id: (lastTab += 1), tool, title: null, path, pane };
     group.tabs.push(tab);
-    group.active = id;
+    group.active = tab.id;
     stage.append(pane.element);
     render();
     void pane.start();
+  }
+
+  function openTab(tool: Tool, target: Target): void {
+    addTab(target, tool, null, (setTitle) =>
+      // A shell reports its folder, which the header already shows.
+      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title))),
+    );
+  }
+
+  function openFile(path: string): void {
+    const target = selected;
+    // A path that ends with a slash is a repository of its own.
+    if (!target || path.endsWith("/")) return;
+    error = null;
+    const open = currentGroup()?.tabs.find((tab) => tab.path === path);
+    if (open) {
+      selectTab(open.id);
+      return;
+    }
+    addTab(target, "file", path, (setTitle) => createFile(api, target, path, setTitle, () => void changes.refresh()));
   }
 
   function selectTab(id: number): void {
@@ -310,6 +376,7 @@ export function createCliApp(
     group.active = id;
     render();
     currentTab()?.pane.focus();
+    void currentTab()?.pane.refresh?.();
   }
 
   async function closeTab(id: number): Promise<void> {
@@ -329,6 +396,15 @@ export function createCliApp(
     if (!(await tab.pane.isBusy().catch(() => true))) return close();
     const project = findProject(spaces, group.target)?.name ?? group.target.project ?? "this project";
     const { label } = TOOLS[tab.tool];
+    if (tab.tool === "file") {
+      openConfirmDialog(host, {
+        title: "Discard changes?",
+        message: `${tab.path} has edits that are not saved. Closing the tab discards them.`,
+        confirmLabel: "Discard changes",
+        confirm: close,
+      });
+      return;
+    }
     if (tab.tool === "shell") {
       openConfirmDialog(host, {
         title: "Close terminal?",
@@ -416,7 +492,7 @@ export function createCliApp(
   function remove(space: Space): void {
     openConfirmDialog(host, {
       title: "Remove space",
-      message: `Remove “${space.name}” from the list? Its terminals are closed. The files on disk are kept.`,
+      message: `Remove “${space.name}” from the list? Its tabs are closed: running sessions end and unsaved edits are lost. The files on disk are kept.`,
       confirmLabel: "Remove",
       confirm: async () => {
         await api.removeSpace(space.id);
@@ -433,19 +509,38 @@ export function createCliApp(
 
   // The system menu offers Reload, which would end every terminal. It stays where it helps with text.
   root.addEventListener("contextmenu", (event) => {
-    if (!(event.target as Element).closest("input, textarea, .terminal-pane")) event.preventDefault();
+    if (!(event.target as Element).closest("input, textarea, .terminal-pane, .editor-body")) event.preventDefault();
   });
+
+  // Cmd+W closes the tab. Handled here, it never reaches the system menu, which would close the window.
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key.toLowerCase() !== "w" || !event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const tab = currentTab();
+      if (tab && !event.repeat && !host.hasChildNodes()) void closeTab(tab.id);
+    },
+    true,
+  );
 
   // Agents start and stop working without telling, so look at them regularly.
   window.setInterval(() => {
     if (JSON.stringify(runningAgents()) !== JSON.stringify(agents)) renderSidebar();
   }, AGENTS_REFRESH_MS);
 
+  // An agent may be writing to the file on screen.
+  window.setInterval(() => {
+    if (!document.hidden) void currentTab()?.pane.refresh?.();
+  }, FILE_REFRESH_MS);
+
   // Branches and folders may have changed while another app was in front.
   window.addEventListener("focus", () => {
     void reload();
-    void changes.refresh();
-    if (!host.hasChildNodes() && document.activeElement !== search) currentTab()?.pane.focus();
+    if (rightView) void rightPanels[rightView].refresh();
+    const typing = document.activeElement instanceof HTMLInputElement;
+    if (!host.hasChildNodes() && !typing) currentTab()?.pane.focus();
   });
 
   async function boot(): Promise<void> {
@@ -461,6 +556,11 @@ export function createCliApp(
     await reload();
     const target = firstTarget(spaces);
     if (target && !sameTarget(selected, target)) select(target);
+    const drafts = keptDrafts(spaces.map((space) => space.id));
+    if (drafts.length) {
+      error = `Edits that were not saved are kept. Open the file again to go on: ${drafts.join(", ")}`;
+      render();
+    }
   }
 
   return { ready: boot() };

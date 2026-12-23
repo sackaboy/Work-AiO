@@ -1,0 +1,253 @@
+import { type LanguageSupport, LanguageDescription } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
+import { Compartment, EditorState, type Text, Transaction } from "@codemirror/state";
+import { oneDark } from "@codemirror/theme-one-dark";
+import { EditorView, keymap } from "@codemirror/view";
+import { basicSetup } from "codemirror";
+
+import { errorMessage } from "../api";
+import { h } from "../dom";
+import type { CliApi, Target } from "./api";
+import type { TerminalPane } from "./terminal";
+
+export interface FilePane extends TerminalPane {
+  /** Shows what others wrote to the file, unless there are unsaved edits. */
+  refresh(): Promise<void>;
+}
+
+const look = EditorView.theme(
+  {
+    "&": { height: "100%", backgroundColor: "transparent", fontSize: "13px" },
+    ".cm-scroller": { fontFamily: '"JetBrains Mono", Menlo, monospace', lineHeight: "1.55" },
+    ".cm-gutters": { backgroundColor: "transparent", color: "#6b6f7d", border: "none" },
+  },
+  { dark: true },
+);
+
+const DRAFT = "carson-cli.draft:";
+const DRAFT_MS = 300;
+
+const draftKey = ({ spaceId, project }: Target, path: string): string => DRAFT + JSON.stringify([spaceId, project, path]);
+
+/**
+ * Paths of files with unsaved edits from before the app was closed. Quitting asks
+ * nothing on macOS, so edits are kept as drafts. Those of removed spaces are dropped.
+ */
+export function keptDrafts(spaceIds: number[]): string[] {
+  const paths: string[] = [];
+  for (const key of Object.keys(localStorage)) {
+    if (!key.startsWith(DRAFT)) continue;
+    const [spaceId, , path] = JSON.parse(key.slice(DRAFT.length)) as [number, string | null, string];
+    if (spaceIds.includes(spaceId)) paths.push(path);
+    else localStorage.removeItem(key);
+  }
+  return paths;
+}
+
+/** Windows line ends only when every line has them; otherwise nothing is converted. */
+export function lineSeparatorOf(text: string): string {
+  return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
+}
+
+/** A tab with a whole file, to read and to edit. */
+export function createFilePane(
+  api: CliApi,
+  target: Target,
+  path: string,
+  onTitle: (title: string) => void,
+  onSaved: () => void,
+): FilePane {
+  const name = path.slice(path.lastIndexOf("/") + 1);
+  const status = h("span", { class: "editor-status", testid: "editor-status" });
+  const saveButton = h("button", {
+    type: "button",
+    class: "button small",
+    testid: "editor-save",
+    title: "Save (⌘S)",
+    text: "Save",
+    on: { click: () => void save() },
+  });
+  const conflict = h(
+    "div",
+    { class: "notice editor-conflict", role: "alert", testid: "editor-conflict", hidden: true },
+    h("span", { text: "This file was changed by another program since you opened it." }),
+    h("button", {
+      type: "button",
+      class: "button small",
+      testid: "editor-reload",
+      text: "Discard my edits",
+      on: { click: () => void load(true) },
+    }),
+    h("button", {
+      type: "button",
+      class: "button small",
+      testid: "editor-overwrite",
+      text: "Overwrite the file",
+      on: { click: () => void save(true) },
+    }),
+  );
+  const body = h("div", { class: "editor-body" });
+  const element = h(
+    "div",
+    { class: "editor-pane", testid: "editor" },
+    h("div", { class: "editor-bar" }, h("span", { class: "editor-path", text: path }), status, saveButton),
+    conflict,
+    body,
+  );
+
+  const language = new Compartment();
+  let support: LanguageSupport | null = null;
+  let view: EditorView | null = null;
+  let version = "";
+  /** The text on disk, as far as we know. */
+  let saved: Text | null = null;
+  let error: string | null = null;
+  let saving = false;
+  let disposed = false;
+  const key = draftKey(target, path);
+  let draftTimer = 0;
+
+  const isDirty = (): boolean => view !== null && saved !== null && !view.state.doc.eq(saved);
+
+  function update(): void {
+    const dirty = isDirty();
+    onTitle(dirty ? `${name} ●` : name);
+    status.textContent = error ?? (saving ? "Saving…" : dirty ? "Unsaved" : "");
+    status.classList.toggle("error", error !== null);
+    saveButton.disabled = !dirty || saving;
+  }
+
+  function keepDraft(): void {
+    window.clearTimeout(draftTimer);
+    try {
+      if (view && isDirty()) localStorage.setItem(key, JSON.stringify({ version, text: view.state.sliceDoc() }));
+      else localStorage.removeItem(key);
+    } catch {
+      // Too large to keep; saving still works.
+    }
+  }
+
+  /** Puts back edits from before the app was closed, as edits that are not saved. */
+  function restoreDraft(editor: EditorView): void {
+    const stored = localStorage.getItem(key);
+    if (stored === null) return;
+    const draft = JSON.parse(stored) as { version: string; text: string };
+    replaceText(editor, draft.text);
+    // Of the file that was edited, so that saving notices when it has changed since.
+    if (isDirty()) version = draft.version;
+  }
+
+  function newState(text: string): EditorState {
+    return EditorState.create({
+      doc: text,
+      extensions: [
+        EditorState.lineSeparator.of(lineSeparatorOf(text)),
+        keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }]),
+        basicSetup,
+        look,
+        oneDark,
+        language.of(support ?? []),
+        EditorView.updateListener.of((change) => {
+          if (!change.docChanged) return;
+          update();
+          window.clearTimeout(draftTimer);
+          draftTimer = window.setTimeout(keepDraft, DRAFT_MS);
+        }),
+      ],
+    });
+  }
+
+  /** Replaces only what is different, so the cursor and the scroll position stay. */
+  function replaceText(editor: EditorView, text: string): void {
+    if (lineSeparatorOf(text) !== editor.state.lineBreak) {
+      editor.setState(newState(text));
+      return;
+    }
+    const next = editor.state.toText(text);
+    const [from, to] = [editor.state.doc.toString(), next.toString()];
+    const shorter = Math.min(from.length, to.length);
+    let start = 0;
+    while (start < shorter && from[start] === to[start]) start += 1;
+    let end = 0;
+    while (end < shorter - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end += 1;
+    editor.dispatch({
+      changes: { from: start, to: from.length - end, insert: next.slice(start, to.length - end) },
+      annotations: Transaction.addToHistory.of(false),
+    });
+  }
+
+  /** Reads the file. Unsaved edits are dropped only when the user asked for that. */
+  async function load(discard = false): Promise<void> {
+    const known = version;
+    try {
+      const file = await api.readFile(target, path);
+      if (disposed || saving || known !== version || (isDirty() && !discard)) return;
+      error = null;
+      if (file.version !== version || discard) {
+        version = file.version;
+        const first = view === null;
+        if (!view) view = new EditorView({ state: newState(file.text), parent: body });
+        else replaceText(view, file.text);
+        saved = view.state.doc;
+        conflict.hidden = true;
+        if (first) restoreDraft(view);
+        keepDraft();
+      }
+    } catch (thrown) {
+      error = errorMessage(thrown);
+    }
+    update();
+  }
+
+  async function save(overwrite = false): Promise<void> {
+    if (!view || saving || (!isDirty() && !overwrite)) return;
+    const doc = view.state.doc;
+    saving = true;
+    error = null;
+    update();
+    try {
+      const next = await api.writeFile(target, path, view.state.sliceDoc(), overwrite ? null : version);
+      conflict.hidden = next !== null;
+      if (next !== null) {
+        version = next;
+        saved = doc;
+        keepDraft();
+        onSaved();
+      }
+    } catch (thrown) {
+      error = errorMessage(thrown);
+    }
+    saving = false;
+    update();
+  }
+
+  async function loadLanguage(): Promise<void> {
+    support = (await LanguageDescription.matchFilename(languages, name)?.load()) ?? null;
+    if (support) view?.dispatch({ effects: language.reconfigure(support) });
+  }
+
+  return {
+    element,
+    async start() {
+      update();
+      await load();
+      view?.focus();
+      // Without colours the file can still be edited.
+      await loadLanguage().catch(() => {});
+    },
+    focus: () => view?.focus(),
+    isBusy: async () => isDirty(),
+    state: () => "idle",
+    async refresh() {
+      if (!isDirty()) await load();
+    },
+    dispose() {
+      disposed = true;
+      window.clearTimeout(draftTimer);
+      // Closing a tab with edits asks first, so they are not wanted any more.
+      localStorage.removeItem(key);
+      view?.destroy();
+      element.remove();
+    },
+  };
+}

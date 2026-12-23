@@ -1,11 +1,10 @@
 import { h } from "../dom";
-import type { Tool } from "./api";
-import { toolIcon } from "./tabs";
+import { type TabKind, toolIcon } from "./tabs";
 
 export interface AgentView {
   /** Id of its tab. */
   id: number;
-  tool: Tool;
+  tool: TabKind;
   title: string;
   project: string;
   working: boolean;

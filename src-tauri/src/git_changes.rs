@@ -9,7 +9,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::spaces::{current_branch, repository_root};
+use crate::{
+    spaces::{current_branch, repository_root},
+    tools::search_path,
+};
 
 /// More would only slow the window down; the list says how many there are.
 const MAX_FILES: usize = 500;
@@ -101,6 +104,8 @@ pub fn read_diff(directory: &Path, path: &str, status: FileStatus) -> Result<Fil
     };
     let mut command = git(&root);
     command.args([
+        // Only here: git hands this on to the hooks of other commands.
+        "--literal-pathspecs",
         "diff",
         "--no-ext-diff",
         "--no-textconv",
@@ -139,21 +144,17 @@ fn last_commit(root: &Path) -> Result<String, String> {
         .to_owned())
 }
 
-fn git(root: &Path) -> Command {
+pub(crate) fn git(root: &Path) -> Command {
     let mut command = Command::new("git");
     command
-        .args(["--no-optional-locks", "--literal-pathspecs"])
+        .arg("--no-optional-locks")
         // Would start a program that the repository chooses.
         .args(["-c", "core.fsmonitor=false"])
         .current_dir(root)
-        .env("LC_ALL", "C")
+        // English messages, and UTF-8 for the hooks that git may run.
+        .env("LC_ALL", "en_US.UTF-8")
         .stdin(Stdio::null());
-    // Filters such as git-lfs are not on the PATH of an app started by Finder.
-    let path = std::env::var("PATH").unwrap_or_default();
-    command.env(
-        "PATH",
-        format!("{path}:/usr/bin:/opt/homebrew/bin:/usr/local/bin"),
-    );
+    command.env("PATH", search_path());
     command
 }
 
@@ -201,7 +202,7 @@ fn limited_output(mut command: Command) -> Result<(Vec<u8>, bool), String> {
     }
 }
 
-fn changed_files(root: &Path) -> Result<Vec<ChangedFile>, String> {
+pub(crate) fn changed_files(root: &Path) -> Result<Vec<ChangedFile>, String> {
     let mut command = git(root);
     command.args([
         "status",

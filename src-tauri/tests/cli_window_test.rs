@@ -44,6 +44,13 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::pin_project,
             cli::list_changes,
             cli::read_diff,
+            cli::list_directory,
+            cli::list_branches,
+            cli::run_git,
+            cli::list_pulls,
+            cli::open_pull,
+            cli::read_file,
+            cli::write_file,
             cli::list_tools,
             cli::open_terminal,
             cli::write_terminal,
@@ -69,6 +76,22 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ("list_spaces", json!({})),
         ("list_tools", json!({})),
         ("list_changes", json!({ "spaceId": 1 })),
+        ("list_directory", json!({ "spaceId": 1 })),
+        ("list_branches", json!({ "spaceId": 1 })),
+        (
+            "run_git",
+            json!({ "spaceId": 1, "action": { "type": "fetch" }, "account": "automatic" }),
+        ),
+        ("list_pulls", json!({ "spaceId": 1, "account": "glab" })),
+        (
+            "open_pull",
+            json!({ "spaceId": 1, "url": "https://example.test" }),
+        ),
+        ("read_file", json!({ "spaceId": 1, "path": "a" })),
+        (
+            "write_file",
+            json!({ "spaceId": 1, "path": "a", "text": "" }),
+        ),
         (
             "read_diff",
             json!({ "spaceId": 1, "path": "a", "status": "modified" }),
@@ -125,7 +148,42 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         "read_diff",
         json!({ "spaceId": id, "project": null, "path": "a.txt", "status": "untracked" }),
     );
+    let place = json!({ "spaceId": id, "project": null });
+    let entries = json!([{ "name": "a.txt", "path": "a.txt", "folder": false }]);
+    assert_eq!(
+        read("list_directory", place.clone()),
+        json!({ "entries": entries, "total": 1 })
+    );
+    let action = json!({ "type": "switch", "name": "nowhere", "remote": null });
+    let run =
+        json!({ "spaceId": id, "project": null, "action": action, "account": "github_desktop" });
+    let error = call(&cli, "run_git", InvokeBody::Json(run)).unwrap_err();
+    assert!(error.as_str().unwrap().contains("nowhere"), "{error}");
+    let branches = read("list_branches", place);
+    assert_eq!(
+        branches,
+        json!({
+            "repository": true, "current": "main", "default": null, "branches": [],
+            "has_remote": false, "published": false, "ahead": 0, "behind": 0,
+            "merging": false, "changed": 1
+        })
+    );
+    let file = read(
+        "read_file",
+        json!({ "spaceId": id, "project": null, "path": "a.txt" }),
+    );
+    let version = &file["version"];
+    let saved = read(
+        "write_file",
+        json!({ "spaceId": id, "project": null, "path": "a.txt", "text": "y", "version": version }),
+    );
+    let refused = read(
+        "write_file",
+        json!({ "spaceId": id, "project": null, "path": "a.txt", "text": "z", "version": version }),
+    );
     std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(file["text"], "x\n");
+    assert!(saved.is_string() && refused.is_null(), "{saved} {refused}");
     assert_eq!(
         changes,
         json!({

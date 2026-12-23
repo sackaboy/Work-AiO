@@ -39,7 +39,7 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 
 **Phải: Changes**
 - Danh sách file chưa commit (staged, unstaged, untracked) của Space đang chọn. Bấm vào file để xem diff có màu.
-- Tự làm mới khi cửa sổ được focus và mỗi 3 giây khi panel đang mở. **Chỉ đọc**, không stage, commit hay discard.
+- Tự làm mới khi cửa sổ được focus và mỗi 3 giây khi panel đang mở. Panel này **chỉ đọc**, không stage, commit hay discard.
 
 **Quyết định kỹ thuật**
 - Terminal dùng `@xterm/xterm` ở frontend và `portable-pty` ở Rust. Chọn thư mục bằng `tauri-plugin-dialog`.
@@ -55,6 +55,9 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - `src-tauri/src/terminal.rs`: mở, ghi, đổi kích thước, đóng phiên PTY.
 - `src-tauri/src/tools.rs`: tìm công cụ đã cài và lệnh mở từng công cụ.
 - `src-tauri/src/git_changes.rs`: đọc nhánh, danh sách thay đổi và diff.
+- `src-tauri/src/files.rs`: đọc thư mục, đọc và lưu file trong project.
+- `src-tauri/src/git_branches.rs`, `git_host.rs`: thao tác nhánh; tài khoản và merge request.
+- `src-tauri/migrations/006_tokens.sql`, `007_pins.sql`: token kết nối và project được pin.
 - `src-tauri/src/commands/cli.rs`: các Tauri command cho cửa sổ `cli`, gồm cả lưu ảnh dán.
 - `src-tauri/capabilities/cli.json`: quyền riêng cho cửa sổ `cli`.
 - `src-tauri/tests/spaces_test.rs`, `terminal_test.rs`, `tools_test.rs`, `git_changes_test.rs`, `cli_window_test.rs`: test cho các module trên và quyền của cửa sổ.
@@ -71,6 +74,9 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - `src/cli/spaces.ts`, `tabs.ts`, `terminal.ts`, `changes.ts`: bốn phần giao diện; `menu.ts`: menu thả xuống dùng chung.
 - `src/cli/cli.css`: giao diện tối và bảng màu terminal.
 - `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`, `cliTabs.test.ts`, `cliChanges.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
+
+- `src/cli/input.ts`, `activity.ts`, `agents.ts`, `resize.ts`: phím tắt, nhận biết agent đang chạy, tab Agents, kéo giãn.
+- `src/cli/panel.ts`, `files.ts`, `editor.ts`, `git.ts`: các tab bên phải và trình sửa file.
 
 **Frontend: file sửa**
 - `package.json`: thêm xterm, addon fit/webgl/unicode11 và font JetBrains Mono.
@@ -107,9 +113,15 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
   - [x] Kéo giãn Spaces và Changes
   - [x] Chuột phải vào project để mở công cụ, chặn menu Reload
 
+- [x] **Bổ sung lần hai**
+  - [x] `Cmd+W` đóng tab thay vì ẩn cửa sổ
+  - [x] Bấm đúp file để mở tab xem và sửa code, không ghi đè thay đổi của agent
+  - [x] Tab Files: cây thư mục đầy đủ
+  - [x] Tab Git: nhánh, merge request, fetch, pull, push, merge; tài khoản lấy từ glab hoặc GitHub Desktop
+
 ## 5. Ý tưởng thêm (có trong ảnh, chưa làm nếu bạn không yêu cầu)
 
 - Vòng xoay trạng thái trên tab.
-- Tab **Files** để duyệt file.
+- Tạo, đổi tên, xoá file trong tab Files.
 - Ô **Search or run** (`⇧⌘P`) và mục **This computer**.
 - Khôi phục tab sau khi mở lại app; stage và commit ngay trong Changes.
