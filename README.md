@@ -1,4 +1,4 @@
-# Work Noti
+# Carson
 
 A small macOS menu-bar app that watches Jira and Confluence for you. It lists your
 tickets, keeps bookmarks in folders, and sends a notification when something needs
@@ -45,8 +45,8 @@ npm run verify             # typecheck + build, frontend tests, Rust fmt + tests
 npm run tauri build        # produces the .app bundle
 ```
 
-The bundle is written to `src-tauri/target/release/bundle/macos/Work Noti.app`.
-Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Work Noti.app"`.
+The bundle is written to `src-tauri/target/release/bundle/macos/Carson.app`.
+Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Carson.app"`.
 Because the app is started by Finder, it looks for `npx` in the usual places
 (Homebrew, nvm, Volta). Set `WORK_NOTI_NPX` to a full path if yours is elsewhere.
 

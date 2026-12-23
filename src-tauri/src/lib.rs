@@ -144,7 +144,7 @@ pub fn run() {
             commands::cli::paste_image
         ])
         .build(tauri::generate_context!())
-        .expect("failed to build Work Noti")
+        .expect("failed to build Carson")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen {
