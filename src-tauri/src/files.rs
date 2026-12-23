@@ -22,6 +22,8 @@ const MAX_ENTRIES: usize = 2000;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Entry {
+    /// Several names for folders that hold nothing but the next one, such as
+    /// `com.example.app`; `path` is then the last of them.
     pub name: String,
     /// Relative to the top folder of the repository, like all paths here.
     pub path: String,
@@ -69,7 +71,65 @@ pub fn list_directory(directory: &Path, path: Option<&str>) -> Result<Folder, St
     entries.sort_by_key(|entry| (!entry.folder, entry.name.to_lowercase()));
     let total = entries.len();
     entries.truncate(MAX_ENTRIES);
+    for entry in entries.iter_mut().filter(|entry| entry.folder) {
+        join_single_folders(&folder.join(&entry.name), entry);
+    }
     Ok(Folder { entries, total })
+}
+
+/// Like IntelliJ: a click opens the first folder with something to choose from.
+fn join_single_folders(place: &Path, entry: &mut Entry) {
+    let mut place = place.to_owned();
+    let mut path = PathBuf::from(&entry.path);
+    let separator = if path.parent().is_some_and(is_in_sources) {
+        '.'
+    } else {
+        '/'
+    };
+    // The folder that packages start in keeps a row of its own.
+    while !is_source_root(&path) {
+        let Some(name) = only_folder(&place) else {
+            break;
+        };
+        place.push(&name);
+        path.push(&name);
+        entry.name.push(separator);
+        entry.name.push_str(&name);
+    }
+    if let Some(path) = path.to_str() {
+        entry.path = path.to_owned();
+    }
+}
+
+/// The folder in `folder` when there is nothing else. Links are not followed:
+/// they may lead back up.
+fn only_folder(folder: &Path) -> Option<String> {
+    if folder.is_symlink() {
+        return None;
+    }
+    let mut entries = std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        // Finder leaves these everywhere.
+        .filter(|entry| entry.file_name() != ".DS_Store");
+    let only = entries.next()?;
+    let is_folder = only.file_type().is_ok_and(|kind| kind.is_dir());
+    if entries.next().is_some() || !is_folder || only.file_name() == ".git" {
+        return None;
+    }
+    only.file_name().into_string().ok()
+}
+
+/// `src/main/java`, `src/test/kotlin` and the like, where folders are packages.
+fn is_source_root(path: &Path) -> bool {
+    let mut names = path.iter().rev().filter_map(|name| name.to_str());
+    let language = names.next();
+    names.next();
+    matches!(language, Some("java" | "kotlin" | "scala" | "groovy")) && names.next() == Some("src")
+}
+
+fn is_in_sources(path: &Path) -> bool {
+    path.ancestors().any(is_source_root)
 }
 
 /// `path` is relative to the top folder of the repository, as in the list of changes.

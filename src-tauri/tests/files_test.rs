@@ -156,3 +156,63 @@ fn lists_a_folder_with_paths_that_can_be_opened() {
         assert!(list_directory(&repo, Some(path)).is_err(), "{path}");
     }
 }
+
+/// A Java project: rows and what a click on them leads to.
+#[test]
+fn joins_folders_that_hold_only_the_next_one() {
+    let folder = TestFolder::new("packages");
+    let repo = folder.repo();
+    let app = "src/main/java/com/stove/social/coffice";
+    for path in [
+        &format!("{app}/api/v1/Api.java"),
+        &format!("{app}/Application.java"),
+        "src/main/resources/application.yml",
+        "src/test/java/com/stove/ATest.java",
+        "docs/api/v2/index.md",
+        "java/com/readme.md",
+    ] {
+        fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+        fs::write(repo.join(path), "").unwrap();
+    }
+    fs::write(repo.join("src/main/java/com/.DS_Store"), "").unwrap();
+    fs::create_dir_all(repo.join("empty/inner")).unwrap();
+    fs::create_dir(repo.join("linked")).unwrap();
+    symlink("..", repo.join("linked/up")).unwrap();
+    let rows = |path: Option<&str>| -> Vec<(String, String)> {
+        let list = list_directory(&repo, path).unwrap();
+        list.entries
+            .into_iter()
+            .map(|entry| (entry.name, entry.path))
+            .collect()
+    };
+    let row = |name: &str, path: &str| (name.to_owned(), path.to_owned());
+
+    assert_eq!(
+        rows(None),
+        [
+            row("docs/api/v2", "docs/api/v2"),
+            row("empty/inner", "empty/inner"),
+            row("java/com", "java/com"),
+            row("linked", "linked"),
+            row("src", "src"),
+            row("thư mục", "thư mục"),
+        ]
+    );
+    // `java` stays a row of its own, also when it is the only folder in `test`.
+    assert_eq!(
+        rows(Some("src")),
+        [row("main", "src/main"), row("test/java", "src/test/java")]
+    );
+    assert_eq!(rows(Some("src/main"))[0], row("java", "src/main/java"));
+    assert_eq!(
+        rows(Some("src/main/java")),
+        [row("com.stove.social.coffice", app)]
+    );
+    assert_eq!(
+        rows(Some(app)),
+        [
+            row("api.v1", &format!("{app}/api/v1")),
+            row("Application.java", &format!("{app}/Application.java")),
+        ]
+    );
+}

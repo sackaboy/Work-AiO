@@ -110,4 +110,24 @@ describe("Files", () => {
     expect(names(root)).toEqual(["outside", "a.ts"]);
     expect(byId(root, "files-note").textContent).toBe("this file no longer exists");
   });
+
+  it("opens joined folders with one click", async () => {
+    const path = "src/main/java/com/stove/social/coffice";
+    const listDirectory = vi.fn(async (_target: Target, wanted: string | null): Promise<Folder> => ({
+      entries: wanted
+        ? [{ name: "Application.java", path: `${path}/Application.java`, folder: false }]
+        : [{ name: "com.stove.social.coffice", path, folder: true }],
+      total: 1,
+    }));
+    const panel = createFilesPanel({ listDirectory } as unknown as CliApi, () => {});
+    document.body.append(panel.element);
+    panel.setOpen(true);
+    panel.show(ONE);
+    await flush();
+    press(byId(panel.element, "tree-folder"), 1);
+    await flush();
+
+    expect(listDirectory).toHaveBeenLastCalledWith(ONE, path);
+    expect(names(panel.element)).toEqual(["com.stove.social.coffice", "Application.java"]);
+  });
 });
