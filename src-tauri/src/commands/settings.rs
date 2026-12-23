@@ -5,7 +5,7 @@ use serde::Serialize;
 use tauri::State;
 
 use crate::{
-    credentials::{ConnectionKind, CredentialStore, KeychainCredentialStore},
+    credentials::{ConnectionKind, CredentialStore, SqliteCredentialStore},
     repository::Repository,
     scheduler::Scheduler,
     settings::{NotificationSettings, OpenTarget, SettingsInput, SettingsView},
@@ -72,7 +72,7 @@ fn build_view(
     now: DateTime<Utc>,
 ) -> Result<SettingsView, String> {
     SettingsView::build(notifications, repository.list_profiles()?, now, |profile| {
-        KeychainCredentialStore::new(&profile.username)
+        SqliteCredentialStore::new(&repository, &profile.username)
             .has_secret(profile.kind)
             .unwrap_or(false)
     })

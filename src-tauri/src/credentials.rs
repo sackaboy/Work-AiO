@@ -1,8 +1,7 @@
-use keyring::Entry;
+use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-pub const JIRA_SERVICE: &str = "work-noti/jira";
-pub const CONFLUENCE_SERVICE: &str = "work-noti/confluence";
+use crate::repository::Repository;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,13 +23,6 @@ impl ConnectionKind {
             "jira" => Some(Self::Jira),
             "confluence" => Some(Self::Confluence),
             _ => None,
-        }
-    }
-
-    pub fn service(self) -> &'static str {
-        match self {
-            Self::Jira => JIRA_SERVICE,
-            Self::Confluence => CONFLUENCE_SERVICE,
         }
     }
 }
@@ -83,42 +75,55 @@ pub trait CredentialStore {
     }
 }
 
-pub struct KeychainCredentialStore {
-    account: String,
+/// Keeps one token for each connection in the app's database. A token belongs to
+/// the username it was saved for.
+pub struct SqliteCredentialStore<'a> {
+    repository: &'a Repository,
+    username: String,
 }
 
-impl KeychainCredentialStore {
-    pub fn new(account: impl Into<String>) -> Self {
+impl<'a> SqliteCredentialStore<'a> {
+    pub fn new(repository: &'a Repository, username: &str) -> Self {
         Self {
-            account: account.into(),
+            repository,
+            username: username.trim().to_owned(),
         }
     }
-
-    fn entry(&self, kind: ConnectionKind) -> Result<Entry, String> {
-        Entry::new(kind.service(), &self.account).map_err(|error| error.to_string())
-    }
 }
 
-impl CredentialStore for KeychainCredentialStore {
+impl CredentialStore for SqliteCredentialStore<'_> {
     fn save(&mut self, kind: ConnectionKind, secret: &str) -> Result<(), String> {
-        self.entry(kind)?
-            .set_password(secret)
+        self.repository
+            .lock()?
+            .execute(
+                "INSERT OR REPLACE INTO connection_tokens (kind, username, token) VALUES (?1, ?2, ?3)",
+                params![kind.as_str(), self.username, secret],
+            )
+            .map(|_| ())
             .map_err(|error| error.to_string())
     }
 
     fn load(&self, kind: ConnectionKind) -> Result<Option<String>, String> {
-        match self.entry(kind)?.get_password() {
-            Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(error.to_string()),
-        }
+        self.repository
+            .lock()?
+            .query_row(
+                "SELECT token FROM connection_tokens WHERE kind = ?1 AND username = ?2",
+                params![kind.as_str(), self.username],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|error| error.to_string())
     }
 
     fn delete(&mut self, kind: ConnectionKind) -> Result<(), String> {
-        match self.entry(kind)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(error.to_string()),
-        }
+        self.repository
+            .lock()?
+            .execute(
+                "DELETE FROM connection_tokens WHERE kind = ?1 AND username = ?2",
+                params![kind.as_str(), self.username],
+            )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 }
 

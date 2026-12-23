@@ -55,9 +55,12 @@ Because the app is started by Finder, it looks for `npx` in the usual places
 
 ### Credentials
 
-Tokens are stored only in the macOS Keychain. They are never written to the SQLite
-database, to logs or to Git, and the interface never shows a saved token again. They
-are handed to `mcp-remote` through environment variables, not command-line arguments.
+Tokens are stored in the app's SQLite database
+(`~/Library/Application Support/net.carson.worknoti/work-noti.sqlite`), **not
+encrypted**. Only your macOS account can read the file, but copies of it, such as
+backups, contain the tokens too: do not share it. Tokens are never written to logs or
+to Git, and the interface never shows a saved token again. They are handed to
+`mcp-remote` through environment variables, not command-line arguments.
 
 ## Notification start time
 

@@ -16,6 +16,7 @@ pub mod terminal;
 pub mod tools;
 
 use std::{
+    os::unix::fs::PermissionsExt,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -129,7 +130,10 @@ pub fn run() {
 fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let data_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
-    let connection = rusqlite::Connection::open(data_dir.join("work-noti.sqlite"))?;
+    let database = data_dir.join("work-noti.sqlite");
+    let connection = rusqlite::Connection::open(&database)?;
+    // It holds the connection tokens: no other account on this Mac may read it.
+    std::fs::set_permissions(&database, std::fs::Permissions::from_mode(0o600))?;
     let repository = Arc::new(Repository::new(connection)?);
 
     let notifier: Arc<dyn Notifier> = Arc::new(TauriNotifier::new(app.handle().clone()));

@@ -9,7 +9,6 @@ path = "src/lib.rs"
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
-keyring = { version = "4.2.0", features = ["v1"] }
 portable-pty = "0.9.0"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.228", features = ["derive"] }

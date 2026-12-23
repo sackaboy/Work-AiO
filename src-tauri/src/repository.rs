@@ -61,6 +61,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .pragma_update(None, "user_version", 5)
             .map_err(db_error)?;
     }
+    if version < 6 {
+        connection
+            .execute_batch(include_str!("../migrations/006_tokens.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 6)
+            .map_err(db_error)?;
+    }
     Ok(())
 }
 

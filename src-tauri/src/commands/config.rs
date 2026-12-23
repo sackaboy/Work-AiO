@@ -3,7 +3,7 @@ use std::sync::Arc;
 use tauri::State;
 
 use crate::{
-    credentials::{ConnectionProfile, ConnectionView, CredentialStore, KeychainCredentialStore},
+    credentials::{ConnectionProfile, ConnectionView, CredentialStore, SqliteCredentialStore},
     mcp::client::McpClient,
     repository::Repository,
     scheduler::Scheduler,
@@ -21,7 +21,7 @@ pub fn save_connection(
         return Err("token is required".to_owned());
     }
 
-    let mut credentials = KeychainCredentialStore::new(&profile.username);
+    let mut credentials = SqliteCredentialStore::new(&repository, &profile.username);
     credentials.save(profile.kind, &token)?;
     repository.save_profile(&profile)?;
     scheduler.trigger();
@@ -29,9 +29,12 @@ pub fn save_connection(
 }
 
 #[tauri::command]
-pub fn test_connection(profile: ConnectionProfile) -> Result<ConnectionView, String> {
+pub fn test_connection(
+    repository: State<'_, Arc<Repository>>,
+    profile: ConnectionProfile,
+) -> Result<ConnectionView, String> {
     validate_profile(&profile)?;
-    let credentials = KeychainCredentialStore::new(&profile.username);
+    let credentials = SqliteCredentialStore::new(&repository, &profile.username);
     let token = credentials
         .load(profile.kind)?
         .ok_or_else(|| "no saved credential for this connection".to_owned())?;

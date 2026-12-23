@@ -128,7 +128,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
       );
       connection.token = ""; // the token never comes back into the page
       connection.configured = result.configured;
-      say(connection, "Connection saved. Token saved in the macOS Keychain.", "ok");
+      say(connection, "Connection saved. Token saved on this Mac.", "ok");
       deps.onChanged();
     } catch (error) {
       say(connection, errorMessage(error), "error");

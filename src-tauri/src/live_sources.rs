@@ -8,7 +8,7 @@ use crate::{
         confluence::{ConfluenceAdapter, MentionHit},
         jira::{AssignmentScan, CommentEntry, CurrentUser, JiraAdapter, Ticket},
     },
-    credentials::{ConnectionKind, ConnectionProfile, CredentialStore, KeychainCredentialStore},
+    credentials::{ConnectionKind, ConnectionProfile, CredentialStore, SqliteCredentialStore},
     mcp::client::{ChildTransport, McpClient, McpSession, ServerCapabilities},
     repository::Repository,
     sync::{ConfluenceSource, JiraSource, SyncSources},
@@ -81,8 +81,11 @@ impl LiveSources {
     }
 }
 
-fn open(profile: &ConnectionProfile) -> Result<(Session, ServerCapabilities), String> {
-    let token = KeychainCredentialStore::new(&profile.username)
+fn open(
+    repository: &Repository,
+    profile: &ConnectionProfile,
+) -> Result<(Session, ServerCapabilities), String> {
+    let token = SqliteCredentialStore::new(repository, &profile.username)
         .load(profile.kind)?
         .ok_or_else(|| "no saved credential for this connection".to_owned())?;
     let mut session = McpClient::connect(profile, &token)?;
@@ -116,7 +119,7 @@ impl SyncSources for LiveSources {
             .is_none_or(|live| live.broken || live.profile != profile);
         if stale {
             self.jira = None;
-            let (session, capabilities) = open(&profile)?;
+            let (session, capabilities) = open(&self.repository, &profile)?;
             self.jira = Some(LiveJira {
                 profile,
                 adapter: JiraAdapter::from_capabilities(capabilities),
@@ -138,7 +141,7 @@ impl SyncSources for LiveSources {
             .is_none_or(|live| live.broken || live.profile != profile);
         if stale {
             self.wiki = None;
-            let (session, capabilities) = open(&profile)?;
+            let (session, capabilities) = open(&self.repository, &profile)?;
             self.wiki = Some(LiveWiki {
                 profile,
                 adapter: ConfluenceAdapter::from_capabilities(capabilities),
