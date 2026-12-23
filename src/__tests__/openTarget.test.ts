@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import type { OpenRequest } from "../api";
 import { createApp } from "../App";
-import { activityEntry, byId, click, fakeApi, flush, maybe } from "./helpers";
+import { activityEntry, all, byId, click, fakeApi, flush, maybe } from "./helpers";
 
 let root: HTMLDivElement;
 
@@ -64,6 +64,60 @@ describe("opening from a notification click", () => {
     await flush();
 
     expect(byId(root, "view-title").textContent).toBe("Activity");
+  });
+});
+
+describe("Activity left open while new events arrive", () => {
+  /** Starts on Activity with one read entry, then syncs a new one behind the app's back. */
+  async function startThenSync() {
+    const items = [activityEntry(1, "PROJ-1: Fix login", true)];
+    const app = await start({
+      listActivity: async () => ({ items: items.map((item) => ({ ...item })), next_cursor: null }),
+      getStatus: async () => ({ last_sync: null, unread: items.filter((item) => !item.is_read).length }),
+      markActivityRead: async (ids) => {
+        for (const item of items) if (ids.includes(item.id)) item.is_read = true;
+      },
+    });
+    click(byId(root, "nav-activity"));
+    await flush();
+    items.unshift(activityEntry(2, "PROJ-7: New comment"));
+    return app;
+  }
+
+  const rows = () => all(root, "activity-row").map((row) => [row.dataset.id, row.classList.contains("unread")]);
+  const withNewEntry = [
+    ["2", true],
+    ["1", false],
+  ];
+
+  it("shows them when the window comes back to the front", async () => {
+    await startThenSync();
+
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+
+    expect(rows()).toEqual(withNewEntry);
+  });
+
+  it("shows them behind the ticket opened from a notification", async () => {
+    const { emit } = await startThenSync();
+
+    emit({ type: "ticket", key: "PROJ-7" });
+    await flush();
+
+    expect(byId(root, "detail-panel").textContent).toContain("PROJ-7");
+    expect(rows()).toEqual(withNewEntry);
+  });
+
+  it("keeps the new mark when a click both focuses the window and opens Activity", async () => {
+    const { emit } = await startThenSync();
+
+    window.dispatchEvent(new Event("focus"));
+    await flush(1);
+    emit({ type: "activity" });
+    await flush();
+
+    expect(rows()).toEqual(withNewEntry);
   });
 });
 

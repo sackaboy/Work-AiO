@@ -275,18 +275,27 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       if (seq !== activitySeq) return;
       state.activity = append ? [...state.activity, ...page.items] : page.items;
       state.activityCursor = page.next_cursor;
-      state.activityPhase = "ready";
       const unread = page.items.filter((entry) => !entry.is_read).map((entry) => entry.id);
       if (unread.length) {
         await api.markActivityRead(unread);
         await reloadStatus();
       }
+      state.activityPhase = "ready";
     } catch (error) {
       if (seq !== activitySeq) return;
       state.activityError = errorMessage(error);
       state.activityPhase = state.activity.length ? "ready" : "error";
     }
     render();
+  }
+
+  /** Shows events synced while Activity was left open; does nothing when there are none. */
+  async function refreshOpenActivity(): Promise<void> {
+    if (state.view.kind !== "activity") return;
+    await reloadStatus();
+    // A load already running picks them up; a second one would drop their "new" mark.
+    if (state.view.kind !== "activity" || state.activityPhase === "loading") return;
+    if (state.appStatus?.unread) await loadActivity();
   }
 
   async function reloadTree(): Promise<void> {
@@ -574,10 +583,15 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
     .onOpenRequest((request) => {
       if (request.type === "ticket") {
         if (state.detail?.key !== request.key) void actions.selectTicket(request.key);
+        void refreshOpenActivity();
       }
+      else if (state.view.kind === "activity") void refreshOpenActivity();
       else actions.navigate({ kind: "activity" });
     })
     .catch(() => {});
+
+  // macOS may only bring the window forward on a notification click, without an open request.
+  window.addEventListener("focus", () => void refreshOpenActivity());
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.detail && !dialogHost.hasChildNodes()) {
