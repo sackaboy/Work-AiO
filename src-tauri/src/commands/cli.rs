@@ -1,0 +1,175 @@
+use std::sync::Arc;
+
+use tauri::{
+    AppHandle, Runtime, State, WebviewWindow,
+    ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
+};
+use tauri_plugin_dialog::DialogExt;
+
+use crate::{
+    repository::Repository,
+    show_cli_window,
+    spaces::{SpaceKind, SpaceView},
+    terminal::{Size, TerminalEvent, Terminals, login_shell, save_pasted_image},
+};
+
+type Repo<'a> = State<'a, Arc<Repository>>;
+
+pub const CLI_WINDOW: &str = "cli";
+
+/// The main window shows text written by other people in Jira and the wiki, so
+/// only the Carson CLI window may run programs.
+fn require_cli<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+    if window.label() == CLI_WINDOW {
+        Ok(())
+    } else {
+        Err("terminals are only available in the Carson CLI window".to_owned())
+    }
+}
+
+#[tauri::command]
+pub fn open_cli(app: AppHandle) -> Result<(), String> {
+    show_cli_window(&app).map_err(|error| error.to_string())
+}
+
+#[tauri::command(async)]
+pub fn list_spaces<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+) -> Result<Vec<SpaceView>, String> {
+    require_cli(&window)?;
+    let spaces = repository.list_spaces()?;
+    Ok(spaces.iter().map(|space| space.view()).collect())
+}
+
+/// Lets the user choose the folder here, so the page never names a path itself.
+/// Returns nothing when the user cancels.
+#[tauri::command(async)]
+pub fn add_space<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    kind: SpaceKind,
+) -> Result<Option<i64>, String> {
+    require_cli(&window)?;
+    let title = match kind {
+        SpaceKind::Project => "Add project",
+        SpaceKind::Folder => "Open folder of projects",
+    };
+    let chosen = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_parent(&window)
+        .blocking_pick_folder();
+    let Some(folder) = chosen else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|error| error.to_string())?;
+    repository.add_space(&path, kind).map(Some)
+}
+
+#[tauri::command]
+pub fn rename_space<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    id: i64,
+    name: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.rename_space(id, &name)
+}
+
+#[tauri::command]
+pub fn remove_space<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    id: i64,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.remove_space(id)
+}
+
+/// `project` names a repository inside a folder space.
+/// Sends output as raw bytes and the end of the session as `{"exit": code}`.
+#[tauri::command(async)]
+pub fn open_terminal<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    terminals: State<'_, Arc<Terminals>>,
+    space_id: i64,
+    project: Option<String>,
+    rows: u16,
+    cols: u16,
+    on_event: Channel<InvokeResponseBody>,
+) -> Result<u32, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    terminals.open(login_shell(&directory), Size { rows, cols }, move |event| {
+        // Sending fails only when the window is gone.
+        let _ = on_event.send(match event {
+            TerminalEvent::Output(bytes) => InvokeResponseBody::Raw(bytes),
+            TerminalEvent::Exit(code) => InvokeResponseBody::Json(format!("{{\"exit\":{code}}}")),
+        });
+    })
+}
+
+#[tauri::command(async)]
+pub fn write_terminal<R: Runtime>(
+    window: WebviewWindow<R>,
+    terminals: State<'_, Arc<Terminals>>,
+    id: u32,
+    data: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    terminals.write(id, data.as_bytes())
+}
+
+#[tauri::command]
+pub fn resize_terminal<R: Runtime>(
+    window: WebviewWindow<R>,
+    terminals: State<'_, Arc<Terminals>>,
+    id: u32,
+    rows: u16,
+    cols: u16,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    terminals.resize(id, Size { rows, cols })
+}
+
+/// The window reports what it has drawn, which lets more output through.
+#[tauri::command]
+pub fn terminal_drawn<R: Runtime>(
+    window: WebviewWindow<R>,
+    terminals: State<'_, Arc<Terminals>>,
+    id: u32,
+    bytes: usize,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    terminals.drawn(id, bytes);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn close_terminal<R: Runtime>(
+    window: WebviewWindow<R>,
+    terminals: State<'_, Arc<Terminals>>,
+    id: u32,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    terminals.close(id);
+    Ok(())
+}
+
+/// Takes the image as the raw request body. macOS clears the folder by itself.
+#[tauri::command(async)]
+pub fn paste_image<R: Runtime>(
+    window: WebviewWindow<R>,
+    request: Request<'_>,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("expected the image as raw bytes".to_owned());
+    };
+    let path = save_pasted_image(&std::env::temp_dir().join("carson-cli"), bytes)?;
+    Ok(path.to_string_lossy().into_owned())
+}

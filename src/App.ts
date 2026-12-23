@@ -424,6 +424,15 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       }
     },
 
+    async openCli() {
+      try {
+        await api.openCli();
+      } catch (error) {
+        state.syncError = errorMessage(error);
+        render();
+      }
+    },
+
     openActivity(entry) {
       const isTicket = entry.event.kind !== "confluence_mention";
       if (state.openTarget === "browser") {

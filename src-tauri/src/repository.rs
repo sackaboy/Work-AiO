@@ -53,6 +53,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .pragma_update(None, "user_version", 4)
             .map_err(db_error)?;
     }
+    if version < 5 {
+        connection
+            .execute_batch(include_str!("../migrations/005_spaces.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 5)
+            .map_err(db_error)?;
+    }
     Ok(())
 }
 

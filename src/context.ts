@@ -73,6 +73,7 @@ export interface Actions {
   selectTicket(key: string | null): void;
   openInJira(key: string): void;
   openLink(url: string): void;
+  openCli(): void;
   /** Opens an Activity entry where the user chose: in the app or in the browser. */
   openActivity(entry: ActivityEntry): void;
   openActivityInBrowser(entry: ActivityEntry): void;

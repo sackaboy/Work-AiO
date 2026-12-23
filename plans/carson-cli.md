@@ -1,0 +1,108 @@
+# Carson CLI
+
+## 1. Hiện trạng
+
+- App có một cửa sổ `main` (Tauri 2 + TypeScript thuần, không framework) để xem ticket, Activity và bookmark. Chưa có terminal, quản lý project hay đọc git.
+- `render()` trong `src/App.ts` dựng lại toàn bộ DOM mỗi lần state đổi. Terminal đặt trong màn này sẽ bị gỡ ra liên tục.
+- App mở từ Finder nên không có sẵn `PATH` và `LANG` của shell. Hiện chỉ xử lý riêng cho `npx`.
+- SQLite đang ở `user_version` 4. Đóng cửa sổ chỉ ẩn đi, app thoát bằng Quit.
+- Máy đã có `claude`, `codex`, `gemini`, `opencode` và `git`.
+
+## 2. Kết quả cuối cùng
+
+Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Noti, mở từ sidebar hoặc menu bar.
+
+```text
+┌───────────────┬──────────────────────────────┬──────────────┐
+│ Spaces     ＋ │ zsh ×  │ Claude ×  │ ＋      │ Changes   3  │
+│ ■ work-noti   ├──────────────────────────────┤ M src/App.ts │
+│ ▾ GitHub      │ Claude Code  ~/…/work-noti   │ A plans/…    │
+│   ■ project-a │                              │ ? notes.md   │
+│   ■ project-b │ (terminal)                   ├──────────────┤
+│               │                              │ diff của file│
+└───────────────┴──────────────────────────────┴──────────────┘
+```
+
+**Trái: Spaces**
+- `＋` có hai lựa chọn: *Add project* (một thư mục) và *Open folder of projects* (thư mục cha).
+- Thư mục cha hiện thành nhóm, tự liệt kê các repo git nằm ngay bên trong (một cấp).
+- Mỗi dòng có tên và nhánh git hiện tại. Đổi tên hoặc gỡ Space chỉ tác động lên danh sách, không động vào file trên ổ đĩa.
+
+**Giữa: terminal**
+- Mỗi Space có các tab riêng. `＋` mở menu: Terminal, Claude Code, Codex, Gemini, OpenCode. Chỉ hiện công cụ đã cài trên máy.
+- Màu 24-bit, theme tối, font JetBrains Mono đóng gói kèm app (đủ dấu tiếng Việt).
+- Gõ tiếng Việt bằng bộ gõ của macOS và bộ gõ ngoài (EVKey, OpenKey).
+- Bôi đen rồi `Cmd+C` để copy, `Cmd+V` để dán.
+- Dán ảnh: lưu ảnh vào thư mục tạm của app rồi chèn đường dẫn vào dòng lệnh, để Claude hoặc Codex đọc file đó.
+- Nhảy con trỏ: `Option+Click` tới vị trí, `Option+←/→` theo từ, `Cmd+←/→` về đầu hoặc cuối dòng.
+- Ẩn cửa sổ thì phiên vẫn chạy. Đóng tab đang chạy lệnh thì hỏi lại. Quit thì dừng hết tiến trình con.
+
+**Phải: Changes**
+- Danh sách file chưa commit (staged, unstaged, untracked) của Space đang chọn. Bấm vào file để xem diff có màu.
+- Tự làm mới khi cửa sổ được focus và mỗi 3 giây khi panel đang mở. **Chỉ đọc**, không stage, commit hay discard.
+
+**Quyết định kỹ thuật**
+- Terminal dùng `@xterm/xterm` ở frontend và `portable-pty` ở Rust. Chọn thư mục bằng `tauri-plugin-dialog`.
+- Các lệnh mở terminal chỉ nhận từ cửa sổ `cli`. Cửa sổ `main` hiển thị nội dung từ Jira/wiki nên không được phép chạy shell.
+- Frontend chỉ gửi loại công cụ (`shell`, `claude`…) và id của Space. Rust tự quyết định lệnh và đường dẫn.
+- Không lưu nội dung terminal xuống ổ đĩa.
+
+## 3. Các file thay đổi
+
+**Rust: file mới**
+- `src-tauri/migrations/005_spaces.sql`: bảng Space gồm tên, đường dẫn, loại (project hoặc folder).
+- `src-tauri/src/spaces.rs`: thêm, đổi tên, gỡ Space và quét repo con.
+- `src-tauri/src/terminal.rs`: mở, ghi, đổi kích thước, đóng phiên PTY; tìm công cụ đã cài.
+- `src-tauri/src/git_changes.rs`: đọc nhánh, danh sách thay đổi và diff.
+- `src-tauri/src/commands/cli.rs`: các Tauri command cho cửa sổ `cli`, gồm cả lưu ảnh dán.
+- `src-tauri/capabilities/cli.json`: quyền riêng cho cửa sổ `cli`.
+- `src-tauri/tests/spaces_test.rs`, `terminal_test.rs`, `git_changes_test.rs`: test cho ba module trên.
+
+**Rust: file sửa**
+- `src-tauri/Cargo.toml`: thêm `portable-pty` và `tauri-plugin-dialog`.
+- `src-tauri/src/repository.rs`: chạy migration 5.
+- `src-tauri/src/commands/mod.rs`: khai báo module `cli`.
+- `src-tauri/src/lib.rs`: đăng ký command, tạo cửa sổ `cli`, thêm mục menu bar, dừng PTY khi thoát.
+
+**Frontend: file mới**
+- `cli.html`: trang của cửa sổ `cli`.
+- `src/cli/main.ts`, `api.ts`, `app.ts`: khởi động, gọi Rust, quản lý state.
+- `src/cli/spaces.ts`, `tabs.ts`, `terminal.ts`, `changes.ts`: bốn phần giao diện; `menu.ts`: menu thả xuống dùng chung.
+- `src/cli/cli.css`: giao diện tối và bảng màu terminal.
+- `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
+
+**Frontend: file sửa**
+- `package.json`: thêm xterm, addon fit/webgl/unicode11 và font JetBrains Mono.
+- `vite.config.ts`: build thêm trang `cli.html`.
+- `src/components/Sidebar.ts`, `src/context.ts`, `src/App.ts`, `src/api.ts`, `src/__tests__/helpers.ts`: thêm nút mở Carson CLI.
+- `README.md`: hướng dẫn sử dụng.
+
+## 4. Checklist
+
+- [x] **Chặng 1: terminal chạy được** (làm trước vì rủi ro cao nhất)
+  - [x] Tạo cửa sổ `cli`, nút mở từ sidebar và menu bar
+  - [x] Nối PTY với xterm: nhập, xuất, đổi kích thước, màu, `PATH` và `LANG` đúng khi mở từ Finder
+  - [x] Thử gõ tiếng Việt trong zsh và Claude Code. Nếu lỗi thì dừng lại báo trước khi làm tiếp
+    - Đã đạt với phím giả lập kiểu OpenKey và chữ đang soạn. Bạn đã gõ thử và xác nhận ổn
+  - [x] Copy, dán chữ, dán ảnh, nhảy con trỏ
+  - [x] Chặn lệnh terminal gọi từ cửa sổ `main`, có test
+- [x] **Chặng 2: Spaces**
+  - [x] Migration, thêm project, mở folder chứa nhiều project
+  - [x] Danh sách bên trái, nhánh git, đổi tên, gỡ
+  - [x] Mở lại app vẫn còn danh sách
+- [ ] **Chặng 3: tab và menu mở công cụ**
+  - [ ] Tab theo từng Space, menu `＋` chỉ hiện công cụ đã cài
+  - [ ] Hỏi lại khi đóng tab đang chạy, dừng hết tiến trình khi Quit
+- [ ] **Chặng 4: Changes**
+  - [ ] Danh sách file và diff có màu, kể cả file mới, file xóa, file đổi tên và tên file tiếng Việt
+  - [ ] Tự làm mới; trạng thái riêng cho thư mục không phải git và repo không có thay đổi
+- [ ] **Hoàn tất**
+  - [ ] `npm run verify` qua, build app và thử thật khi mở từ Finder
+  - [ ] Cập nhật README
+
+## 5. Ý tưởng thêm (có trong ảnh, chưa làm nếu bạn không yêu cầu)
+
+- Mục **Agents** (Working/Idle) và vòng xoay trạng thái trên tab.
+- Tab **Files** để duyệt file.
+- Ô **Search or run** (`⇧⌘P`) và mục **This computer**.
+- Khôi phục tab sau khi mở lại app; stage và commit ngay trong Changes.

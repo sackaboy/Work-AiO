@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "cli",
+  "description": "Capabilities for the Carson CLI window.",
+  "windows": ["cli"],
+  "permissions": ["core:default", "core:window:allow-start-dragging"]
+}

@@ -99,6 +99,7 @@ export function fakeApi(overrides: Partial<Api> = {}): Mocked {
     setRunAtLogin: async () => {},
     sendTestNotification: async () => {},
     openNotificationSettings: async () => {},
+    openCli: async () => {},
     refreshNow: async () => ({
       skipped: false,
       new_events: 0,

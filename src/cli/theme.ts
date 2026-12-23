@@ -1,0 +1,25 @@
+import type { ITheme } from "@xterm/xterm";
+
+export const terminalTheme: ITheme = {
+  background: "#17181c",
+  foreground: "#e6e7ec",
+  cursor: "#f0f1f5",
+  cursorAccent: "#17181c",
+  selectionBackground: "#4a5a86",
+  black: "#2a2c34",
+  red: "#ff6b81",
+  green: "#8be36b",
+  yellow: "#ffd166",
+  blue: "#6ea8ff",
+  magenta: "#d58bff",
+  cyan: "#5fe0e6",
+  white: "#d5d7e0",
+  brightBlack: "#7c8091",
+  brightRed: "#ff8fa0",
+  brightGreen: "#aef58f",
+  brightYellow: "#ffe08a",
+  brightBlue: "#94c0ff",
+  brightMagenta: "#e5b0ff",
+  brightCyan: "#92f1f4",
+  brightWhite: "#ffffff",
+};

@@ -190,6 +190,16 @@ describe("loading, errors and setup", () => {
 });
 
 describe("other menus", () => {
+  it("opens Carson CLI and reports a failure", async () => {
+    const api = await start(fakeApi({ openCli: () => Promise.reject("no window") }));
+
+    click(byId(root, "open-cli"));
+    await flush();
+
+    expect(api.openCli).toHaveBeenCalled();
+    expect(root.textContent).toContain("no window");
+  });
+
   it("loads Created by me from its own query", async () => {
     const api = await start();
 

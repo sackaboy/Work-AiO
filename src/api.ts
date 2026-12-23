@@ -61,6 +61,8 @@ export interface Api {
   setRunAtLogin(enabled: boolean): Promise<void>;
   sendTestNotification(): Promise<void>;
   openNotificationSettings(): Promise<void>;
+
+  openCli(): Promise<void>;
 }
 
 export const tauriApi: Api = {
@@ -105,6 +107,8 @@ export const tauriApi: Api = {
   setRunAtLogin: (enabled) => invoke("set_run_at_login", { enabled }),
   sendTestNotification: () => invoke("send_test_notification"),
   openNotificationSettings: () => invoke("open_notification_settings"),
+
+  openCli: () => invoke("open_cli"),
 };
 
 /** Tauri rejects with a plain string; normalise anything thrown to a message. */

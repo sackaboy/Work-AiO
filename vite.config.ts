@@ -7,6 +7,9 @@ export default defineConfig({
     port: 1420,
     strictPort: true
   },
+  build: {
+    rollupOptions: { input: ["index.html", "cli.html"] }
+  },
   test: {
     include: ["src/**/*.test.ts"],
     // Fixed zone (UTC+07:00, no DST) so local <-> UTC conversions are deterministic.

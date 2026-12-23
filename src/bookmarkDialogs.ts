@@ -100,16 +100,23 @@ export function openBookmarkDialog(
 
 export function openNameDialog(
   host: HTMLElement,
-  options: { title: string; name: string; submitLabel: string; submit: (name: string) => Promise<void> },
+  options: {
+    title: string;
+    label?: string;
+    name: string;
+    submitLabel: string;
+    submit: (name: string) => Promise<void>;
+  },
 ): void {
+  const label = options.label ?? "Folder name";
   const name = h("input", { type: "text", testid: "field-name", value: options.name, autocomplete: "off" });
   openDialog(host, {
     title: options.title,
-    body: h("div", { class: "dialog-body" }, field("Folder name", name)),
+    body: h("div", { class: "dialog-body" }, field(label, name)),
     submitLabel: options.submitLabel,
     onSubmit: async () => {
       const trimmed = name.value.trim();
-      if (!trimmed) return "Folder name is required";
+      if (!trimmed) return `${label} is required`;
       try {
         await options.submit(trimmed);
         return null;

@@ -1,0 +1,72 @@
+import { Channel, invoke } from "@tauri-apps/api/core";
+
+export type SpaceKind = "project" | "folder";
+
+export interface Project {
+  name: string;
+  /** For display only. */
+  path: string;
+  branch: string | null;
+}
+
+export interface Space extends Project {
+  id: number;
+  kind: SpaceKind;
+  missing: boolean;
+  /** The git repositories inside, when the space is a folder. */
+  projects: Project[];
+}
+
+/** Where a terminal opens; `project` names a repository inside a folder space. */
+export interface Target {
+  spaceId: number;
+  project: string | null;
+}
+
+export interface TerminalSize {
+  rows: number;
+  cols: number;
+}
+
+export interface TerminalEvents {
+  output(bytes: Uint8Array): void;
+  exit(code: number): void;
+}
+
+/** Everything the Carson CLI window may ask of the backend. */
+export interface CliApi {
+  listSpaces(): Promise<Space[]>;
+  /** Asks the user for a folder; resolves to null when they cancel. */
+  addSpace(kind: SpaceKind): Promise<number | null>;
+  renameSpace(id: number, name: string): Promise<void>;
+  removeSpace(id: number): Promise<void>;
+
+  openTerminal(target: Target, size: TerminalSize, events: TerminalEvents): Promise<number>;
+  writeTerminal(id: number, data: string): Promise<void>;
+  resizeTerminal(id: number, size: TerminalSize): Promise<void>;
+  /** Tells the backend how much output is on screen, so it can send more. */
+  terminalDrawn(id: number, bytes: number): Promise<void>;
+  closeTerminal(id: number): Promise<void>;
+  /** Stores the image in a temporary file and resolves to its path. */
+  pasteImage(bytes: Uint8Array): Promise<string>;
+}
+
+export const tauriCliApi: CliApi = {
+  listSpaces: () => invoke("list_spaces"),
+  addSpace: (kind) => invoke("add_space", { kind }),
+  renameSpace: (id, name) => invoke("rename_space", { id, name }),
+  removeSpace: (id) => invoke("remove_space", { id }),
+
+  openTerminal: ({ spaceId, project }, { rows, cols }, events) => {
+    const onEvent = new Channel<ArrayBuffer | { exit: number }>((message) => {
+      if (message instanceof ArrayBuffer) events.output(new Uint8Array(message));
+      else events.exit(message.exit);
+    });
+    return invoke("open_terminal", { spaceId, project, rows, cols, onEvent });
+  },
+  writeTerminal: (id, data) => invoke("write_terminal", { id, data }),
+  resizeTerminal: (id, { rows, cols }) => invoke("resize_terminal", { id, rows, cols }),
+  terminalDrawn: (id, bytes) => invoke("terminal_drawn", { id, bytes }),
+  closeTerminal: (id) => invoke("close_terminal", { id }),
+  pasteImage: (bytes) => invoke("paste_image", bytes),
+};

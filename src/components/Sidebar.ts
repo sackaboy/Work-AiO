@@ -167,6 +167,11 @@ export function renderSidebar(ctx: Ctx): HTMLElement {
     h(
       "div",
       { class: "sidebar-footer" },
+      h(
+        "button",
+        { type: "button", class: "nav-item", testid: "open-cli", on: { click: () => actions.openCli() } },
+        h("span", { class: "nav-label", text: "Carson CLI" }),
+      ),
       navButton(ctx, "nav-settings", "Settings", { kind: "settings" }),
     ),
   );

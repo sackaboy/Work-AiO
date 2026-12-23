@@ -10,7 +10,9 @@ pub mod notify;
 pub mod repository;
 pub mod scheduler;
 pub mod settings;
+pub mod spaces;
 pub mod sync;
+pub mod terminal;
 
 use std::{
     sync::{Arc, Mutex},
@@ -19,20 +21,24 @@ use std::{
 
 use chrono::Utc;
 use tauri::{
-    App, AppHandle, Emitter, Manager, RunEvent, WindowEvent,
+    App, AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindowBuilder,
+    WindowEvent,
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
+    webview::PageLoadEvent,
 };
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
+    commands::cli::CLI_WINDOW,
     live_sources::LiveSources,
     models::EventKind,
     notify::{ClickAction, Notifier, TauriNotifier, click_action},
     repository::Repository,
     scheduler::Scheduler,
     sync::SyncEngine,
+    terminal::Terminals,
 };
 
 const DEFAULT_INTERVAL: Duration = Duration::from_secs(300);
@@ -42,6 +48,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
@@ -55,6 +62,7 @@ pub fn run() {
         })
         .setup(|app| {
             start_background_sync(app)?;
+            app.manage(Arc::new(Terminals::default()));
             build_tray(app)?;
             handle_notification_clicks(app);
             Ok(())
@@ -89,14 +97,28 @@ pub fn run() {
             commands::activity::get_status,
             commands::activity::list_activity,
             commands::activity::mark_activity_read,
-            commands::activity::refresh_now
+            commands::activity::refresh_now,
+            commands::cli::open_cli,
+            commands::cli::list_spaces,
+            commands::cli::add_space,
+            commands::cli::rename_space,
+            commands::cli::remove_space,
+            commands::cli::open_terminal,
+            commands::cli::write_terminal,
+            commands::cli::resize_terminal,
+            commands::cli::terminal_drawn,
+            commands::cli::close_terminal,
+            commands::cli::paste_image
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Work Noti")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen { .. } => show_main_window(app),
-            RunEvent::Exit => stop_background_sync(app),
+            RunEvent::Exit => {
+                app.state::<Arc<Terminals>>().close_all();
+                stop_background_sync(app);
+            }
             _ => {}
         });
 }
@@ -140,14 +162,20 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
 
 fn build_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let open = MenuItem::with_id(app, "open", "Open Work Noti", true, None::<&str>)?;
+    let cli = MenuItem::with_id(app, "cli", "Open Carson CLI", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &refresh, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &cli, &refresh, &quit])?;
 
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
+            "cli" => {
+                if let Err(error) = show_cli_window(app) {
+                    eprintln!("could not open Carson CLI: {error}");
+                }
+            }
             "refresh" => app.state::<Arc<Scheduler>>().trigger(),
             "quit" => app.exit(0),
             _ => {}
@@ -205,11 +233,39 @@ fn handle_notification_clicks(app: &App) {
 }
 
 fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
+    show_window(app, "main");
+}
+
+/// Returns `false` when there is no such window yet.
+fn show_window(app: &AppHandle, label: &str) -> bool {
+    let Some(window) = app.get_webview_window(label) else {
+        return false;
+    };
+    let _ = window.show();
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    true
+}
+
+/// Shows Carson CLI. Closing its window only hides it, so terminals keep running.
+pub(crate) fn show_cli_window(app: &AppHandle) -> tauri::Result<()> {
+    if show_window(app, CLI_WINDOW) {
+        return Ok(());
     }
+    WebviewWindowBuilder::new(app, CLI_WINDOW, WebviewUrl::App("cli.html".into()))
+        .title("Carson CLI")
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .inner_size(1280.0, 820.0)
+        .min_inner_size(720.0, 420.0)
+        // A reload forgets the terminals on screen; do not leave them running unseen.
+        .on_page_load(|window, page| {
+            if page.event() == PageLoadEvent::Started {
+                window.state::<Arc<Terminals>>().close_all();
+            }
+        })
+        .build()?;
+    Ok(())
 }
 
 /// Stops the scheduler and closes the MCP connections so no `mcp-remote` child
