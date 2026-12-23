@@ -74,7 +74,11 @@ describe("Tabs", () => {
 
     click(byId(root, "add-tab"));
 
-    expect(Array.from(byId(root, "menu").children, (item) => item.textContent)).toEqual(["❯Terminal", "✻Claude Code"]);
+    expect(Array.from(byId(root, "menu").children, (item) => item.textContent)).toEqual([
+      "❯Terminal",
+      "✻Claude Code",
+      "↺AI Chat History",
+    ]);
   });
 
   it("opens the chosen tool next to the others and shows one at a time", async () => {

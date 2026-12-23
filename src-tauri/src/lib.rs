@@ -1,6 +1,7 @@
 pub mod activity;
 pub mod adapters;
 pub mod bookmarks;
+pub mod chats;
 pub mod code_search;
 pub mod commands;
 pub mod credentials;
@@ -131,6 +132,9 @@ pub fn run() {
             commands::cli::delete_entry,
             commands::cli::reveal_entry,
             commands::cli::list_tools,
+            commands::cli::list_chats,
+            commands::cli::list_other_chats,
+            commands::cli::import_chats,
             commands::cli::open_terminal,
             commands::cli::write_terminal,
             commands::cli::resize_terminal,

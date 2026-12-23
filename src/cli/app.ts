@@ -2,11 +2,13 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
-import type { CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
+import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
 import { type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
 import { createFilesPanel, isWithin, parentOf } from "./files";
 import { createGitPanel } from "./git";
+import { createChatHistory } from "./history";
+import { openImportDialog } from "./importChats";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
@@ -20,6 +22,8 @@ interface Tab extends TabView {
   pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal">>;
   /** The file in the editor. */
   path: string | null;
+  /** The earlier chat it went on with. */
+  chat?: string;
 }
 
 /** The tabs of one project. */
@@ -37,7 +41,7 @@ const FILE_REFRESH_MS = 3000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
-const isAgent = (tab: TabView): boolean => tab.tool !== "shell" && tab.tool !== "file";
+const isAgent = (tab: TabView): boolean => !["shell", "file", "history"].includes(tab.tool);
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
 function findProject(spaces: Space[], target: Target | null): Project | null {
@@ -100,7 +104,10 @@ export function createCliApp(
   const notice = h("div", { class: "notice", role: "alert", testid: "notice", hidden: true });
   // Terminals live here and are never re-rendered: moving one in the page would redraw it.
   const stage = h("div", { class: "stage" });
-  const empty = h("div", { class: "empty", testid: "empty" });
+  const emptyTop = h("div", { class: "empty-top" });
+  // Like the terminals, not drawn again each time: that would lose the place in a long list.
+  const pastChats = createChatHistory(api, openChat, importChats);
+  const empty = h("div", { class: "empty", testid: "empty" }, emptyTop, pastChats.element);
   const host = h("div");
   const changes = createChangesPanel(
     api,
@@ -294,7 +301,9 @@ export function createCliApp(
     notice.textContent = error;
     empty.hidden = tab !== undefined;
     const choices = group ? toolItems(group.target) : spaces.length ? [] : addItems();
-    empty.replaceChildren(
+    pastChats.element.hidden = !group;
+    pastChats.show(group && !tab ? group.target : null);
+    emptyTop.replaceChildren(
       h("p", {
         text: group
           ? "Choose what to open in this project."
@@ -345,7 +354,7 @@ export function createCliApp(
     tool: TabKind,
     path: string | null,
     create: (setTitle: (title: string | null) => void) => Tab["pane"],
-  ): void {
+  ): Tab {
     selected = target;
     const group = groups.get(keyOf(target)) ?? { target, tabs: [], active: null };
     groups.set(keyOf(target), group);
@@ -360,13 +369,50 @@ export function createCliApp(
     stage.append(pane.element);
     render();
     void pane.start();
+    return tab;
   }
 
-  function openTab(tool: Tool, target: Target): void {
-    addTab(target, tool, null, (setTitle) =>
+  function openTab(tool: Tool, target: Target, chat?: Chat): void {
+    const tab = addTab(target, tool, null, (setTitle) =>
       // A shell reports its folder, which the header already shows.
-      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title))),
+      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat?.id),
     );
+    if (!chat) return;
+    tab.chat = chat.id;
+    tab.title = cleanTitle(chat.title);
+    render();
+  }
+
+  function openChat(target: Target, chat: Chat): void {
+    // Two programs in one chat would mix up its messages.
+    const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.tool === chat.tool && tab.chat === chat.id);
+    if (open) selectTab(open.id);
+    else openTab(chat.tool, target, chat);
+  }
+
+  function importChats(target: Target): void {
+    openImportDialog(host, api, target, () => {
+      void pastChats.refresh();
+      void currentTab()?.pane.refresh?.();
+    });
+  }
+
+  function openHistory(target: Target): void {
+    const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.tool === "history");
+    if (open) return selectTab(open.id);
+    addTab(target, "history", null, () => {
+      const history = createChatHistory(api, openChat, importChats);
+      const element = h("div", { class: "history-pane" }, history.element);
+      return {
+        element,
+        start: async () => history.show(target),
+        refresh: history.refresh,
+        focus: () => {},
+        isBusy: async () => false,
+        state: () => "idle",
+        dispose: () => element.remove(),
+      };
+    });
   }
 
   function openFile(path: string, line?: number, column?: number): void {
@@ -679,7 +725,13 @@ export function createCliApp(
     }));
 
   function newTabMenu(anchor: HTMLElement): void {
-    if (selected) openMenu(host, anchor, toolItems(selected));
+    const target = selected;
+    if (!target) return;
+    const { label } = TOOLS.history;
+    openMenu(host, anchor, [
+      ...toolItems(target),
+      { label, icon: toolIcon("history"), testid: "open-history", run: () => openHistory(target) },
+    ]);
   }
 
   function tabMenu(id: number, anchor: HTMLElement, point: { x: number; y: number }): void {
@@ -812,6 +864,7 @@ export function createCliApp(
   // Branches and folders may have changed while another app was in front.
   window.addEventListener("focus", () => {
     void reload();
+    void pastChats.refresh();
     if (rightView) void rightPanels[rightView].refresh();
     const typing = document.activeElement instanceof HTMLInputElement;
     if (!host.hasChildNodes() && !typing) currentTab()?.pane.focus();

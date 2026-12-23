@@ -29,7 +29,7 @@ export const sameTarget = (a: Target | null, b: Target | null): boolean =>
   a?.spaceId === b?.spaceId && a?.project === b?.project;
 
 /** Without accents and case, so that "du an" finds "Dự án". */
-const plain = (text: string): string =>
+export const plain = (text: string): string =>
   text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase().trim();
 
 function entriesOf(space: Space, index: number): Entry[] {

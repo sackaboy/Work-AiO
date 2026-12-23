@@ -122,6 +122,26 @@ fn starts_the_agent_in_the_project_with_the_users_profile() {
 }
 
 #[test]
+fn goes_on_with_a_chat() {
+    let id = "01a27775-fbbc-7153-b266-5ac8346c2743";
+    let script = |tool: Tool, chat| {
+        let command = tool.resume(chat, Path::new("/")).ok()?;
+        command.get_argv().last()?.to_str().map(str::to_owned)
+    };
+
+    assert_eq!(
+        script(Tool::Claude, id).unwrap(),
+        format!("claude --dangerously-skip-permissions --resume {id}")
+    );
+    assert_eq!(
+        script(Tool::Codex, id).unwrap(),
+        format!("codex resume {id}")
+    );
+    assert_eq!(script(Tool::Shell, id), None);
+    assert_eq!(script(Tool::Codex, "--last; rm -rf ~"), None);
+}
+
+#[test]
 fn a_shell_is_busy_only_while_a_command_runs() {
     let home = Home::new("busy", "PS1='ready> '; PROMPT='ready> '");
     let terminals = Terminals::default();

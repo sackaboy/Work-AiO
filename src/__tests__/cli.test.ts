@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
 
-import { createInputQueue, cursorKeys, pastedImage, typedText } from "../cli/input";
+import { createInputQueue, cursorKeys, newLineKey, pastedImage, typedText } from "../cli/input";
 import { flush } from "./helpers";
 
 const key = (name: string, init: KeyboardEventInit = {}) => new KeyboardEvent("keydown", { key: name, ...init });
@@ -19,6 +19,20 @@ describe("cursor shortcuts", () => {
     expect(cursorKeys(key("ArrowLeft", { altKey: true, shiftKey: true }))).toBeNull();
     expect(cursorKeys(key("ArrowUp", { metaKey: true }))).toBeNull();
     expect(cursorKeys(key("c", { metaKey: true }))).toBeNull();
+  });
+});
+
+describe("Shift+Enter", () => {
+  it("starts a new line instead of sending", () => {
+    expect(newLineKey(key("Enter", { shiftKey: true }))).toBe("\x1b\r");
+  });
+
+  it("leaves Enter and its other shortcuts to the terminal", () => {
+    expect(newLineKey(key("Enter"))).toBeNull();
+    expect(newLineKey(key("Enter", { shiftKey: true, metaKey: true }))).toBeNull();
+    expect(newLineKey(key("Enter", { shiftKey: true, ctrlKey: true }))).toBeNull();
+    expect(newLineKey(key("Enter", { shiftKey: true, altKey: true }))).toBeNull();
+    expect(newLineKey(key("A", { shiftKey: true }))).toBeNull();
   });
 });
 

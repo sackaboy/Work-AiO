@@ -160,7 +160,7 @@ pub fn current_branch(directory: &Path) -> Option<String> {
     }
 }
 
-fn display_path(path: &Path) -> String {
+pub(crate) fn display_path(path: &Path) -> String {
     std::env::var_os("HOME")
         .and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned))
         .map_or_else(

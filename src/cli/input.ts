@@ -9,6 +9,15 @@ export function cursorKeys(event: KeyboardEvent): string | null {
 }
 
 /**
+ * Bytes for Shift+Enter, or null for any other key. xterm sends the same as for
+ * Enter, so agents would send the message off; they take Option+Enter as a new line.
+ */
+export function newLineKey(event: KeyboardEvent): string | null {
+  if (event.key !== "Enter" || !event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return null;
+  return "\x1b\r";
+}
+
+/**
  * Input methods such as OpenKey replace a whole syllable with one key event
  * ("ường"). xterm would keep only its first letter, so it is sent from here.
  */

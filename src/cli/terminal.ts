@@ -6,7 +6,7 @@ import { Terminal } from "@xterm/xterm";
 import { h } from "../dom";
 import { createActivity } from "./activity";
 import type { CliApi, Target, Tool } from "./api";
-import { createInputQueue, cursorKeys, pastedImage, typedText } from "./input";
+import { createInputQueue, cursorKeys, newLineKey, pastedImage, typedText } from "./input";
 import { terminalTheme } from "./theme";
 
 const FONT = '"JetBrains Mono"';
@@ -50,6 +50,8 @@ export function createTerminalPane(
   target: Target,
   tool: Tool,
   onTitle: (title: string) => void,
+  /** An earlier chat to go on with. */
+  chat?: string,
 ): TerminalPane {
   const element = h("div", { class: "terminal-pane", testid: "terminal" });
   const term = new Terminal({
@@ -100,6 +102,7 @@ export function createTerminalPane(
             if (!disposed) notice(`Process ended with code ${code}. Press Enter to start again.`);
           },
         },
+        chat,
       );
       if (disposed) {
         // Closed while it was starting.
@@ -151,7 +154,7 @@ export function createTerminalPane(
       void navigator.clipboard.writeText(term.getSelection());
       return false;
     }
-    const keys = cursorKeys(event);
+    const keys = cursorKeys(event) ?? newLineKey(event);
     if (keys === null) return true;
     event.preventDefault();
     term.input(keys);

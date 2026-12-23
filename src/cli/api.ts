@@ -28,7 +28,24 @@ export interface Target {
 /** What a tab runs: the shell or an installed coding agent. `claudeask` is Claude Code with its permission prompts. */
 export type Tool = "shell" | "claude" | "claudeask" | "codex" | "gemini" | "opencode";
 
-export type FileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+/** A past chat with an agent. */
+export interface Chat {
+  id: string;
+  tool: "claude" | "codex";
+  title: string;
+  updated: string;
+  /** Where it took place. For display only. */
+  folder: string;
+}
+
+export interface Chats {
+  /** Newest first. */
+  chats: Chat[];
+  /** Why some chats are missing from the list. */
+  problem: string | null;
+}
+
+export type FileStatus ="modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
 
 export interface ChangedFile {
   path: string;
@@ -242,7 +259,20 @@ export interface CliApi {
 
   /** The shell and the agents installed on this computer. */
   listTools(): Promise<Tool[]>;
-  openTerminal(target: Target, tool: Tool, size: TerminalSize, events: TerminalEvents): Promise<number>;
+  /** Past chats of the project with Claude Code and Codex. */
+  listChats(target: Target): Promise<Chats>;
+  /** Chats with Claude Code that took place elsewhere on this computer, newest first. */
+  listOtherChats(target: Target): Promise<Chat[]>;
+  /** Copies those chats into the project. Resolves to the ids that failed, and why. */
+  importChats(target: Target, ids: string[]): Promise<Array<[id: string, reason: string]>>;
+  /** `chat` is the id of an earlier chat to go on with. */
+  openTerminal(
+    target: Target,
+    tool: Tool,
+    size: TerminalSize,
+    events: TerminalEvents,
+    chat?: string,
+  ): Promise<number>;
   writeTerminal(id: number, data: string): Promise<void>;
   resizeTerminal(id: number, size: TerminalSize): Promise<void>;
   /** Tells the backend how much output is on screen, so it can send more. */
@@ -284,12 +314,15 @@ export const tauriCliApi: CliApi = {
   openPull: ({ spaceId, project }, page) => invoke("open_pull", { spaceId, project, ...page }),
 
   listTools: () => invoke("list_tools"),
-  openTerminal: ({ spaceId, project }, tool, { rows, cols }, events) => {
+  listChats: ({ spaceId, project }) => invoke("list_chats", { spaceId, project }),
+  listOtherChats: ({ spaceId, project }) => invoke("list_other_chats", { spaceId, project }),
+  importChats: ({ spaceId, project }, ids) => invoke("import_chats", { spaceId, project, ids }),
+  openTerminal: ({ spaceId, project }, tool, { rows, cols }, events, chat) => {
     const onEvent = new Channel<ArrayBuffer | { exit: number }>((message) => {
       if (message instanceof ArrayBuffer) events.output(new Uint8Array(message));
       else events.exit(message.exit);
     });
-    return invoke("open_terminal", { spaceId, project, tool, rows, cols, onEvent });
+    return invoke("open_terminal", { spaceId, project, tool, chat, rows, cols, onEvent });
   },
   writeTerminal: (id, data) => invoke("write_terminal", { id, data }),
   resizeTerminal: (id, { rows, cols }) => invoke("resize_terminal", { id, rows, cols }),

@@ -10,7 +10,10 @@ use std::{
 use portable_pty::CommandBuilder;
 use serde::{Deserialize, Serialize};
 
-use crate::terminal::{Size, TerminalEvent, Terminals, login_shell, shell_command};
+use crate::{
+    chats::is_id,
+    terminal::{Size, TerminalEvent, Terminals, login_shell, shell_command},
+};
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +63,19 @@ impl Tool {
             Some((_, program)) => shell_command(program, directory),
             None => login_shell(directory),
         }
+    }
+
+    /// Goes on with an earlier chat, in the folder where it took place.
+    pub fn resume(self, chat: &str, directory: &Path) -> Result<CommandBuilder, String> {
+        if !is_id(chat) {
+            return Err("this is not a chat".to_owned());
+        }
+        let script = match self {
+            Tool::Claude => format!("{CLAUDE_COMMAND} --resume {chat}"),
+            Tool::Codex => format!("codex resume {chat}"),
+            _ => return Err("only Claude Code and Codex can go on with a chat".to_owned()),
+        };
+        Ok(shell_command(&script, directory))
     }
 }
 

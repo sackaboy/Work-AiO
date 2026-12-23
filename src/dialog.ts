@@ -13,8 +13,9 @@ export interface DialogOptions {
 /**
  * Modal dialog: Escape cancels, focus moves in and returns to the control that
  * opened it, and a failed submit keeps the user's input and shows the reason.
+ * Returns the submit button.
  */
-export function openDialog(host: HTMLElement, options: DialogOptions): void {
+export function openDialog(host: HTMLElement, options: DialogOptions): HTMLButtonElement {
   const opener = document.activeElement as HTMLElement | null;
   const returnKey = focusKey(opener);
   const error = h("p", { class: "dialog-error", role: "alert", testid: "dialog-error", hidden: true });
@@ -86,6 +87,7 @@ export function openDialog(host: HTMLElement, options: DialogOptions): void {
   host.append(overlay);
   form.querySelector<HTMLElement>("input, select, textarea")?.focus();
   if (!form.contains(document.activeElement)) submit.focus();
+  return submit;
 }
 
 /** A labelled control row used by dialog forms. */

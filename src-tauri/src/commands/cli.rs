@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use tauri::{
     AppHandle, Runtime, State, WebviewWindow,
@@ -9,6 +9,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     bookmarks::is_http_url,
+    chats::{self, Chat, Chats},
     code_search::{self, Names, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
     files::{self, FileContent, Folder},
     git_branches::{self, Branches, GitAction},
@@ -368,7 +369,59 @@ pub fn list_tools<R: Runtime>(
     installed_tools(&terminals, path_probe())
 }
 
-/// `project` names a repository inside a folder space.
+fn home() -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").ok_or("the home folder is unknown")?;
+    Ok(home.into())
+}
+
+/// Past chats of the project with Claude Code and Codex.
+#[tauri::command(async)]
+pub fn list_chats<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Chats, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    Ok(chats::list(&home()?, &directory))
+}
+
+/// Chats with Claude Code that took place elsewhere on this computer.
+#[tauri::command(async)]
+pub fn list_other_chats<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Vec<Chat>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    chats::list_others(&home()?, &directory)
+}
+
+/// Copies those chats into the project. Returns the ones that failed, and why.
+#[tauri::command(async)]
+pub fn import_chats<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    ids: Vec<String>,
+) -> Result<Vec<(String, String)>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    let home = home()?;
+    Ok(ids
+        .into_iter()
+        .filter_map(|id| {
+            let error = chats::import(&home, &directory, &id).err()?;
+            Some((id, error))
+        })
+        .collect())
+}
+
+/// `project` names a repository inside a folder space, and `chat` an earlier chat to go on with.
 /// Sends output as raw bytes and the end of the session as `{"exit": code}`.
 #[tauri::command(async)]
 pub fn open_terminal<R: Runtime>(
@@ -378,25 +431,27 @@ pub fn open_terminal<R: Runtime>(
     space_id: i64,
     project: Option<String>,
     tool: Tool,
+    chat: Option<String>,
     rows: u16,
     cols: u16,
     on_event: Channel<InvokeResponseBody>,
 ) -> Result<u32, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    terminals.open(
-        tool.command(&directory),
-        Size { rows, cols },
-        move |event| {
-            // Sending fails only when the window is gone.
-            let _ = on_event.send(match event {
-                TerminalEvent::Output(bytes) => InvokeResponseBody::Raw(bytes),
-                TerminalEvent::Exit(code) => {
-                    InvokeResponseBody::Json(format!("{{\"exit\":{code}}}"))
-                }
-            });
-        },
-    )
+    let command = match chat {
+        Some(id) => {
+            let chat = chats::find(&home()?, &directory, tool, &id)?;
+            tool.resume(&chat.id, &chat.folder)?
+        }
+        None => tool.command(&directory),
+    };
+    terminals.open(command, Size { rows, cols }, move |event| {
+        // Sending fails only when the window is gone.
+        let _ = on_event.send(match event {
+            TerminalEvent::Output(bytes) => InvokeResponseBody::Raw(bytes),
+            TerminalEvent::Exit(code) => InvokeResponseBody::Json(format!("{{\"exit\":{code}}}")),
+        });
+    })
 }
 
 #[tauri::command(async)]

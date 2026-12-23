@@ -4976,6 +4976,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "url",
+ "uuid",
 ]
 
 [[package]]

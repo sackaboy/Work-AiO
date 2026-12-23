@@ -72,6 +72,12 @@ sidebar of the Jira and wiki window.
   Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
   files without asking. *Claude Code (asks first)* starts it with its permission prompts;
   choose that for a project you do not trust.
+  `Shift+Enter` starts a new line in Claude Code and Codex.
+- **AI Chat History** – past chats of the project with Claude Code and Codex, newest first.
+  It is shown while no tab is open, and `＋` opens it as a tab. Click a chat to go on with
+  it in a new tab, where Claude Code again does not ask before it acts. Chats started by
+  scripts and archived Codex chats are left out. *Import chats…* copies chats with Claude
+  Code from other projects on this computer into this one; the originals stay as they are.
 - **Files** (right) – every file of the project, hidden ones included. Folders that hold
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an
