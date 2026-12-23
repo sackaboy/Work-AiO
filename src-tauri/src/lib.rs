@@ -31,7 +31,7 @@ use chrono::Utc;
 use tauri::{
     App, AppHandle, Emitter, Manager, RunEvent, TitleBarStyle, WebviewUrl, WebviewWindowBuilder,
     WindowEvent,
-    menu::{Menu, MenuItem},
+    menu::{Menu, MenuItem, PredefinedMenuItem, WINDOW_SUBMENU_ID},
     tray::TrayIconBuilder,
     webview::PageLoadEvent,
 };
@@ -73,6 +73,7 @@ pub fn run() {
             app.manage(Arc::new(Terminals::default()));
             build_tray(app)?;
             handle_notification_clicks(app);
+            show_cli_window(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -138,7 +139,10 @@ pub fn run() {
         .expect("failed to build Work Noti")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
-            RunEvent::Reopen { .. } => show_main_window(app),
+            RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => open_cli_window(app),
             RunEvent::Exit => {
                 app.state::<Arc<Terminals>>().close_all();
                 stop_background_sync(app);
@@ -188,21 +192,24 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
 }
 
 fn build_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
-    let open = MenuItem::with_id(app, "open", "Open Work Noti", true, None::<&str>)?;
+    // `&&` shows as one `&`; a single one would mark a mnemonic.
+    let open = MenuItem::with_id(app, "open", "Open Jira && Wiki", true, Some("Cmd+Shift+J"))?;
     let cli = MenuItem::with_id(app, "cli", "Open Carson CLI", true, None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &cli, &refresh, &quit])?;
 
+    // The shortcut works from the app menu; the tray menu below handles the click.
+    let window_menu = app.menu().and_then(|menu| menu.get(WINDOW_SUBMENU_ID));
+    if let Some(window_menu) = window_menu.as_ref().and_then(|item| item.as_submenu()) {
+        window_menu.append_items(&[&PredefinedMenuItem::separator(app)?, &open])?;
+    }
+
     let mut tray = TrayIconBuilder::new()
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
-            "cli" => {
-                if let Err(error) = show_cli_window(app) {
-                    eprintln!("could not open Carson CLI: {error}");
-                }
-            }
+            "cli" => open_cli_window(app),
             "refresh" => app.state::<Arc<Scheduler>>().trigger(),
             "quit" => app.exit(0),
             _ => {}
@@ -261,6 +268,12 @@ fn handle_notification_clicks(app: &App) {
 
 fn show_main_window(app: &AppHandle) {
     show_window(app, "main");
+}
+
+fn open_cli_window(app: &AppHandle) {
+    if let Err(error) = show_cli_window(app) {
+        eprintln!("could not open Carson CLI: {error}");
+    }
 }
 
 /// Returns `false` when there is no such window yet.

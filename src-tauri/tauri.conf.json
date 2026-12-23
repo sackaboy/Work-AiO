@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "Work Noti",
+        "visible": false,
         "width": 1080,
         "height": 720,
         "minWidth": 880,

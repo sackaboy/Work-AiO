@@ -22,8 +22,11 @@ Confluence: it only reads.
   and Activity entry also has an *Open in browser* button. Wiki pages have no
   in-app reader, so the app setting shows them in Activity.
 
-- **Carson CLI** – a separate window with terminals and coding agents for your
-  projects, see [below](#carson-cli).
+- **Carson CLI** – the window the app starts with: terminals and coding agents for
+  your projects, see [below](#carson-cli).
+
+Jira and the wiki have their own window: choose **Window → Open Jira & Wiki**, press
+`Cmd+Shift+J`, or use the menu bar icon.
 
 ## Requirements
 
@@ -49,7 +52,9 @@ Because the app is started by Finder, it looks for `npx` in the usual places
 
 ## Carson CLI
 
-Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu bar.
+It opens when the app starts. If you closed it, click the Dock icon while no other window
+is open, or choose **Open Carson CLI** from the menu bar icon or **Carson CLI** in the
+sidebar of the Jira and wiki window.
 
 - **Spaces** (left) – `＋` adds one project, or a folder whose git repositories are
   listed by themselves. Hover a space and choose `⋯` to rename it or take it off the
@@ -121,14 +126,14 @@ A pasted image is saved to a temporary file and its path is typed in, which is h
 Claude Code and Codex take images.
 
 Terminals start your login shell, so your profile, PATH and aliases apply. Only the
-Carson CLI window can run programs; the main window, which shows text from Jira and
+Carson CLI window can run programs; the other window, which shows text from Jira and
 the wiki, cannot.
 
 ## First run
 
-1. Open **Settings → Connections** and enter your username, the MCP endpoint and a token
-   for Jira (and Confluence if you want wiki mentions). Choose **Save connection**, then
-   **Test connection**.
+1. Press `Cmd+Shift+J`, open **Settings → Connections** and enter your username, the MCP
+   endpoint and a token for Jira (and Confluence if you want wiki mentions). Choose
+   **Save connection**, then **Test connection**.
 2. Optionally set the **Link URL** (for example `https://jira.example.com`) so that
    *Open in Jira* works. It is separate from the MCP endpoint.
 3. Choose when new-assignment notifications should start, then **Save settings**.
