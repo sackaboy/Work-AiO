@@ -7,6 +7,7 @@ export type TabKind = Tool | "file";
 export const TOOLS: Record<TabKind, { label: string; icon: string; color: string }> = {
   shell: { label: "Terminal", icon: "❯", color: "#8be36b" },
   claude: { label: "Claude Code", icon: "✻", color: "#e08a63" },
+  claudeask: { label: "Claude Code (asks first)", icon: "✻", color: "#e08a63" },
   codex: { label: "Codex", icon: "◎", color: "#8fc7d4" },
   gemini: { label: "Gemini", icon: "✦", color: "#7aa7ff" },
   opencode: { label: "OpenCode", icon: "▣", color: "#c9a0e8" },

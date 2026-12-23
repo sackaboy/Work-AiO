@@ -65,7 +65,8 @@ Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu ba
   everything running; *Quit* stops it. A tab that still runs something asks before it
   closes.
   Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
-  files without asking. For a session that asks, type `claude` in a terminal tab.
+  files without asking. *Claude Code (asks first)* starts it with its permission prompts;
+  choose that for a project you do not trust.
 - **Files** (right) – every file of the project, hidden ones included. Folders that hold
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an
@@ -107,7 +108,7 @@ Finding things in the chosen project works like in IntelliJ:
 | `Cmd+Click` / `Cmd+B` | Go to the declaration; on the declaration itself, show implementations and usages |
 | `Cmd+Option+Click` / `Cmd+Option+B` | Go to the implementations |
 | `Option+F7` | Show the usages |
-| Right-click selected code | *Send to* an agent that is open in the project: shows its tab and types in the file and lines, such as `src/App.ts:3-7` |
+| Right-click selected code | *Send to* an agent that is open in the project: shows its tab and types in the file and lines, such as `src/App.ts:3-7`. Also *Cut*, *Copy* and *Paste* |
 
 Right-click a tab to close all code tabs, or all but that one. Terminals and agents stay open.
 

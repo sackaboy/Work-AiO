@@ -61,7 +61,15 @@ fn offers_only_installed_agents() {
 
     let tools = installed_tools(&Terminals::default(), home.apply(path_probe())).unwrap();
 
-    assert_eq!(tools, [Tool::Shell, Tool::Claude, Tool::OpenCode]);
+    assert_eq!(
+        tools,
+        [Tool::Shell, Tool::Claude, Tool::ClaudeAsk, Tool::OpenCode]
+    );
+    // The window knows them by these names.
+    assert_eq!(
+        serde_json::to_string(&tools).unwrap(),
+        r#"["shell","claude","claudeask","opencode"]"#
+    );
 }
 
 #[test]
@@ -84,32 +92,33 @@ fn starts_the_agent_in_the_project_with_the_users_profile() {
     );
     let project = home.0.join("Dự án");
     fs::create_dir(&project).unwrap();
-    let (sender, events) = channel();
+    for (tool, args) in [
+        (Tool::Claude, "--dangerously-skip-permissions"),
+        (Tool::ClaudeAsk, ""),
+    ] {
+        let (sender, events) = channel();
 
-    Terminals::default()
-        .open(
-            home.apply(Tool::Claude.command(&project)),
-            SIZE,
-            move |event| {
+        Terminals::default()
+            .open(home.apply(tool.command(&project)), SIZE, move |event| {
                 let _ = sender.send(event);
-            },
-        )
-        .unwrap();
+            })
+            .unwrap();
 
-    let mut output = Vec::new();
-    let code = loop {
-        match events.recv_timeout(TIMEOUT).unwrap() {
-            TerminalEvent::Output(bytes) => output.extend(bytes),
-            TerminalEvent::Exit(code) => break code,
-        }
-    };
-    let output = String::from_utf8_lossy(&output).replace("\r\n", "");
-    assert!(output.contains("from-profile in "), "{output:?}");
-    assert!(
-        output.contains("Dự án tty:yes args:--dangerously-skip-permissions."),
-        "{output:?}"
-    );
-    assert_eq!(code, 4);
+        let mut output = Vec::new();
+        let code = loop {
+            match events.recv_timeout(TIMEOUT).unwrap() {
+                TerminalEvent::Output(bytes) => output.extend(bytes),
+                TerminalEvent::Exit(code) => break code,
+            }
+        };
+        let output = String::from_utf8_lossy(&output).replace("\r\n", "");
+        assert!(output.contains("from-profile in "), "{output:?}");
+        assert!(
+            output.contains(&format!("Dự án tty:yes args:{args}.")),
+            "{output:?}"
+        );
+        assert_eq!(code, 4);
+    }
 }
 
 #[test]

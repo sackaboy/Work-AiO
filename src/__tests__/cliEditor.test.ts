@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
-import { EditorState } from "@codemirror/state";
+import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChangedFile, CliApi, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
@@ -176,6 +176,17 @@ describe("Edits that were not saved when the app was closed", () => {
     expect(keptDrafts([2])).toEqual([]);
     expect(localStorage.length).toBe(0);
   });
+
+  it("stay when the tab is closed before the file could be read", async () => {
+    const first = await openEditor("a");
+    first.insert(0, "b");
+    await pause();
+    first.api.readFile.mockRejectedValueOnce("Permission denied");
+    const unread = createFilePane(first.api as unknown as CliApi, TARGET, "src/App.txt", () => {}, () => {});
+    await unread.start();
+    unread.dispose();
+    expect(keptDrafts([1])).toEqual(["src/App.txt"]);
+  });
 });
 
 it("names the selected lines", () => {
@@ -259,7 +270,7 @@ describe("Tabs with files and programs", () => {
     panes[3].state = "ended";
 
     expect(rightClickCode(1, 10)).toBe(true);
-    expect(items()).toEqual(["✻Send to Claude Code · Sửa lỗi", "◎Send to Codex", "Cut", "Copy"]);
+    expect(items()).toEqual(["✻Send to Claude Code · Sửa lỗi", "◎Send to Codex", "Cut", "Copy", "Paste"]);
     click(all(root, "send-code")[1]);
 
     expect(shown()).toBe(2);
@@ -282,18 +293,92 @@ describe("Tabs with files and programs", () => {
     expect(rightClickCode(1, 3)).toBe(false);
   });
 
-  it("still cuts and copies from its own menu", async () => {
-    const writeText = vi.fn(async () => {});
-    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
-    await start(["src/A.java"], ["claude"]);
-    rightClickCode(0, 4);
-    click(byId(root, "code-copy"));
-    expect(editor().state.sliceDoc()).toBe("one\ntwo\nthree\n");
-    rightClickCode(0, 4);
-    click(byId(root, "code-cut"));
-    expect(editor().state.sliceDoc()).toBe("two\nthree\n");
-    expect(writeText.mock.calls).toEqual([["one\n"], ["one\n"]]);
-    vi.unstubAllGlobals();
+  describe("edits from its own menu", () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    const readText = vi.fn(async () => "new\n");
+    const choose = async (id: string) => {
+      click(byId(root, id));
+      await flush();
+    };
+    beforeEach(() => {
+      vi.clearAllMocks();
+      vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText, readText } });
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it("cuts, copies and pastes", async () => {
+      await start(["src/A.java"], ["claude"]);
+      rightClickCode(0, 4);
+      await choose("code-copy");
+      expect(editor().state.sliceDoc()).toBe("one\ntwo\nthree\n");
+      rightClickCode(0, 4);
+      await choose("code-cut");
+      expect(editor().state.sliceDoc()).toBe("two\nthree\n");
+      expect(writeText.mock.calls).toEqual([["one\n"], ["one\n"]]);
+      rightClickCode(0, 4);
+      await choose("code-paste");
+      expect(editor().state.sliceDoc()).toBe("new\nthree\n");
+    });
+
+    it("follows the selection when the file changes while the menu is open", async () => {
+      await start(["src/A.java"], ["claude"]);
+      rightClickCode(4, 8);
+      editor().dispatch({ changes: { from: 0, insert: "zero\n" } });
+      await choose("code-cut");
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("two\n");
+      expect(editor().state.sliceDoc()).toBe("zero\none\nthree\n");
+
+      rightClickCode(5, 9);
+      editor().dispatch({ changes: { from: 0, insert: "more\n" } });
+      await choose("send-code");
+      expect(panes[0].paste).toHaveBeenCalledExactlyOnceWith(" src/A.java:3 ");
+    });
+
+    it("puts every selected part on the clipboard", async () => {
+      await start(["src/A.java"], ["claude"]);
+      rightClickCode(0, 3);
+      const ranges = [EditorSelection.range(0, 3), EditorSelection.range(4, 7)];
+      editor().dispatch({ selection: EditorSelection.create(ranges) });
+      expect(editor().state.selection.ranges).toHaveLength(2);
+      await choose("code-cut");
+      expect(writeText).toHaveBeenCalledExactlyOnceWith("one\ntwo");
+      expect(editor().state.sliceDoc()).toBe("\n\nthree\n");
+    });
+
+    it("cuts nothing when the clipboard refuses, and says so", async () => {
+      await start(["src/A.java"], ["claude"]);
+      writeText.mockRejectedValueOnce(new Error("Not allowed"));
+      rightClickCode(0, 4);
+      await choose("code-cut");
+      expect(editor().state.sliceDoc()).toBe("one\ntwo\nthree\n");
+      expect(byId(root, "editor-status").textContent).toBe("Not allowed");
+    });
+  });
+
+  it("sends no control characters of a file name to the terminal", async () => {
+    await start(["a\n\x1b[201~\x9bb.ts"], ["claude"]);
+    rightClickCode(0, 3);
+    click(byId(root, "send-code"));
+    expect(panes[0].paste).toHaveBeenCalledExactlyOnceWith(" a[201~b.ts:1 ");
+  });
+
+  it("gives the focus back when the menu of a tab or its question is cancelled", async () => {
+    await start(["a.ts"], ["claude"]);
+    const code = editor().contentDOM;
+    code.focus();
+    rightClick(all(root, "tab")[0]);
+    expect(document.activeElement).toBe(byId(root, "close-files"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(code);
+
+    editor().dispatch({ changes: { from: 0, insert: "x" } });
+    rightClick(all(root, "tab")[0]);
+    click(byId(root, "close-files"));
+    await flush();
+    click(byId(root, "dialog-cancel"));
+    expect(document.activeElement).toBe(code);
   });
 
   it("closes all code tabs but no terminal or agent", async () => {

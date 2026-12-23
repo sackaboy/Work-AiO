@@ -65,6 +65,8 @@ export function createTerminalPane(
   let id: number | null = null;
   let disposed = false;
   let ended = false;
+  /** Pasted before the program was there to take it. */
+  let held = "";
   const activity = createActivity();
 
   const send = createInputQueue(async (data) => {
@@ -105,6 +107,8 @@ export function createTerminalPane(
         return;
       }
       id = opened;
+      if (held) term.paste(held);
+      held = "";
       await api.resizeTerminal(id, { rows: term.rows, cols: term.cols });
     } catch (error) {
       ended = true;
@@ -197,7 +201,10 @@ export function createTerminalPane(
       return tool !== "shell" || api.terminalBusy(id);
     },
     state: () => (ended ? "ended" : activity.working() ? "working" : "idle"),
-    paste: (text) => term.paste(text),
+    paste(text) {
+      if (id === null) held += text;
+      else term.paste(text);
+    },
     dispose() {
       disposed = true;
       observer.disconnect();

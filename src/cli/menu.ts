@@ -14,6 +14,8 @@ export function openMenu(
   items: MenuItem[],
   point?: { x: number; y: number },
 ): void {
+  /** Gets the focus back, as `anchor` may be something that cannot have it, such as a tab. */
+  const before = document.activeElement as HTMLElement | null;
   const menu = h(
     "div",
     { class: "menu", role: "menu", testid: "menu" },
@@ -42,6 +44,7 @@ export function openMenu(
     document.removeEventListener("mousedown", onMouseDown, true);
     document.removeEventListener("keydown", onKey, true);
     menu.remove();
+    before?.focus();
   }
   function onMouseDown(event: MouseEvent): void {
     if (!menu.contains(event.target as Node)) close();

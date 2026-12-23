@@ -21,8 +21,8 @@ export interface FilePane extends TerminalPane {
 
 /** A right click on selected code. */
 export interface CodeMenu {
-  /** `src/App.ts:3-7`, or `src/App.ts:3` for a single line. */
-  reference: string;
+  /** What is selected now: `src/App.ts:3-7`, or `src/App.ts:3` for a single line. */
+  reference(): string;
   anchor: HTMLElement;
   point: { x: number; y: number };
   /** What the system menu would offer for the selection. */
@@ -168,24 +168,43 @@ export function createFilePane(
     const { from, to } = editor.state.selection.main;
     const position = editor.posAtCoords({ x: event.clientX, y: event.clientY }, false);
     if (from === to || position < from || position > to) return false;
-    const copy = (): void => {
-      void navigator.clipboard.writeText(editor.state.sliceDoc(from, to));
-      editor.focus();
-    };
+    // Read when an item is chosen: an agent may change the file while the menu is open.
+    const selected = (): string =>
+      editor.state.selection.ranges
+        .filter((range) => !range.empty)
+        .map((range) => editor.state.sliceDoc(range.from, range.to))
+        .join(editor.state.lineBreak);
+    const item = (label: string, testid: string, action: () => Promise<void>): MenuItem => ({
+      label,
+      testid,
+      run() {
+        editor.focus();
+        action().catch((thrown) => {
+          error = errorMessage(thrown);
+          update();
+        });
+      },
+    });
     const shown = onCodeMenu({
-      reference: selectedLines(editor.state, path),
+      reference: () => selectedLines(editor.state, path),
       anchor: editor.contentDOM,
       point: { x: event.clientX, y: event.clientY },
       edit: [
-        {
-          label: "Cut",
-          testid: "code-cut",
-          run() {
-            copy();
-            editor.dispatch(editor.state.replaceSelection(""), { userEvent: "delete.cut" });
-          },
-        },
-        { label: "Copy", testid: "code-copy", run: copy },
+        item("Cut", "code-cut", async () => {
+          const text = selected();
+          if (!text) return;
+          await navigator.clipboard.writeText(text);
+          // Only what is on the clipboard now may go.
+          if (selected() === text) editor.dispatch(editor.state.replaceSelection(""), { userEvent: "delete.cut" });
+        }),
+        item("Copy", "code-copy", async () => {
+          const text = selected();
+          if (text) await navigator.clipboard.writeText(text);
+        }),
+        item("Paste", "code-paste", async () => {
+          const text = await navigator.clipboard.readText();
+          if (text) editor.dispatch(editor.state.replaceSelection(text), { userEvent: "input.paste" });
+        }),
       ],
     });
     if (shown) event.preventDefault();
@@ -317,7 +336,8 @@ export function createFilePane(
       disposed = true;
       window.clearTimeout(draftTimer);
       // Closing a tab with edits asks first, so they are not wanted any more.
-      localStorage.removeItem(key);
+      // A file that could not be read never showed its draft, so nobody was asked.
+      if (view) localStorage.removeItem(key);
       view?.destroy();
       element.remove();
     },

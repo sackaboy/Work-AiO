@@ -17,13 +17,16 @@ use crate::terminal::{Size, TerminalEvent, Terminals, login_shell, shell_command
 pub enum Tool {
     Shell,
     Claude,
+    /// Claude Code with its permission prompts, for projects the user does not trust.
+    ClaudeAsk,
     Codex,
     Gemini,
     OpenCode,
 }
 
-const AGENTS: [(Tool, &str); 4] = [
+const AGENTS: [(Tool, &str); 5] = [
     (Tool::Claude, "claude"),
+    (Tool::ClaudeAsk, "claude"),
     (Tool::Codex, "codex"),
     (Tool::Gemini, "gemini"),
     (Tool::OpenCode, "opencode"),

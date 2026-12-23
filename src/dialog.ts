@@ -15,7 +15,8 @@ export interface DialogOptions {
  * opened it, and a failed submit keeps the user's input and shows the reason.
  */
 export function openDialog(host: HTMLElement, options: DialogOptions): void {
-  const returnKey = focusKey(document.activeElement);
+  const opener = document.activeElement as HTMLElement | null;
+  const returnKey = focusKey(opener);
   const error = h("p", { class: "dialog-error", role: "alert", testid: "dialog-error", hidden: true });
   const submit = h("button", {
     type: "submit",
@@ -51,7 +52,8 @@ export function openDialog(host: HTMLElement, options: DialogOptions): void {
   function close(): void {
     document.removeEventListener("keydown", onKey, true);
     overlay.remove();
-    findByFocusKey(host.parentElement ?? document, returnKey)?.focus();
+    // A terminal or an editor has no key, but it is still the same element.
+    (findByFocusKey(host.parentElement ?? document, returnKey) ?? opener)?.focus();
   }
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {

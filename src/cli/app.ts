@@ -398,9 +398,11 @@ export function createCliApp(
       icon: toolIcon(tab.tool),
       testid: "send-code",
       run() {
+        // A file name may hold control characters, and a terminal would obey them.
+        const text = reference().replace(/\p{Cc}/gu, "");
         selectTab(tab.id);
         // Spaces around it, so it does not stick to what is already typed.
-        tab.pane.paste?.(` ${reference} `);
+        tab.pane.paste?.(` ${text} `);
       },
     }));
     openMenu(host, anchor, [...send, ...edit], point);

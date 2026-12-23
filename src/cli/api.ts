@@ -25,8 +25,8 @@ export interface Target {
   project: string | null;
 }
 
-/** What a tab runs: the shell or an installed coding agent. */
-export type Tool = "shell" | "claude" | "codex" | "gemini" | "opencode";
+/** What a tab runs: the shell or an installed coding agent. `claudeask` is Claude Code with its permission prompts. */
+export type Tool = "shell" | "claude" | "claudeask" | "codex" | "gemini" | "opencode";
 
 export type FileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
 
