@@ -49,6 +49,8 @@ async function start(tools: Tool[] = ["shell", "claude", "codex"]) {
     return pane;
   }).ready;
   await flush();
+  // Nothing opens by itself; these tests begin with a terminal that the user opened.
+  open("shell");
   const shown = () => panes.filter((pane) => pane.element.isConnected && !pane.element.hidden);
   return { panes, shown };
 }
@@ -92,12 +94,13 @@ describe("Tabs", () => {
     open("codex");
 
     click(all(root, "project")[1]);
-    expect(titles()).toEqual(["Terminal"]);
+    expect(titles()).toEqual([]);
+    expect(shown()).toEqual([]);
     click(all(root, "project")[0]);
 
     expect(titles()).toEqual(["Terminal", "Codex"]);
     expect(shown()).toEqual([panes[1]]);
-    expect(panes).toHaveLength(3);
+    expect(panes).toHaveLength(2);
   });
 
   it("closes an idle tab at once and shows its neighbour", async () => {

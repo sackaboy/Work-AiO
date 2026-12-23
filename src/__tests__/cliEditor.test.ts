@@ -212,6 +212,7 @@ describe("Opening files from Changes", () => {
       dispose: () => {},
     })).ready;
     await flush();
+    click(byId(root, "empty-new-shell"));
     return root;
   }
 

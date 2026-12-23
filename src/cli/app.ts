@@ -282,10 +282,10 @@ export function createCliApp(
     empty.replaceChildren(
       h("p", {
         text: group
-          ? "No open tabs in this project."
+          ? "Choose what to open in this project."
           : spaces.length
-            ? "Choose a project to open a terminal in it."
-            : "Add a project to open a terminal in it.",
+            ? "Choose a project on the left."
+            : "Add a project to start.",
       }),
       h(
         "div",
@@ -318,12 +318,10 @@ export function createCliApp(
   function select(target: Target): void {
     selected = target;
     error = null;
-    if (groups.has(keyOf(target))) {
-      render();
-      currentTab()?.pane.focus();
-      return;
-    }
-    openTab("shell", target);
+    // Nothing is started here: the user chooses what to open.
+    if (!groups.has(keyOf(target))) groups.set(keyOf(target), { target, tabs: [], active: null });
+    render();
+    currentTab()?.pane.focus();
   }
 
   /** Adds a tab and shows it. `create` gets the function that names the tab. */

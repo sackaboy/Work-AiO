@@ -59,7 +59,8 @@ Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu ba
 - **Agents** (left, next to Spaces) – every agent that is still running, in all
   projects, split into *Working* and *Idle*. Click one to go to it, or `×` to close it.
   An agent counts as working while it prints by itself.
-- **Tabs** (middle) – every project has its own tabs. `＋` opens a terminal, or Claude
+- **Tabs** (middle) – every project has its own tabs, and nothing opens
+  by itself. `＋` opens a terminal, or Claude
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
   closes.

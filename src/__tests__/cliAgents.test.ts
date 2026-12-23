@@ -64,8 +64,10 @@ function open(tool: Tool): void {
 /** Claude in project "one" (pane 1) and Codex in project "two" (pane 3); panes 0 and 2 are shells. */
 async function startWithAgents() {
   const panes = await start();
+  open("shell");
   open("claude");
   click(all(root, "project")[1]);
+  open("shell");
   open("codex");
   click(byId(root, "side-agents"));
   return panes;

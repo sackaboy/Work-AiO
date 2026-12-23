@@ -59,21 +59,30 @@ async function start(spaces: Space[], overrides: Partial<CliApi> = {}) {
   return { api, opened, visible };
 }
 
+/** As the user does it: nothing opens by itself. */
+const openTerminal = () => click(byId(root, "empty-new-shell"));
 const projectRow = (id: string) => all(root, "project").find((row) => row.dataset.id === id)!;
 
 describe("Spaces", () => {
-  it("lists projects with their branch and opens a terminal in the first", async () => {
-    const { visible } = await start([project(1, "work-noti"), folder(2, "GitHub", "api", "web")]);
+  it("lists projects with their branch and chooses the first, but starts nothing", async () => {
+    const { opened } = await start([project(1, "work-noti"), folder(2, "GitHub", "api", "web")]);
 
     expect(all(root, "project").map((row) => row.textContent)).toEqual(["work-notimain", "apidev", "webdev"]);
-    expect(visible()).toEqual([{ spaceId: 1, project: null }]);
+    expect(opened).toEqual([]);
+    click(projectRow("2/api"));
+    click(projectRow("1/"));
+    expect(opened).toEqual([]);
+    expect(byId(root, "empty").hidden).toBe(false);
     expect(byId(root, "project-path").textContent).toBe("~/code/work-noti · main");
   });
 
   it("keeps each terminal while another project is shown", async () => {
     const { opened, visible } = await start([project(1, "work-noti"), folder(2, "GitHub", "api")]);
+    openTerminal();
 
     click(projectRow("2/api"));
+    expect(visible()).toEqual([]);
+    openTerminal();
     expect(visible()).toEqual([{ spaceId: 2, project: "api" }]);
     click(projectRow("1/"));
 
@@ -81,9 +90,9 @@ describe("Spaces", () => {
     expect(opened).toHaveLength(2);
   });
 
-  it("offers both ways to add when the list is empty, then opens the new project", async () => {
+  it("offers both ways to add when the list is empty, then chooses the new project", async () => {
     const spaces: Space[] = [];
-    const { visible } = await start(spaces, {
+    const { opened } = await start(spaces, {
       addSpace: async (kind) => {
         spaces.push(folder(7, kind, "api"));
         return 7;
@@ -98,7 +107,8 @@ describe("Spaces", () => {
 
     expect(maybe(root, "menu")).toBeNull();
     expect(byId(root, "folder").textContent).toContain("folder");
-    expect(visible()).toEqual([{ spaceId: 7, project: "api" }]);
+    expect(byId(root, "project-name").textContent).toBe("api");
+    expect(opened).toEqual([]);
   });
 
   it("shows why a folder could not be added", async () => {
@@ -132,7 +142,9 @@ describe("Spaces", () => {
 
   it("removes a space with its terminals and leaves the others alone", async () => {
     const { opened, visible } = await start([project(1, "one"), project(12, "two")]);
+    openTerminal();
     click(projectRow("12/"));
+    openTerminal();
     click(projectRow("1/"));
 
     click(all(root, "space-edit")[0]);
@@ -192,12 +204,11 @@ describe("Spaces", () => {
 
     it("keeps the field and its focus while the window is drawn again", async () => {
       const spaces = list();
-      const { opened } = await start(spaces);
+      await start(spaces);
       const input = byId<HTMLInputElement>(root, "space-search");
       input.focus();
       search("api");
       spaces[1].projects[0].branch = "fix";
-      opened[0].dispose.mockClear();
 
       window.dispatchEvent(new Event("focus"));
       await flush();
@@ -239,10 +250,10 @@ describe("Spaces", () => {
       expect(names(root)).toEqual(["one", "api", "web", "three"]);
     });
 
-    it("opens the first pinned project when the window starts", async () => {
+    it("chooses the first pinned project when the window starts", async () => {
       const spaces = [project(1, "one"), { ...project(3, "three"), pinned: true }];
-      const { visible } = await start(spaces);
-      expect(visible()).toEqual([{ spaceId: 3, project: null }]);
+      await start(spaces);
+      expect(byId(root, "project-name").textContent).toBe("three");
     });
   });
 
