@@ -7,8 +7,13 @@ export interface MenuItem {
   run(): void;
 }
 
-/** Drops a menu below `anchor`. A click elsewhere or Escape closes it. */
-export function openMenu(host: HTMLElement, anchor: HTMLElement, items: MenuItem[]): void {
+/** Drops a menu below `anchor`, or at a point such as the mouse. A click elsewhere or Escape closes it. */
+export function openMenu(
+  host: HTMLElement,
+  anchor: HTMLElement,
+  items: MenuItem[],
+  point?: { x: number; y: number },
+): void {
   const menu = h(
     "div",
     { class: "menu", role: "menu", testid: "menu" },
@@ -55,10 +60,13 @@ export function openMenu(host: HTMLElement, anchor: HTMLElement, items: MenuItem
   }
 
   const { left, bottom } = anchor.getBoundingClientRect();
-  menu.style.left = `${left}px`;
-  menu.style.top = `${bottom + 4}px`;
   document.addEventListener("mousedown", onMouseDown, true);
   document.addEventListener("keydown", onKey, true);
   host.append(menu);
+  // Near the edge of the window it moves back inside.
+  const size = menu.getBoundingClientRect();
+  const fit = (start: number, length: number, room: number): string => `${Math.max(8, Math.min(start, room - length - 8))}px`;
+  menu.style.left = fit(point?.x ?? left, size.width, window.innerWidth);
+  menu.style.top = fit(point?.y ?? bottom + 4, size.height, window.innerHeight);
   menu.querySelector("button")?.focus();
 }

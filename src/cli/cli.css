@@ -41,7 +41,7 @@ input {
 
 #cli {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   height: 100vh;
 }
@@ -49,7 +49,9 @@ input {
 /* ---------- spaces ---------- */
 
 .sidebar {
+  position: relative;
   display: flex;
+  width: min(var(--spaces-width, 250px), 45vw);
   flex-direction: column;
   min-height: 0;
   user-select: none;
@@ -68,12 +70,121 @@ input {
   padding: 0 0 12px 8px;
 }
 
-.spaces-heading {
+.side-tabs {
   display: flex;
+  flex: none;
+  gap: 2px;
+  margin: 0 0 8px 8px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #1b1c21;
+}
+
+.side-tab {
+  display: flex;
+  flex: 1;
   align-items: center;
-  justify-content: space-between;
-  padding: 4px 4px 4px 8px;
+  justify-content: center;
+  gap: 6px;
+  height: 26px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--muted);
+}
+
+.side-tab.active {
+  background: #30323b;
+  color: var(--text);
+}
+
+.side-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #e08a63;
+  color: #17181c;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.search-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 6px 8px;
+}
+
+.space-search {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: #1b1c21;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.space-search::placeholder {
+  color: var(--muted);
+}
+
+.list-heading {
+  margin: 0;
+  padding: 8px 10px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.list-heading.working {
+  color: #ffd166;
+}
+
+.space-link.agent {
+  height: 46px;
+}
+
+.agent-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.agent-title,
+.agent-project {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-project {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.space-row:hover .spinner {
+  visibility: hidden;
+}
+
+.spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #5c5140;
+  border-top-color: #ffd166;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .spaces ul {
@@ -149,16 +260,56 @@ input {
   white-space: nowrap;
 }
 
-.space-edit {
+.space-actions {
   position: absolute;
-  top: 5px;
+  top: 0;
   right: 6px;
+  bottom: 0;
+  display: flex;
+  align-items: center;
   opacity: 0;
 }
 
-.space-row:hover .space-edit,
-.space-edit:focus-visible {
+.space-row:hover .space-actions,
+.space-actions:focus-within {
   opacity: 1;
+}
+
+.pin {
+  font-size: 11px;
+  filter: grayscale(1);
+}
+
+.pin:hover,
+.pin.pinned {
+  filter: none;
+}
+
+/* ---------- resizing ---------- */
+
+.resizer {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.resizer.right {
+  right: -8px;
+}
+
+.resizer.left {
+  left: -8px;
+}
+
+.resizer:hover,
+.resizer:focus-visible,
+.resizer.dragging {
+  outline: none;
+  background: linear-gradient(to right, transparent 3px, var(--accent) 3px 5px, transparent 5px);
 }
 
 .space-row:hover .space-branch {
@@ -166,6 +317,7 @@ input {
 }
 
 .space-note {
+  margin: 0;
   padding: 6px 10px;
   color: var(--muted);
   font-size: 12px;
@@ -261,12 +413,20 @@ input {
   text-align: center;
 }
 
+.work {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-height: 0;
+  margin: 0 8px 8px;
+}
+
 .panel {
   display: flex;
   flex: 1;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  margin: 0 8px 8px;
   border-radius: 10px;
   background: var(--panel);
 }
@@ -332,6 +492,183 @@ input {
 .empty-actions {
   display: flex;
   gap: 8px;
+}
+
+/* ---------- changes ---------- */
+
+.changes-toggle {
+  flex: none;
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.changes-toggle:hover,
+.changes-toggle.active {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.changes {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  position: relative;
+  /* Whatever width was chosen, the terminal keeps some room. */
+  width: min(var(--changes-width, clamp(280px, 32vw, 560px)), 100vw - var(--spaces-width, 250px) - 320px);
+  min-width: 200px;
+  min-height: 0;
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.changes-heading {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: 9px 14px 5px;
+  font-weight: 600;
+}
+
+.changes-count {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.changes-list {
+  flex: 0 1 auto;
+  min-height: 96px;
+  margin: 0;
+  padding: 0 6px 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.changes-note {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.change {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.change:hover {
+  background: #1f2126;
+}
+
+.change.active {
+  background: var(--raised);
+}
+
+.change-status {
+  flex: none;
+  width: 12px;
+  color: #ffd166;
+  font-weight: 600;
+  text-align: center;
+}
+
+.change-status.added,
+.change-status.untracked {
+  color: #8be36b;
+}
+
+.change-status.deleted,
+.change-status.conflicted {
+  color: #ff6b81;
+}
+
+.change-status.renamed {
+  color: #6ea8ff;
+}
+
+.change-name {
+  flex: 0 1 auto;
+  min-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.change-folder {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.change-stage {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.diff {
+  flex: 1 1 60%;
+  min-height: 0;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+  overflow-y: auto;
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 44px 16px minmax(0, 1fr);
+}
+
+.diff-number {
+  color: #6b6f7d;
+  text-align: right;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.diff-sign {
+  text-align: center;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.diff-text {
+  padding-right: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.diff-line.added {
+  background: #12290f;
+  color: #b7efa0;
+}
+
+.diff-line.removed {
+  background: #331820;
+  color: #ffb3bf;
+}
+
+.diff-line.hunk {
+  margin: 4px 0;
+  background: #1d2230;
+  color: #8fa6d6;
 }
 
 /* ---------- menus and dialogs ---------- */

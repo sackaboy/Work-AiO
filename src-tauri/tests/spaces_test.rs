@@ -123,6 +123,41 @@ fn spaces_are_still_there_after_a_restart() {
     );
 }
 
+#[test]
+fn pins_belong_to_their_space_and_go_with_it() {
+    let folder = TestFolder::new("pins");
+    let app = folder.repository("app", "ref: refs/heads/main\n");
+    folder.repository("Dự án", "ref: refs/heads/main\n");
+    let open =
+        || Repository::new(rusqlite::Connection::open(folder.0.join("db")).unwrap()).unwrap();
+    let repository = open();
+    let group = repository.add_space(&folder.0, SpaceKind::Folder).unwrap();
+    let project = repository.add_space(&app, SpaceKind::Project).unwrap();
+    repository.pin_project(group, Some("Dự án"), true).unwrap();
+    repository.pin_project(group, Some("Dự án"), true).unwrap();
+    repository.pin_project(project, None, true).unwrap();
+
+    let repository = open();
+    let view = repository.space(group).unwrap().view();
+    let pinned: Vec<_> = view
+        .projects
+        .iter()
+        .map(|item| (item.name.as_str(), item.pinned))
+        .collect();
+    assert_eq!(pinned, [("app", false), ("Dự án", true)]);
+    assert!(!view.project.pinned);
+    assert!(repository.space(project).unwrap().view().project.pinned);
+
+    repository.pin_project(project, None, false).unwrap();
+    assert!(!repository.space(project).unwrap().view().project.pinned);
+    // A space that gets the same id later must not inherit pins.
+    repository.remove_space(project).unwrap();
+    repository.remove_space(group).unwrap();
+    let again = repository.add_space(&folder.0, SpaceKind::Folder).unwrap();
+    assert_eq!(again, 1);
+    assert!(repository.space(again).unwrap().pinned.is_empty());
+}
+
 /// Checked against git itself, including a worktree, where `.git` is a file.
 #[test]
 fn branch_matches_git() {

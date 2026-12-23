@@ -7,6 +7,8 @@ export interface Project {
   /** For display only. */
   path: string;
   branch: string | null;
+  /** Kept at the top of the list. */
+  pinned: boolean;
 }
 
 export interface Space extends Project {
@@ -26,6 +28,37 @@ export interface Target {
 /** What a tab runs: the shell or an installed coding agent. */
 export type Tool = "shell" | "claude" | "codex" | "gemini" | "opencode";
 
+export type FileStatus = "modified" | "added" | "deleted" | "renamed" | "untracked" | "conflicted";
+
+export interface ChangedFile {
+  path: string;
+  old_path: string | null;
+  status: FileStatus;
+  staged: boolean;
+  unstaged: boolean;
+}
+
+export interface Changes {
+  /** False when the project is not in a git repository. */
+  repository: boolean;
+  branch: string | null;
+  files: ChangedFile[];
+  /** Can be more than `files` holds. */
+  total: number;
+}
+
+export interface DiffLine {
+  kind: "hunk" | "context" | "added" | "removed";
+  number: number | null;
+  text: string;
+}
+
+export interface FileDiff {
+  binary: boolean;
+  truncated: boolean;
+  lines: DiffLine[];
+}
+
 export interface TerminalSize {
   rows: number;
   cols: number;
@@ -43,6 +76,11 @@ export interface CliApi {
   addSpace(kind: SpaceKind): Promise<number | null>;
   renameSpace(id: number, name: string): Promise<void>;
   removeSpace(id: number): Promise<void>;
+  pinProject(target: Target, pinned: boolean): Promise<void>;
+
+  listChanges(target: Target): Promise<Changes>;
+  /** Difference between the last commit and the file on disk. */
+  readDiff(target: Target, path: string, status: FileStatus): Promise<FileDiff>;
 
   /** The shell and the agents installed on this computer. */
   listTools(): Promise<Tool[]>;
@@ -63,6 +101,10 @@ export const tauriCliApi: CliApi = {
   addSpace: (kind) => invoke("add_space", { kind }),
   renameSpace: (id, name) => invoke("rename_space", { id, name }),
   removeSpace: (id) => invoke("remove_space", { id }),
+  pinProject: ({ spaceId, project }, pinned) => invoke("pin_project", { spaceId, project, pinned }),
+
+  listChanges: ({ spaceId, project }) => invoke("list_changes", { spaceId, project }),
+  readDiff: ({ spaceId, project }, path, status) => invoke("read_diff", { spaceId, project, path, status }),
 
   listTools: () => invoke("list_tools"),
   openTerminal: ({ spaceId, project }, tool, { rows, cols }, events) => {

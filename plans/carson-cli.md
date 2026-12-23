@@ -70,7 +70,7 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - `src/cli/main.ts`, `api.ts`, `app.ts`: khởi động, gọi Rust, quản lý state.
 - `src/cli/spaces.ts`, `tabs.ts`, `terminal.ts`, `changes.ts`: bốn phần giao diện; `menu.ts`: menu thả xuống dùng chung.
 - `src/cli/cli.css`: giao diện tối và bảng màu terminal.
-- `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`, `cliTabs.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
+- `src/__tests__/cli.test.ts`, `cliSpaces.test.ts`, `cliTabs.test.ts`, `cliChanges.test.ts`: test nhập liệu, dán ảnh, Spaces, tab, Changes.
 
 **Frontend: file sửa**
 - `package.json`: thêm xterm, addon fit/webgl/unicode11 và font JetBrains Mono.
@@ -94,16 +94,22 @@ Carson CLI là **cửa sổ riêng, giao diện tối** trong cùng app Work Not
 - [x] **Chặng 3: tab và menu mở công cụ**
   - [x] Tab theo từng Space, menu `＋` chỉ hiện công cụ đã cài
   - [x] Hỏi lại khi đóng tab đang chạy, dừng hết tiến trình khi Quit
-- [ ] **Chặng 4: Changes**
-  - [ ] Danh sách file và diff có màu, kể cả file mới, file xóa, file đổi tên và tên file tiếng Việt
-  - [ ] Tự làm mới; trạng thái riêng cho thư mục không phải git và repo không có thay đổi
+- [x] **Chặng 4: Changes**
+  - [x] Danh sách file và diff có màu, kể cả file mới, file xóa, file đổi tên và tên file tiếng Việt
+  - [x] Tự làm mới; trạng thái riêng cho thư mục không phải git và repo không có thay đổi
 - [ ] **Hoàn tất**
   - [ ] `npm run verify` qua, build app và thử thật khi mở từ Finder
-  - [ ] Cập nhật README
+  - [x] Cập nhật README
+
+- [x] **Bổ sung sau khi dùng thử**
+  - [x] Ô tìm project, pin project lên đầu (migration 7)
+  - [x] Tab Agents: các agent đang mở ở mọi project, chia Working và Idle
+  - [x] Kéo giãn Spaces và Changes
+  - [x] Chuột phải vào project để mở công cụ, chặn menu Reload
 
 ## 5. Ý tưởng thêm (có trong ảnh, chưa làm nếu bạn không yêu cầu)
 
-- Mục **Agents** (Working/Idle) và vòng xoay trạng thái trên tab.
+- Vòng xoay trạng thái trên tab.
 - Tab **Files** để duyệt file.
 - Ô **Search or run** (`⇧⌘P`) và mục **This computer**.
 - Khôi phục tab sau khi mở lại app; stage và commit ngay trong Changes.

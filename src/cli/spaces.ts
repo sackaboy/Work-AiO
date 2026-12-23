@@ -7,39 +7,54 @@ export interface SpacesProps {
   spaces: Space[];
   selected: Target | null;
   collapsed: Set<number>;
-  add(anchor: HTMLElement): void;
+  /** Only projects whose name contains this are listed. */
+  query: string;
   select(target: Target): void;
   toggle(space: Space): void;
+  pin(target: Target, pinned: boolean): void;
+  /** Right click on a project. */
+  menu(target: Target, anchor: HTMLElement, point: { x: number; y: number }): void;
   edit(space: Space, anchor: HTMLElement): void;
+}
+
+/** A project in the list, with what its row needs. */
+interface Entry {
+  space: Space;
+  project: Project;
+  target: Target;
+  color: string;
 }
 
 export const sameTarget = (a: Target | null, b: Target | null): boolean =>
   a?.spaceId === b?.spaceId && a?.project === b?.project;
 
-function projectRow(props: SpacesProps, space: Space, project: Project, target: Target, color: string): HTMLElement {
-  const active = sameTarget(props.selected, target);
-  return h(
-    "button",
-    {
-      type: "button",
-      class: `space-link${active ? " active" : ""}`,
-      testid: "project",
-      data: { id: `${target.spaceId}/${target.project ?? ""}` },
-      "aria-current": active ? "true" : null,
-      title: project.path,
-      disabled: space.missing,
-      on: { click: () => props.select(target) },
-    },
-    h("span", { class: "space-color", style: `background: ${color}` }),
-    h("span", { class: "space-name", text: project.name }),
-    h("span", { class: "space-branch", text: space.missing ? "Not found" : (project.branch ?? "") }),
-  );
+/** Without accents and case, so that "du an" finds "Dự án". */
+const plain = (text: string): string =>
+  text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase().trim();
+
+function entriesOf(space: Space, index: number): Entry[] {
+  const color = (offset: number): string => COLORS[(index + offset) % COLORS.length];
+  if (space.kind === "project") {
+    return [{ space, project: space, target: { spaceId: space.id, project: null }, color: color(0) }];
+  }
+  return space.projects.map((project, offset) => ({
+    space,
+    project,
+    target: { spaceId: space.id, project: project.name },
+    color: color(offset),
+  }));
+}
+
+/** The project at the top of the list. */
+export function firstTarget(spaces: Space[]): Target | null {
+  const entries = spaces.filter((space) => !space.missing).flatMap(entriesOf);
+  return (entries.find((entry) => entry.project.pinned) ?? entries[0])?.target ?? null;
 }
 
 function editButton(props: SpacesProps, space: Space): HTMLElement {
   return h("button", {
     type: "button",
-    class: "icon-button space-edit",
+    class: "icon-button",
     testid: "space-edit",
     data: { id: space.id },
     "aria-label": `Options for ${space.name}`,
@@ -48,66 +63,117 @@ function editButton(props: SpacesProps, space: Space): HTMLElement {
   });
 }
 
-function folderRow(props: SpacesProps, space: Space): HTMLElement {
-  const open = !props.collapsed.has(space.id);
+function projectRow(props: SpacesProps, { space, project, target, color }: Entry): HTMLElement {
+  const active = sameTarget(props.selected, target);
+  const id = `${target.spaceId}/${target.project ?? ""}`;
   return h(
-    "button",
+    "li",
     {
-      type: "button",
-      class: "space-link",
-      testid: "folder",
-      data: { id: space.id },
-      "aria-expanded": String(open),
-      title: space.path,
-      on: { click: () => props.toggle(space) },
+      class: "space-row",
+      on: {
+        contextmenu: (event) => {
+          event.preventDefault();
+          if (!space.missing) props.menu(target, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });
+        },
+      },
     },
-    h("span", { class: "space-arrow", text: open ? "▾" : "▸" }),
-    h("span", { class: "space-name", text: space.name }),
-    h("span", { class: "space-branch", text: space.missing ? "Not found" : String(space.projects.length) }),
+    h(
+      "button",
+      {
+        type: "button",
+        class: `space-link${active ? " active" : ""}`,
+        testid: "project",
+        data: { id },
+        "aria-current": active ? "true" : null,
+        title: project.path,
+        disabled: space.missing,
+        on: { click: () => props.select(target) },
+      },
+      h("span", { class: "space-color", style: `background: ${color}` }),
+      h("span", { class: "space-name", text: project.name }),
+      h("span", { class: "space-branch", text: space.missing ? "Not found" : (project.branch ?? "") }),
+    ),
+    h(
+      "div",
+      { class: "space-actions" },
+      h("button", {
+        type: "button",
+        class: `icon-button pin${project.pinned ? " pinned" : ""}`,
+        testid: "pin",
+        data: { id },
+        "aria-pressed": String(project.pinned),
+        "aria-label": `${project.pinned ? "Unpin" : "Pin"} ${project.name}`,
+        title: project.pinned ? "Unpin" : "Pin to top",
+        text: "📌",
+        on: { click: () => props.pin(target, !project.pinned) },
+      }),
+      space.kind === "project" ? editButton(props, space) : null,
+    ),
   );
 }
 
-export function renderSpaces(props: SpacesProps): HTMLElement {
+function folderRow(props: SpacesProps, space: Space, open: boolean): HTMLElement {
+  return h(
+    "div",
+    { class: "space-row" },
+    h(
+      "button",
+      {
+        type: "button",
+        class: "space-link",
+        testid: "folder",
+        data: { id: space.id },
+        "aria-expanded": String(open),
+        title: space.path,
+        on: { click: () => props.toggle(space) },
+      },
+      h("span", { class: "space-arrow", text: open ? "▾" : "▸" }),
+      h("span", { class: "space-name", text: space.name }),
+      h("span", { class: "space-branch", text: space.missing ? "Not found" : String(space.projects.length) }),
+    ),
+    h("div", { class: "space-actions" }, editButton(props, space)),
+  );
+}
+
+export function renderSpaces(props: SpacesProps): HTMLElement[] {
+  const wanted = plain(props.query);
+  const matches = (name: string): boolean => plain(name).includes(wanted);
+  // A folder whose own name matches brings all of its projects.
+  const listed = (entry: Entry): boolean => matches(entry.project.name) || matches(entry.space.name);
+
+  const pinned = props.spaces.flatMap(entriesOf).filter((entry) => entry.project.pinned && listed(entry));
   const rows = props.spaces.map((space, index) => {
-    const color = (offset: number): string => COLORS[(index + offset) % COLORS.length];
-    if (space.kind === "project") {
-      const row = projectRow(props, space, space, { spaceId: space.id, project: null }, color(0));
-      return h("li", {}, h("div", { class: "space-row" }, row, editButton(props, space)));
-    }
+    const entries = entriesOf(space, index).filter((entry) => !entry.project.pinned && listed(entry));
+    if (space.kind === "project") return entries.length ? projectRow(props, entries[0]) : null;
+    if (!entries.length && !matches(space.name)) return null;
+    const open = wanted !== "" || !props.collapsed.has(space.id);
     return h(
       "li",
       {},
-      h("div", { class: "space-row" }, folderRow(props, space), editButton(props, space)),
-      props.collapsed.has(space.id)
-        ? null
-        : h(
+      folderRow(props, space, open),
+      open
+        ? h(
             "ul",
             { class: "space-children" },
-            ...space.projects.map((project, offset) =>
-              h("li", {}, projectRow(props, space, project, { spaceId: space.id, project: project.name }, color(offset))),
-            ),
+            ...entries.map((entry) => projectRow(props, entry)),
             space.projects.length || space.missing
               ? null
               : h("li", { class: "space-note", text: "No git projects in this folder" }),
-          ),
+          )
+        : null,
     );
   });
-  return h(
-    "nav",
-    { class: "spaces", "aria-label": "Spaces" },
-    h(
-      "div",
-      { class: "spaces-heading" },
-      h("span", { text: "Spaces" }),
-      h("button", {
-        type: "button",
-        class: "icon-button",
-        testid: "add-space",
-        "aria-label": "Add space",
-        text: "＋",
-        on: { click: (event) => props.add(event.currentTarget as HTMLElement) },
-      }),
-    ),
-    h("ul", { class: "space-list" }, ...rows),
-  );
+  const result: HTMLElement[] = [];
+  if (pinned.length) {
+    result.push(
+      h("h2", { class: "list-heading", text: "Pinned" }),
+      h("ul", { testid: "pinned" }, ...pinned.map((entry) => projectRow(props, entry))),
+    );
+    if (rows.some(Boolean)) result.push(h("h2", { class: "list-heading", text: "All projects" }));
+  }
+  result.push(h("ul", {}, ...rows));
+  if (wanted && !pinned.length && !rows.some(Boolean)) {
+    result.push(h("p", { class: "space-note", testid: "no-match", text: `No project matches “${props.query}”.` }));
+  }
+  return result;
 }

@@ -3,6 +3,7 @@ pub mod adapters;
 pub mod bookmarks;
 pub mod commands;
 pub mod credentials;
+pub mod git_changes;
 pub mod live_sources;
 pub mod mcp;
 pub mod models;
@@ -105,6 +106,9 @@ pub fn run() {
             commands::cli::add_space,
             commands::cli::rename_space,
             commands::cli::remove_space,
+            commands::cli::pin_project,
+            commands::cli::list_changes,
+            commands::cli::read_diff,
             commands::cli::list_tools,
             commands::cli::open_terminal,
             commands::cli::write_terminal,

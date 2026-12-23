@@ -9,6 +9,8 @@ import { all, byId, click, flush, maybe, type } from "./helpers";
 let root: HTMLElement;
 
 beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.removeAttribute("style");
   document.body.innerHTML = '<div id="cli"></div>';
   root = document.querySelector<HTMLElement>("#cli")!;
 });
@@ -20,16 +22,18 @@ const project = (id: number, name: string, branch: string | null = "main"): Spac
   name,
   path: `~/code/${name}`,
   branch,
+  pinned: false,
   projects: [],
 });
 const folder = (id: number, name: string, ...names: string[]): Space => ({
   ...project(id, name, null),
   kind: "folder",
-  projects: names.map((child) => ({ name: child, path: `~/${name}/${child}`, branch: "dev" })),
+  projects: names.map((child) => ({ name: child, path: `~/${name}/${child}`, branch: "dev", pinned: false })),
 });
 
 async function start(spaces: Space[], overrides: Partial<CliApi> = {}) {
   const api = {
+    listChanges: async () => ({ repository: true, branch: spaces[0]?.branch ?? null, files: [], total: 0 }),
     listTools: vi.fn(async () => ["shell"]),
     listSpaces: vi.fn(async () => structuredClone(spaces)),
     addSpace: vi.fn(async () => null),
@@ -47,7 +51,7 @@ async function start(spaces: Space[], overrides: Partial<CliApi> = {}) {
   const opened: Array<{ target: Target; element: HTMLElement; dispose: ReturnType<typeof vi.fn> }> = [];
   await createCliApp(root, api, (_api, target) => {
     const element = h("div");
-    const pane = { target, element, start: async () => {}, focus: vi.fn(), isBusy: async () => false, dispose: vi.fn(() => element.remove()) };
+    const pane = { target, element, start: async () => {}, focus: vi.fn(), isBusy: async () => false, state: () => "idle" as const, dispose: vi.fn(() => element.remove()) };
     opened.push(pane);
     return pane;
   }).ready;
@@ -159,5 +163,119 @@ describe("Spaces", () => {
     await flush();
 
     expect(byId(root, "project-path").textContent).toContain("feature/carson-cli");
+  });
+
+  describe("search", () => {
+    const names = () => all(root, "project").map((row) => row.querySelector(".space-name")!.textContent);
+    const search = (text: string) => type(byId<HTMLInputElement>(root, "space-search"), text);
+    const list = () => [project(1, "work-noti"), folder(2, "GitHub", "api", "Dự án Đỏ"), folder(3, "Work", "web")];
+
+    it("finds projects by name without accents or case, also in a collapsed folder", async () => {
+      await start(list());
+      click(byId(root, "folder"));
+
+      search("DU AN do");
+      expect(names()).toEqual(["Dự án Đỏ"]);
+      search("work");
+      // A folder that matches shows everything in it.
+      expect(names()).toEqual(["work-noti", "web"]);
+      search("");
+      expect(names()).toEqual(["work-noti", "web"]);
+    });
+
+    it("says when nothing matches", async () => {
+      await start(list());
+      search("xyz");
+      expect(byId(root, "no-match").textContent).toContain("xyz");
+      expect(names()).toEqual([]);
+    });
+
+    it("keeps the field and its focus while the window is drawn again", async () => {
+      const spaces = list();
+      const { opened } = await start(spaces);
+      const input = byId<HTMLInputElement>(root, "space-search");
+      input.focus();
+      search("api");
+      spaces[1].projects[0].branch = "fix";
+      opened[0].dispose.mockClear();
+
+      window.dispatchEvent(new Event("focus"));
+      await flush();
+
+      expect(byId(root, "space-search")).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect(byId(root, "project").textContent).toBe("apifix");
+    });
+  });
+
+  describe("pin", () => {
+    const names = (container: HTMLElement) =>
+      all(container, "project").map((row) => row.querySelector(".space-name")!.textContent);
+    const pinButton = (id: string) => all(root, "pin").find((button) => button.dataset.id === id)!;
+
+    it("moves projects to the top, also one from a collapsed folder, and back", async () => {
+      const spaces = [project(1, "one"), folder(2, "GitHub", "api", "web"), project(3, "three")];
+      const pinProject = vi.fn(async (target: Target, pinned: boolean) => {
+        const space = spaces.find((item) => item.id === target.spaceId)!;
+        (space.projects.find((item) => item.name === target.project) ?? space).pinned = pinned;
+      });
+      await start(spaces, { pinProject });
+
+      click(pinButton("2/web"));
+      await flush();
+      click(pinButton("3/"));
+      await flush();
+      click(byId(root, "folder"));
+
+      expect(names(byId(root, "pinned"))).toEqual(["web", "three"]);
+      expect(names(root)).toEqual(["web", "three", "one"]);
+
+      click(pinButton("2/web"));
+      await flush();
+      click(pinButton("3/"));
+      await flush();
+      click(byId(root, "folder"));
+      expect(maybe(root, "pinned")).toBeNull();
+      expect(names(root)).toEqual(["one", "api", "web", "three"]);
+    });
+
+    it("opens the first pinned project when the window starts", async () => {
+      const spaces = [project(1, "one"), { ...project(3, "three"), pinned: true }];
+      const { visible } = await start(spaces);
+      expect(visible()).toEqual([{ spaceId: 3, project: null }]);
+    });
+  });
+
+  describe("resizing", () => {
+    const width = (name: string) => document.documentElement.style.getPropertyValue(name);
+    const drag = (handle: HTMLElement, from: number, to: number) => {
+      for (const [name, clientX] of [["pointerdown", from], ["pointermove", to], ["pointerup", to], ["pointermove", 0]] as const) {
+        handle.dispatchEvent(new MouseEvent(name, { clientX, bubbles: true, cancelable: true }));
+      }
+    };
+    const withWidth = (element: HTMLElement, value: number) => {
+      element.getBoundingClientRect = () => ({ width: value }) as DOMRect;
+    };
+
+    it("follows the dragged edge within limits and remembers the width", async () => {
+      await start([project(1, "one")]);
+      const spaces = byId(root, "resize-spaces");
+      const changes = byId(root, "resize-changes");
+      withWidth(spaces.parentElement!, 250);
+      withWidth(changes.parentElement!, 400);
+
+      drag(spaces, 250, 330);
+      drag(changes, 900, 800);
+      expect([width("--spaces-width"), width("--changes-width")]).toEqual(["330px", "500px"]);
+      drag(spaces, 250, 20);
+      expect(width("--spaces-width")).toBe("180px");
+
+      document.documentElement.removeAttribute("style");
+      await start([project(1, "one")]);
+      expect([width("--spaces-width"), width("--changes-width")]).toEqual(["180px", "500px"]);
+
+      byId(root, "resize-changes").dispatchEvent(new MouseEvent("dblclick"));
+      expect(width("--changes-width")).toBe("");
+    });
   });
 });

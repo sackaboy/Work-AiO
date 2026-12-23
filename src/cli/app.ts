@@ -1,9 +1,12 @@
 import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
+import { type AgentView, renderAgents } from "./agents";
 import type { CliApi, Project, Space, SpaceKind, Target, Tool } from "./api";
+import { createChangesPanel } from "./changes";
 import { type MenuItem, openMenu } from "./menu";
-import { renderSpaces, sameTarget } from "./spaces";
+import { createResizer } from "./resize";
+import { firstTarget, renderSpaces, sameTarget } from "./spaces";
 import { cleanTitle, renderTabs, TOOLS, type TabView, tabTitle, toolIcon } from "./tabs";
 import { createTerminalPane, type TerminalPane } from "./terminal";
 
@@ -13,9 +16,13 @@ interface Tab extends TabView {
 
 /** The tabs of one project. */
 interface Group {
+  target: Target;
   tabs: Tab[];
   active: number | null;
 }
+
+const CHANGES_KEY = "carson-cli.changes";
+const AGENTS_REFRESH_MS = 1000;
 
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
@@ -23,15 +30,6 @@ function findProject(spaces: Space[], target: Target | null): Project | null {
   const space = spaces.find((item) => item.id === target?.spaceId);
   if (!space || !target) return null;
   return target.project === null ? space : (space.projects.find((item) => item.name === target.project) ?? null);
-}
-
-function firstTarget(spaces: Space[]): Target | null {
-  for (const space of spaces) {
-    if (space.missing) continue;
-    if (space.kind === "project") return { spaceId: space.id, project: null };
-    if (space.projects.length) return { spaceId: space.id, project: space.projects[0].name };
-  }
-  return null;
 }
 
 export function createCliApp(
@@ -47,8 +45,39 @@ export function createCliApp(
   const groups = new Map<string, Group>();
   let tools: Tool[] = ["shell"];
   let lastTab = 0;
+  let side: "spaces" | "agents" = "spaces";
+  let agents: AgentView[] = [];
 
-  const sidebar = h("aside", { class: "sidebar" });
+  // Stays in the page while the list below is drawn again: replacing it would break typing with an input method.
+  const search = h("input", {
+    type: "search",
+    class: "space-search",
+    testid: "space-search",
+    placeholder: "Search projects",
+    "aria-label": "Search projects",
+    autocomplete: "off",
+    spellcheck: "false",
+    on: { input: () => renderSidebar() },
+  });
+  const addSpace = h("button", {
+    type: "button",
+    class: "icon-button",
+    testid: "add-space",
+    "aria-label": "Add space",
+    text: "＋",
+    on: { click: () => addMenu(addSpace) },
+  });
+  const sideTabs = h("div", { class: "side-tabs", role: "tablist" });
+  const searchRow = h("div", { class: "search-row" }, search, addSpace);
+  const sideList = h("div", { class: "spaces" });
+  const sidebar = h(
+    "aside",
+    { class: "sidebar" },
+    h("div", { class: "window-buttons", "data-tauri-drag-region": true }),
+    sideTabs,
+    searchRow,
+    sideList,
+  );
   const tabBar = h("div", { class: "titlebar", "data-tauri-drag-region": true });
   const header = h("header", { class: "panel-header" });
   const notice = h("div", { class: "notice", role: "alert", testid: "notice", hidden: true });
@@ -56,7 +85,43 @@ export function createCliApp(
   const stage = h("div", { class: "stage" });
   const empty = h("div", { class: "empty", testid: "empty" });
   const host = h("div");
-  root.replaceChildren(sidebar, h("main", { class: "main" }, tabBar, notice, h("div", { class: "panel" }, header, stage, empty)), host);
+  const changes = createChangesPanel(api, (branch) => {
+    // Switched in a terminal; the list on the left still shows the old one.
+    if (branch !== findProject(spaces, selected)?.branch) void reload();
+  });
+  let changesOpen = localStorage.getItem(CHANGES_KEY) !== "closed";
+  changes.setOpen(changesOpen);
+  const work = h("div", { class: "work" }, h("div", { class: "panel" }, header, stage, empty), changes.element);
+  sidebar.append(
+    createResizer({
+      label: "Resize Spaces",
+      testid: "resize-spaces",
+      panel: sidebar,
+      edge: "right",
+      variable: "--spaces-width",
+      min: 180,
+      max: 520,
+    }),
+  );
+  changes.element.append(
+    createResizer({
+      label: "Resize Changes",
+      testid: "resize-changes",
+      panel: changes.element,
+      edge: "left",
+      variable: "--changes-width",
+      min: 240,
+      max: 1200,
+    }),
+  );
+  root.replaceChildren(sidebar, h("main", { class: "main" }, tabBar, notice, work), host);
+
+  function toggleChanges(): void {
+    changesOpen = !changesOpen;
+    localStorage.setItem(CHANGES_KEY, changesOpen ? "open" : "closed");
+    changes.setOpen(changesOpen);
+    render();
+  }
 
   const currentGroup = (): Group | undefined => (selected ? groups.get(keyOf(selected)) : undefined);
   const currentTab = (): Tab | undefined => {
@@ -64,23 +129,81 @@ export function createCliApp(
     return group?.tabs.find((tab) => tab.id === group.active);
   };
 
+  function findTab(id: number): { group: Group; tab: Tab } | null {
+    for (const group of groups.values()) {
+      const tab = group.tabs.find((item) => item.id === id);
+      if (tab) return { group, tab };
+    }
+    return null;
+  }
+
+  /** Agents that are still running, in all projects. */
+  function runningAgents(): AgentView[] {
+    const active = currentTab();
+    return Array.from(groups.values()).flatMap(({ target, tabs }) =>
+      tabs
+        .filter((tab) => tab.tool !== "shell" && tab.pane.state() !== "ended")
+        .map((tab) => ({
+          id: tab.id,
+          tool: tab.tool,
+          title: tabTitle(tab),
+          project: findProject(spaces, target)?.name ?? target.project ?? "",
+          working: tab.pane.state() === "working",
+          active: tab === active,
+        })),
+    );
+  }
+
+  function sideTab(name: typeof side, label: string, count = 0): HTMLElement {
+    return h(
+      "button",
+      {
+        type: "button",
+        class: `side-tab${side === name ? " active" : ""}`,
+        role: "tab",
+        testid: `side-${name}`,
+        "aria-selected": String(side === name),
+        on: {
+          click: () => {
+            side = name;
+            renderSidebar();
+          },
+        },
+      },
+      label,
+      count ? h("span", { class: "side-count", testid: "agents-count", text: String(count) }) : null,
+    );
+  }
+
+  function renderSidebar(): void {
+    const focused = focusKey(document.activeElement);
+    agents = runningAgents();
+    sideTabs.replaceChildren(sideTab("spaces", "Spaces"), sideTab("agents", "Agents", agents.length));
+    searchRow.hidden = side !== "spaces";
+    sideList.replaceChildren(
+      ...(side === "agents"
+        ? renderAgents({ agents, select: selectTab, close: (id) => void closeTab(id) })
+        : renderSpaces({
+            spaces,
+            selected,
+            collapsed,
+            query: search.value.trim(),
+            select,
+            toggle(space) {
+              if (!collapsed.delete(space.id)) collapsed.add(space.id);
+              renderSidebar();
+            },
+            pin: (target, pinned) => void pin(target, pinned),
+            menu: (target, anchor, point) => openMenu(host, anchor, toolItems(target), point),
+            edit: editMenu,
+          })),
+    );
+    if (!document.activeElement || document.activeElement === document.body) findByFocusKey(sidebar, focused)?.focus();
+  }
+
   function render(): void {
     const focused = focusKey(document.activeElement);
-    sidebar.replaceChildren(
-      h("div", { class: "window-buttons", "data-tauri-drag-region": true }),
-      renderSpaces({
-        spaces,
-        selected,
-        collapsed,
-        add: addMenu,
-        select,
-        toggle(space) {
-          if (!collapsed.delete(space.id)) collapsed.add(space.id);
-          render();
-        },
-        edit: editMenu,
-      }),
-    );
+    renderSidebar();
 
     const project = findProject(spaces, selected);
     const group = currentGroup();
@@ -89,7 +212,16 @@ export function createCliApp(
       ...(group
         ? renderTabs({ tabs: group.tabs, active: group.active, select: selectTab, close: (id) => void closeTab(id), add: tabMenu })
         : []),
+      h("button", {
+        type: "button",
+        class: `changes-toggle${changesOpen ? " active" : ""}`,
+        testid: "toggle-changes",
+        "aria-pressed": String(changesOpen),
+        text: "Changes",
+        on: { click: toggleChanges },
+      }),
     );
+    changes.show(selected);
     findByFocusKey(root, focused)?.focus();
     header.replaceChildren(
       h("strong", { testid: "project-name", text: project?.name ?? "Carson CLI" }),
@@ -103,7 +235,7 @@ export function createCliApp(
     notice.hidden = error === null;
     notice.textContent = error;
     empty.hidden = tab !== undefined;
-    const choices = group ? toolItems() : spaces.length ? [] : addItems();
+    const choices = group ? toolItems(group.target) : spaces.length ? [] : addItems();
     empty.replaceChildren(
       h("p", {
         text: group
@@ -148,15 +280,15 @@ export function createCliApp(
       currentTab()?.pane.focus();
       return;
     }
-    groups.set(keyOf(target), { tabs: [], active: null });
-    openTab("shell");
+    openTab("shell", target);
   }
 
-  function openTab(tool: Tool): void {
-    const group = currentGroup();
-    if (!selected || !group) return;
+  function openTab(tool: Tool, target: Target): void {
+    selected = target;
+    const group = groups.get(keyOf(target)) ?? { target, tabs: [], active: null };
+    groups.set(keyOf(target), group);
     const id = (lastTab += 1);
-    const pane = createPane(api, selected, tool, (title) => {
+    const pane = createPane(api, target, tool, (title) => {
       // A shell reports its folder, which the header already shows.
       const next = tool === "shell" ? null : cleanTitle(title);
       if (next === tab.title) return;
@@ -172,17 +304,18 @@ export function createCliApp(
   }
 
   function selectTab(id: number): void {
-    const group = currentGroup();
+    const group = findTab(id)?.group;
     if (!group) return;
+    selected = group.target;
     group.active = id;
     render();
     currentTab()?.pane.focus();
   }
 
   async function closeTab(id: number): Promise<void> {
-    const group = currentGroup();
-    const tab = group?.tabs.find((item) => item.id === id);
-    if (!group || !tab) return;
+    const found = findTab(id);
+    if (!found) return;
+    const { group, tab } = found;
     const close = async (): Promise<void> => {
       const index = group.tabs.indexOf(tab);
       if (index < 0) return;
@@ -194,12 +327,34 @@ export function createCliApp(
     };
     // When in doubt, ask: closing cannot be undone.
     if (!(await tab.pane.isBusy().catch(() => true))) return close();
+    const project = findProject(spaces, group.target)?.name ?? group.target.project ?? "this project";
+    const { label } = TOOLS[tab.tool];
+    if (tab.tool === "shell") {
+      openConfirmDialog(host, {
+        title: "Close terminal?",
+        message: `A command is still running in this terminal of ${project}. Closing the tab stops it.`,
+        confirmLabel: "Stop and close",
+        confirm: close,
+      });
+      return;
+    }
+    const name = tab.title ? ` “${tab.title}”` : "";
     openConfirmDialog(host, {
-      title: "Close tab",
-      message: `“${tabTitle(tab)}” is still running. Closing the tab stops it.`,
-      confirmLabel: "Close tab",
+      title: `End ${label} session?`,
+      message: `${label}${name} is still ${tab.pane.state() === "working" ? "working" : "open"} in ${project}. Closing the tab ends the session.`,
+      confirmLabel: "End session",
       confirm: close,
     });
+  }
+
+  async function pin(target: Target, pinned: boolean): Promise<void> {
+    try {
+      await api.pinProject(target, pinned);
+    } catch (thrown) {
+      error = errorMessage(thrown);
+      render();
+    }
+    await reload();
   }
 
   async function add(kind: SpaceKind): Promise<void> {
@@ -217,16 +372,16 @@ export function createCliApp(
     }
   }
 
-  const toolItems = (): MenuItem[] =>
+  const toolItems = (target: Target): MenuItem[] =>
     tools.map((tool) => ({
       label: TOOLS[tool].label,
       icon: toolIcon(tool),
       testid: `new-${tool}`,
-      run: () => openTab(tool),
+      run: () => openTab(tool, target),
     }));
 
   function tabMenu(anchor: HTMLElement): void {
-    openMenu(host, anchor, toolItems());
+    if (selected) openMenu(host, anchor, toolItems(selected));
   }
 
   const addItems = (): MenuItem[] => [
@@ -276,10 +431,21 @@ export function createCliApp(
     });
   }
 
+  // The system menu offers Reload, which would end every terminal. It stays where it helps with text.
+  root.addEventListener("contextmenu", (event) => {
+    if (!(event.target as Element).closest("input, textarea, .terminal-pane")) event.preventDefault();
+  });
+
+  // Agents start and stop working without telling, so look at them regularly.
+  window.setInterval(() => {
+    if (JSON.stringify(runningAgents()) !== JSON.stringify(agents)) renderSidebar();
+  }, AGENTS_REFRESH_MS);
+
   // Branches and folders may have changed while another app was in front.
   window.addEventListener("focus", () => {
     void reload();
-    if (!host.hasChildNodes()) currentTab()?.pane.focus();
+    void changes.refresh();
+    if (!host.hasChildNodes() && document.activeElement !== search) currentTab()?.pane.focus();
   });
 
   async function boot(): Promise<void> {

@@ -21,11 +21,13 @@ const project = (id: number, name: string): Space => ({
   name,
   path: `~/${name}`,
   branch: "main",
+  pinned: false,
   projects: [],
 });
 
 async function start(tools: Tool[] = ["shell", "claude", "codex"]) {
   const api = {
+    listChanges: async () => ({ repository: true, branch: "main", files: [], total: 0 }),
     listTools: async () => tools,
     listSpaces: async () => [project(1, "one"), project(2, "two")],
   } as unknown as CliApi;
@@ -40,6 +42,7 @@ async function start(tools: Tool[] = ["shell", "claude", "codex"]) {
       start: async () => {},
       focus: () => {},
       isBusy: async () => pane.busy,
+      state: () => "idle" as const,
       dispose: vi.fn(() => element.remove()),
     };
     panes.push(pane);
@@ -117,8 +120,13 @@ describe("Tabs", () => {
     open("claude");
     panes[1].busy = true;
 
+    panes[1].setTitle("✳ Sửa lỗi");
+
     await close(1);
-    expect(byId(root, "confirm-message").textContent).toContain("Claude Code");
+    expect(byId(root, "dialog").querySelector("h2")!.textContent).toBe("End Claude Code session?");
+    expect(byId(root, "confirm-message").textContent).toBe(
+      "Claude Code “Sửa lỗi” is still open in one. Closing the tab ends the session.",
+    );
     click(byId(root, "dialog-cancel"));
     expect(panes[1].dispose).not.toHaveBeenCalled();
 
@@ -127,6 +135,16 @@ describe("Tabs", () => {
     await flush();
     expect(panes[1].dispose).toHaveBeenCalledOnce();
     expect(titles()).toEqual(["Terminal"]);
+  });
+
+  it("asks before it closes a terminal that runs a command", async () => {
+    const { panes } = await start();
+    panes[0].busy = true;
+
+    await close(0);
+
+    expect(byId(root, "confirm-message").textContent).toContain("A command is still running in this terminal of one");
+    expect(panes[0].dispose).not.toHaveBeenCalled();
   });
 
   it("offers the tools again after the last tab is closed", async () => {
@@ -158,5 +176,44 @@ describe("Tabs", () => {
     expect(all(root, "tab")[1]).toBe(tab);
     expect(titles()[0]).toBe("Terminal");
     expect(cleanTitle("✳ ")).toBeNull();
+  });
+
+  describe("right click", () => {
+    const rightClick = (element: HTMLElement) => {
+      const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 90 });
+      element.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+
+    it("on a project offers the tools and opens only the chosen one there", async () => {
+      const { panes, shown } = await start();
+
+      expect(rightClick(all(root, "project")[1])).toBe(true);
+      expect(Array.from(byId(root, "menu").children, (item) => item.textContent)).toEqual([
+        "❯Terminal",
+        "✻Claude Code",
+        "◎Codex",
+      ]);
+      // Looking at the menu does not leave the current project.
+      expect(byId(root, "project-name").textContent).toBe("one");
+      click(byId(root, "new-claude"));
+
+      expect(byId(root, "project-name").textContent).toBe("two");
+      expect(titles()).toEqual(["Claude Code"]);
+      expect(shown()).toEqual([panes[1]]);
+    });
+
+    it("adds a tab to a project that is already open", async () => {
+      await start();
+      rightClick(all(root, "project")[0]);
+      click(byId(root, "new-codex"));
+      expect(titles()).toEqual(["Terminal", "Codex"]);
+    });
+
+    it("never offers to reload the window, but keeps the menu for text", async () => {
+      await start();
+      expect(rightClick(byId(root, "add-tab"))).toBe(true);
+      expect(rightClick(byId(root, "space-search"))).toBe(false);
+    });
   });
 });

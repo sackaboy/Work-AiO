@@ -4,6 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Terminal } from "@xterm/xterm";
 
 import { h } from "../dom";
+import { createActivity } from "./activity";
 import type { CliApi, Target, Tool } from "./api";
 import { createInputQueue, cursorKeys, pastedImage, typedText } from "./input";
 import { terminalTheme } from "./theme";
@@ -27,6 +28,9 @@ async function loadFonts(): Promise<void> {
   await Promise.allSettled(fonts);
 }
 
+/** What the program in a terminal does; `ended` once it has exited. */
+export type PaneState = "working" | "idle" | "ended";
+
 export interface TerminalPane {
   element: HTMLElement;
   /** Call once the element is in the page. */
@@ -34,6 +38,7 @@ export interface TerminalPane {
   focus(): void;
   /** True when closing would stop something the user started. */
   isBusy(): Promise<boolean>;
+  state(): PaneState;
   /** Stops the program and frees the terminal. */
   dispose(): void;
 }
@@ -57,6 +62,8 @@ export function createTerminalPane(
   const fit = new FitAddon();
   let id: number | null = null;
   let disposed = false;
+  let ended = false;
+  const activity = createActivity();
 
   const send = createInputQueue(async (data) => {
     if (id !== null) await api.writeTerminal(id, data);
@@ -66,22 +73,26 @@ export function createTerminalPane(
 
   async function open(): Promise<void> {
     let drawn = 0;
+    ended = false;
     try {
       const opened = await api.openTerminal(
         target,
         tool,
         { rows: term.rows, cols: term.cols },
         {
-          output: (bytes) =>
+          output: (bytes) => {
+            activity.printed();
             term.write(bytes, () => {
               // Reported in larger steps: one request per small chunk would slow drawing down.
               drawn += bytes.length;
               if (drawn < 64 * 1024 || id === null) return;
               void api.terminalDrawn(id, drawn).catch(() => {});
               drawn = 0;
-            }),
+            });
+          },
           exit: (code) => {
             id = null;
+            ended = true;
             if (!disposed) notice(`Process ended with code ${code}. Press Enter to start again.`);
           },
         },
@@ -94,6 +105,7 @@ export function createTerminalPane(
       id = opened;
       await api.resizeTerminal(id, { rows: term.rows, cols: term.cols });
     } catch (error) {
+      ended = true;
       notice(`Could not start: ${String(error)}. Press Enter to try again.`);
     }
   }
@@ -103,14 +115,21 @@ export function createTerminalPane(
     if (!disposed && element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
   }
 
-  const observer = new ResizeObserver(resize);
+  // Only once a drag pauses: an agent draws its whole screen again for every new size.
+  let resizing = 0;
+  const observer = new ResizeObserver(() => {
+    window.clearTimeout(resizing);
+    resizing = window.setTimeout(resize, 80);
+  });
 
   term.onData((data) => {
+    activity.touched();
     if (id !== null) send(data);
     else if (data === "\r") void open();
   });
   term.onTitleChange(onTitle);
   term.onResize((size) => {
+    activity.touched();
     if (id !== null) void api.resizeTerminal(id, size).catch(() => {});
   });
   term.attachCustomKeyEventHandler((event) => {
@@ -175,9 +194,11 @@ export function createTerminalPane(
       if (id === null) return false;
       return tool !== "shell" || api.terminalBusy(id);
     },
+    state: () => (ended ? "ended" : activity.working() ? "working" : "idle"),
     dispose() {
       disposed = true;
       observer.disconnect();
+      window.clearTimeout(resizing);
       if (id !== null) void api.closeTerminal(id).catch(() => {});
       term.dispose();
       element.remove();

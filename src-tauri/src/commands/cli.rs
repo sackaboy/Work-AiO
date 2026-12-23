@@ -7,6 +7,7 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 use crate::{
+    git_changes::{self, Changes, FileDiff, FileStatus},
     repository::Repository,
     show_cli_window,
     spaces::{SpaceKind, SpaceView},
@@ -88,6 +89,44 @@ pub fn remove_space<R: Runtime>(
 ) -> Result<(), String> {
     require_cli(&window)?;
     repository.remove_space(id)
+}
+
+#[tauri::command]
+pub fn pin_project<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    pinned: bool,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.pin_project(space_id, project.as_deref(), pinned)
+}
+
+#[tauri::command(async)]
+pub fn list_changes<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Changes, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_changes::read_changes(&directory)
+}
+
+#[tauri::command(async)]
+pub fn read_diff<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    status: FileStatus,
+) -> Result<FileDiff, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_changes::read_diff(&directory, &path, status)
 }
 
 /// Reads the user's shell profile, which can take a moment.

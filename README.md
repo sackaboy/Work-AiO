@@ -22,6 +22,9 @@ Confluence: it only reads.
   and Activity entry also has an *Open in browser* button. Wiki pages have no
   in-app reader, so the app setting shows them in Activity.
 
+- **Carson CLI** – a separate window with terminals and coding agents for your
+  projects, see [below](#carson-cli).
+
 ## Requirements
 
 - macOS, Node.js (with `npx`), Rust (`cargo`).
@@ -43,6 +46,43 @@ The bundle is written to `src-tauri/target/release/bundle/macos/Work Noti.app`.
 Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Work Noti.app"`.
 Because the app is started by Finder, it looks for `npx` in the usual places
 (Homebrew, nvm, Volta). Set `WORK_NOTI_NPX` to a full path if yours is elsewhere.
+
+## Carson CLI
+
+Open it with **Carson CLI** in the sidebar or **Open Carson CLI** in the menu bar.
+
+- **Spaces** (left) – `＋` adds one project, or a folder whose git repositories are
+  listed by themselves. Hover a space and choose `⋯` to rename it or take it off the
+  list; files on disk are never touched. Search finds a project by name, with or
+  without accents. 📌 keeps a project at the top. Right-click a project to open a
+  terminal or an agent in it.
+- **Agents** (left, next to Spaces) – every agent that is still running, in all
+  projects, split into *Working* and *Idle*. Click one to go to it, or `×` to close it.
+  An agent counts as working while it prints by itself.
+- **Tabs** (middle) – every project has its own tabs. `＋` opens a terminal, or Claude
+  Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
+  everything running; *Quit* stops it. A tab that still runs something asks before it
+  closes.
+- **Changes** (right) – files that are not committed yet, with their difference from
+  the last commit. It refreshes every few seconds and only reads: staging and
+  committing stay in the terminal. The **Changes** button hides it.
+
+Drag the inner edge of the left list or of Changes to resize it; double-click the edge
+to go back to the default width.
+
+| In a terminal | |
+| --- | --- |
+| `Cmd+C` / `Cmd+V` | Copy the selection / paste text or an image |
+| `Option+Click` | Move the cursor to where you click |
+| `Option+←` / `Option+→` | Move by word |
+| `Cmd+←` / `Cmd+→` | Go to the start / end of the line |
+
+A pasted image is saved to a temporary file and its path is typed in, which is how
+Claude Code and Codex take images.
+
+Terminals start your login shell, so your profile, PATH and aliases apply. Only the
+Carson CLI window can run programs; the main window, which shows text from Jira and
+the wiki, cannot.
 
 ## First run
 

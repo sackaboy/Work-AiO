@@ -31,6 +31,8 @@ pub struct Space {
     pub name: String,
     pub path: PathBuf,
     pub kind: SpaceKind,
+    /// Pinned repositories of a folder; an empty name is the space itself.
+    pub pinned: Vec<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -39,6 +41,8 @@ pub struct ProjectView {
     /// For display only: the home folder is shortened to `~`.
     pub path: String,
     pub branch: Option<String>,
+    /// Kept at the top of the list.
+    pub pinned: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -68,6 +72,7 @@ impl Space {
                 } else {
                     current_branch(&self.path)
                 },
+                pinned: self.is_pinned(""),
             },
             projects: if is_folder {
                 repositories_in(&self.path)
@@ -77,6 +82,7 @@ impl Space {
                         ProjectView {
                             path: display_path(&path),
                             branch: current_branch(&path),
+                            pinned: self.is_pinned(&name),
                             name,
                         }
                     })
@@ -85,6 +91,10 @@ impl Space {
                 vec![]
             },
         }
+    }
+
+    fn is_pinned(&self, project: &str) -> bool {
+        self.pinned.iter().any(|name| name == project)
     }
 
     /// Where a terminal opens. `project` must be one of the listed repositories,
@@ -122,14 +132,19 @@ fn repositories_in(folder: &Path) -> Vec<String> {
     names
 }
 
+/// Top folder of the repository that contains `directory`.
+pub fn repository_root(directory: &Path) -> Option<PathBuf> {
+    directory
+        .ancestors()
+        .find(|ancestor| ancestor.join(".git").exists())
+        .map(Path::to_owned)
+}
+
 /// Branch of the repository that contains `directory`, or a short commit id when
 /// no branch is checked out. Read from the file: running git for every project
 /// each time the list is shown would be slow.
 pub fn current_branch(directory: &Path) -> Option<String> {
-    let git = directory
-        .ancestors()
-        .map(|ancestor| ancestor.join(".git"))
-        .find(|git| git.exists())?;
+    let git = repository_root(directory)?.join(".git");
     // In a worktree or submodule `.git` is a file that points to the real folder.
     let git = if git.is_file() {
         let link = std::fs::read_to_string(&git).ok()?;
@@ -154,6 +169,10 @@ fn display_path(path: &Path) -> String {
         )
 }
 
+const SELECT_SPACE: &str = "SELECT id, name, path, kind,
+    (SELECT json_group_array(project) FROM pinned_projects WHERE space_id = spaces.id)
+    FROM spaces";
+
 fn read_space(row: &Row<'_>) -> rusqlite::Result<Space> {
     Ok(Space {
         id: row.get(0)?,
@@ -163,6 +182,7 @@ fn read_space(row: &Row<'_>) -> rusqlite::Result<Space> {
             "folder" => SpaceKind::Folder,
             _ => SpaceKind::Project,
         },
+        pinned: serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or_default(),
     })
 }
 
@@ -193,7 +213,7 @@ impl Repository {
     pub fn list_spaces(&self) -> Result<Vec<Space>, String> {
         let connection = self.lock()?;
         let mut statement = connection
-            .prepare("SELECT id, name, path, kind FROM spaces ORDER BY id")
+            .prepare(&format!("{SELECT_SPACE} ORDER BY id"))
             .map_err(|error| error.to_string())?;
         statement
             .query_map([], read_space)
@@ -203,11 +223,7 @@ impl Repository {
 
     pub fn space(&self, id: i64) -> Result<Space, String> {
         self.lock()?
-            .query_row(
-                "SELECT id, name, path, kind FROM spaces WHERE id = ?1",
-                [id],
-                read_space,
-            )
+            .query_row(&format!("{SELECT_SPACE} WHERE id = ?1"), [id], read_space)
             .optional()
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "this space was removed".to_owned())
@@ -223,6 +239,19 @@ impl Repository {
                 "UPDATE spaces SET name = ?1 WHERE id = ?2",
                 params![name, id],
             )
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    /// `project` names a repository inside a folder space.
+    pub fn pin_project(&self, id: i64, project: Option<&str>, pinned: bool) -> Result<(), String> {
+        let statement = if pinned {
+            "INSERT OR IGNORE INTO pinned_projects (space_id, project) VALUES (?1, ?2)"
+        } else {
+            "DELETE FROM pinned_projects WHERE space_id = ?1 AND project = ?2"
+        };
+        self.lock()?
+            .execute(statement, params![id, project.unwrap_or_default()])
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
