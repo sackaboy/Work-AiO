@@ -160,6 +160,9 @@ its rows, 500 at a time, with *WHERE*, *ORDER BY*, the DDL (MySQL and MariaDB) a
 of the page as CSV. `❯_` opens a console: `Cmd+Enter` runs the selection or the statement at
 the cursor.
 
+At the top right, below the tabs, both name the server, whether data can be changed, and the
+database with its environment, which is red when changes are possible.
+
 Right-click the tab of a table or a console and choose *Pin tab in all projects*: it then
 comes first in every project until you unpin or close it. Unpinned, it goes back to the
 project it was opened in. Like all tabs, pinned ones are closed when you quit.
@@ -172,14 +175,23 @@ then. Oracle and SQL Server can only be read.
 - **Rows** – double-click a cell to edit it, right-click for *Set to NULL* and *Delete row*,
   `＋ Row` adds one. *Submit* shows the statements and then writes all changes, or none when one
   fails; *Revert* drops them. A row is found by its primary key, or else by a unique index
-  without NULL; a table that has neither can only be viewed. When somebody else changed a value
-  meanwhile, nothing is written. Values that are only shown in part cannot be edited.
-- **Console** – changes stay in a transaction until *Commit* or *Rollback*. `UPDATE` and
+  without NULL; a table that has neither can only be viewed, and so can a table without
+  transactions, such as one of MyISAM. When somebody else changed a value meanwhile, nothing is
+  written. Values that are only shown in part, which are texts of more than 10,000 characters
+  and binary ones of more than 32 bytes, cannot be edited.
+- **Console** – changes stay in a transaction until *Commit* or *Rollback*, which can only be
+  used when the server says that something changed, or keeps rows locked. `UPDATE` and
   `DELETE` without `WHERE`, `DROP` and `TRUNCATE` ask first. MySQL and MariaDB commit statements
-  such as `ALTER TABLE` by themselves. What a `SELECT` changes, through a function for one, is
-  undone unless changes already wait.
+  such as `ALTER TABLE` by themselves, together with everything that waits and also when the
+  statement fails.
 
-Changes that are not submitted or committed are lost when you quit.
+Changing a connection starts its open tabs anew, so a tab never writes to another server than
+the one it names. Changes that are not submitted or committed are lost when you quit.
+
+*Read-only* protects against mistakes, not against somebody who wants to get around it. For a
+production database, connect with a user that may only read.
+
+In an exported CSV file, text that a spreadsheet would run as a formula gets a `'` in front.
 
 Passwords are kept in the app's own database, which only your account can read; they are
 **not encrypted**. Each open connection runs its driver in a Java process of its own.

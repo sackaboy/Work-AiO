@@ -261,6 +261,7 @@ fn builds_pages_and_addresses_for_each_engine() {
         filter: "id > 5 -- not all".to_owned(),
         order: "`id` DESC".to_owned(),
         page: 2,
+        key: vec![],
     };
     assert_eq!(
         Engine::Mysql.page_sql(&page),
@@ -313,7 +314,12 @@ fn tells_what_a_statement_does_and_warns_before_it_is_too_late() {
         (Mysql, "SELECT `update` FROM a", Kind::Read),
         (Mysql, "SELECT 'delete'", Kind::Read),
         (Mysql, "SELECT * FROM a FOR UPDATE", Kind::Write),
-        (Mysql, "INSERT INTO a VALUES (1)", Kind::Write),
+        (Mysql, "INSERT INTO a VALUES (1)", Kind::Change),
+        (Mysql, "REPLACE INTO a VALUES (1)", Kind::Change),
+        (Mysql, "CALL a()", Kind::Change),
+        // It may announce something, of which nothing tells.
+        (Postgresql, "CALL a()", Kind::Write),
+        (Postgresql, "NOTIFY a", Kind::Write),
         (Mysql, "CREATE TEMPORARY TABLE a (b INT)", Kind::Write),
         (Mysql, "create table a (b int)", Kind::Commits),
         (Mysql, "SET @a = 1", Kind::Session),
@@ -324,14 +330,14 @@ fn tells_what_a_statement_does_and_warns_before_it_is_too_late() {
         (
             Postgresql,
             "WITH x AS (DELETE FROM a WHERE b = 1 RETURNING *) SELECT * FROM x",
-            Kind::Write,
+            Kind::Change,
         ),
         (
             Postgresql,
             "EXPLAIN ANALYZE DELETE FROM a WHERE b = 1",
-            Kind::Write,
+            Kind::Change,
         ),
-        (Postgresql, "SELECT * INTO b FROM a", Kind::Write),
+        (Postgresql, "SELECT * INTO b FROM a", Kind::Change),
         (Postgresql, "DO $x$ BEGIN PERFORM 1; END $x$", Kind::Write),
     ] {
         assert_eq!(look(engine, sql, false).kind, kind, "{sql}");
@@ -372,6 +378,127 @@ fn tells_what_a_statement_does_and_warns_before_it_is_too_late() {
     ] {
         assert!(Mysql.statement(sql, false).is_err(), "{sql}");
     }
+}
+
+/// What looks like one statement to us must be one for the server too.
+#[test]
+fn quotes_and_comments_end_where_the_server_ends_them() {
+    use Engine::{Mariadb, Mysql, Oracle, Postgresql, Sqlserver};
+    for (engine, sql) in [
+        (Postgresql, r"SELECT E'\''; COMMIT; DELETE FROM t; --'"),
+        (Postgresql, r"SELECT e'\''; COMMIT; DELETE FROM t; --'"),
+        (
+            Postgresql,
+            "SELECT 1 /* /* */ ' */; COMMIT; DELETE FROM t; --'",
+        ),
+        (
+            Postgresql,
+            "SELECT a$b$ FROM c; COMMIT; DELETE FROM t; --$b$",
+        ),
+        (Sqlserver, "SELECT 1 DELETE FROM t COMMIT"),
+        (Sqlserver, "SELECT 1 exec work"),
+        (Sqlserver, "SELECT [a]]b] FROM c; DELETE FROM t"),
+        (Sqlserver, "SELECT [it's] FROM c DELETE FROM t --'"),
+        (Mariadb, "/*M! DELETE FROM t */"),
+    ] {
+        assert!(engine.read_statement(sql).is_err(), "{sql}");
+    }
+    for (engine, sql) in [
+        (Postgresql, r"SELECT 'a\' AS b"),
+        (Postgresql, r"SELECT date '2026-01-01', E'it\'s; fine'"),
+        (Postgresql, "SELECT $x$ it's; fine $x$, a$b FROM c"),
+        (Postgresql, "SELECT 1 /* a /* b; */ c; */"),
+        (Sqlserver, "SELECT [delete; it's] FROM [a]]b] -- update"),
+        (Mysql, "SELECT 5--1"),
+        (Oracle, "SELECT 1 FROM dual"),
+    ] {
+        assert!(engine.read_statement(sql).is_ok(), "{sql}");
+    }
+}
+
+#[test]
+fn a_where_in_a_subquery_does_not_limit_the_statement() {
+    let warning = |sql: &str| {
+        let statement = Engine::Postgresql.statement(sql, false).unwrap();
+        statement
+            .warning
+            .is_some_and(|text| text.contains("every row"))
+    };
+    for sql in [
+        "UPDATE t SET a = (SELECT b FROM u WHERE u.id = 1)",
+        "DELETE FROM t USING (SELECT id FROM u WHERE x = 1) AS v",
+        "WITH gone AS (DELETE FROM t RETURNING *) SELECT * FROM gone WHERE id = 1",
+        "WITH a AS (SELECT 1 WHERE true) UPDATE t SET b = 1",
+    ] {
+        assert!(warning(sql), "{sql}");
+    }
+    for sql in [
+        "UPDATE t SET a = (SELECT b FROM u) WHERE id = 1",
+        "WITH gone AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT * FROM gone",
+        "WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a ON CONFLICT (id) DO UPDATE SET b = 1",
+        "WITH a AS (SELECT * FROM t FOR UPDATE) SELECT * FROM a",
+        // It only tells what would happen.
+        "EXPLAIN DELETE FROM t",
+    ] {
+        assert!(!warning(sql), "{sql}");
+    }
+}
+
+#[test]
+fn pages_follow_the_key_unless_the_user_orders_them() {
+    let mut page = TablePage {
+        schema: "shop".to_owned(),
+        table: "a".to_owned(),
+        key: vec!["x".to_owned(), "y".to_owned()],
+        ..TablePage::default()
+    };
+    let sql = Engine::Mysql.page_sql(&page);
+    assert!(sql.contains("\nORDER BY `x`, `y`\n"), "{sql}");
+    let sql = Engine::Sqlserver.page_sql(&page);
+    assert!(
+        sql.contains("ORDER BY [x], [y]") && !sql.contains("NULL"),
+        "{sql}"
+    );
+    page.order = "z DESC".to_owned();
+    assert!(
+        Engine::Mysql
+            .page_sql(&page)
+            .contains("\nORDER BY z DESC\n")
+    );
+}
+
+/// A tab names the server it was opened with, so it may not write to another one.
+#[test]
+fn a_tab_from_before_a_change_of_the_connection_is_refused() {
+    let repository = Repository::in_memory().unwrap();
+    let mut group = GroupInput {
+        shared: true,
+        ..group("a")
+    };
+    let group_id = repository.save_database_group(1, None, &group).unwrap();
+    let mut input = environment(group_id, "dev");
+    let id = repository.save_database_connection(&input).unwrap();
+    let revision = || {
+        let groups = repository.list_databases(1, None).unwrap();
+        groups[0].connections[0].revision
+    };
+    let opened = revision();
+    repository.check_database_revision(id, opened).unwrap();
+
+    input.id = Some(id);
+    input.host = "production.example.test".to_owned();
+    repository.save_database_connection(&input).unwrap();
+    let error = repository.check_database_revision(id, opened).unwrap_err();
+    assert!(error.contains("open it again"), "{error}");
+    let opened = revision();
+    repository.check_database_revision(id, opened).unwrap();
+    group.id = Some(group_id);
+    group.engine = Engine::Mariadb;
+    repository.save_database_group(1, None, &group).unwrap();
+    assert!(repository.check_database_revision(id, opened).is_err());
+    repository.remove_database_connection(id).unwrap();
+    let removed = repository.check_database_revision(id, opened + 1);
+    assert_eq!(removed.unwrap_err(), "this connection was removed");
 }
 
 fn changes(value: Value) -> TableChanges {
@@ -627,6 +754,53 @@ fn changes_rows_all_together_or_not_at_all() {
 }
 
 #[test]
+fn notices_a_change_in_the_part_of_a_value_that_is_not_shown() {
+    let folder = TestFolder::new("cut");
+    let Some(bridge) = start_h2(&folder) else {
+        return;
+    };
+    let engine = Engine::Postgresql;
+    let query = |sql: &str| bridge.call("other", "query", &["", sql, "500"]).unwrap();
+    query(
+        "CREATE TABLE T (ID INT PRIMARY KEY, TEXT VARCHAR, DATA VARBINARY) AS VALUES
+         (1, REPEAT('a', 10001), REPEAT(X'01', 40)), (2, REPEAT('b', 10001), NULL)",
+    );
+    let page = query("SELECT * FROM T ORDER BY ID");
+    let cut = page["cut"].as_array().unwrap();
+    assert_eq!(cut.len(), 3);
+    assert_eq!((&cut[0][0], &cut[0][1]), (&json!(0), &json!(1)));
+    let remove = |id: &str, cut: Value| {
+        let change = json!({ "type": "delete", "label": "Row", "key": [["ID", id]],
+            "old": [["ID", id]], "cut": cut });
+        let all = json!({ "schema": "PUBLIC", "table": "T", "changes": [change] });
+        submit(&bridge, engine, all)
+    };
+    // As long as before, and the same at the beginning.
+    let other = json!([["TEXT", cut[0][2]], ["DATA", cut[0][2]]]);
+    let error = remove("1", other).unwrap_err();
+    assert!(error.contains("changed “DATA” meanwhile"), "{error}");
+    remove("1", json!([["TEXT", cut[0][2]], ["DATA", cut[1][2]]])).unwrap();
+    remove("2", json!([["TEXT", cut[2][2]]])).unwrap();
+}
+
+#[test]
+fn a_page_with_large_values_stays_within_limits() {
+    let folder = TestFolder::new("large");
+    let Some(bridge) = start_h2(&folder) else {
+        return;
+    };
+    // 500 rows of 8 columns with 10000 letters each would be 40 million.
+    let columns = vec!["REPEAT('x', 10000)"; 8].join(", ");
+    let sql = format!("SELECT {columns} FROM SYSTEM_RANGE(1, 500)");
+    let page = bridge.call("tab", "query", &["", &sql, "500"]).unwrap();
+    let rows = page["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 500);
+    assert!(rows[499][0].as_str().unwrap().len() < 200);
+    assert!(page["cut"].as_array().unwrap().len() > 1000);
+    assert!(page.to_string().len() < 20_000_000);
+}
+
+#[test]
 fn a_console_keeps_changes_open_until_they_are_committed() {
     let folder = TestFolder::new("transaction");
     let Some(bridge) = start_h2(&folder) else {
@@ -807,6 +981,152 @@ fn changes_rows_of_a_server() {
     run("COMMIT", true);
     assert_eq!(count(), 3);
 
+    // Numbers that look the same every time, however often the same statement runs.
+    let floats: Vec<_> = (100..112).map(|id| format!("({id}, 1)")).collect();
+    let sql = format!(
+        "INSERT INTO shop.edits (id, ratio) VALUES {}",
+        floats.join(", ")
+    );
+    run(&sql, false);
+    run("COMMIT", true);
+    let now = read();
+    let ones = now.as_array().unwrap().iter().enumerate();
+    let ones = ones.filter(|(_, row)| row[0].as_str().unwrap().len() == 3);
+    let gone = ones.map(|(index, row)| {
+        json!({ "type": "delete", "label": row[0], "key": [["id", row[0]]], "old": shown(&now, index) })
+    });
+    let gone: Vec<_> = gone.collect();
+    assert_eq!(gone.len(), 12);
+    send(gone).unwrap();
+    assert_eq!(count(), 3);
+
+    // Nothing waits for Commit when no row was there to change.
+    for sql in [
+        "UPDATE shop.edits SET note = 'x' WHERE id = 404",
+        "DELETE FROM shop.edits WHERE id = 404",
+    ] {
+        let missed = run(sql, false);
+        assert_eq!(missed["updated"], 0, "{sql}");
+        assert_eq!(missed["pending"], false, "{sql}");
+    }
+    let same = run("UPDATE shop.edits SET id = 5 WHERE id = 5", false);
+    // PostgreSQL writes the row anew all the same.
+    assert_eq!(same["pending"], is_postgresql);
+    assert_eq!(same["updated"], i32::from(is_postgresql));
+    if is_postgresql {
+        run("ROLLBACK", true);
+    }
+
+    // A function that writes: its changes wait for Commit instead of being undone in silence.
+    if is_postgresql {
+        let made = run(
+            "CREATE OR REPLACE FUNCTION shop.touch() RETURNS INT LANGUAGE SQL AS
+             $$ UPDATE shop.edits SET note = 'called' WHERE id = 5 RETURNING 1 $$",
+            false,
+        );
+        assert_eq!(made["pending"], true);
+        run("COMMIT", true);
+        assert_eq!(run("SELECT 1", false)["pending"], false);
+        assert_eq!(run("SELECT shop.touch()", false)["pending"], true);
+        run("ROLLBACK", true);
+        run("DELETE FROM shop.edits WHERE id = 5", false);
+        assert_eq!(run("SELECT shop.touch()", true)["pending"], true);
+        run("ROLLBACK", true);
+        let locked = run("SELECT id FROM shop.edits WHERE id = 5 FOR UPDATE", false);
+        assert_eq!(locked["pending"], true);
+        run("ROLLBACK", true);
+    } else {
+        run("DROP FUNCTION IF EXISTS shop.touch", false);
+        run(
+            "CREATE FUNCTION shop.touch() RETURNS INT DETERMINISTIC RETURN 1",
+            false,
+        );
+        assert_eq!(run("SELECT COUNT(*), 1", false)["pending"], false);
+        // It changes nothing, so there is nothing to commit. Sorting makes the server write a temporary table.
+        for sql in [
+            "SELECT shop.`touch`()",
+            "SELECT note, shop.touch(), COUNT(*) FROM shop.edits GROUP BY note ORDER BY 3",
+        ] {
+            assert_eq!(run(sql, false)["pending"], false, "{sql}");
+        }
+        for (body, writes) in [
+            ("UPDATE shop.edits SET note = 'called' WHERE id = 5", true),
+            (
+                "UPDATE shop.edits SET note = 'called' WHERE id = 404",
+                false,
+            ),
+            ("INSERT INTO shop.edits (id) VALUES (7)", true),
+            ("DELETE FROM shop.edits WHERE id = 5", true),
+            ("DELETE FROM shop.edits", true),
+        ] {
+            run("DROP FUNCTION IF EXISTS shop.touch", false);
+            run("DROP PROCEDURE IF EXISTS shop.touch_all", false);
+            let function = format!(
+                "CREATE FUNCTION shop.touch() RETURNS INT DETERMINISTIC BEGIN {body}; RETURN 1; END"
+            );
+            // The semicolons in it are not for a console, which runs one statement.
+            for sql in [
+                function,
+                format!("CREATE PROCEDURE shop.touch_all() BEGIN {body}; END"),
+            ] {
+                let made = bridge.call("console", "run", &["", &sql, "500", "commits", "false"]);
+                assert_eq!(made.unwrap()["error"], Value::Null, "{sql}");
+            }
+            for sql in ["SELECT shop.touch()", "CALL shop.touch_all()"] {
+                assert_eq!(run(sql, false)["pending"], writes, "{sql}: {body}");
+                if writes {
+                    run("ROLLBACK", true);
+                }
+            }
+        }
+        assert_eq!(count(), 3);
+        let locked = run("SELECT id FROM shop.edits WHERE id = 5 FOR UPDATE", false);
+        assert_eq!(locked["pending"], true);
+        run("ROLLBACK", true);
+
+        // Statements that MySQL commits by itself take along what waits, also when they fail.
+        run("DELETE FROM shop.edits WHERE id = 6", false);
+        let failed = run_in(
+            &bridge,
+            engine,
+            "console",
+            "ALTER TABLE shop.edits ADD id INT",
+            true,
+        );
+        assert!(failed["error"].is_string());
+        assert_eq!(failed["pending"], false);
+        assert_eq!(count(), 2);
+        run("INSERT INTO shop.edits (id) VALUES (6)", false);
+        run("COMMIT", true);
+
+        // A table without transactions.
+        run("DROP TABLE IF EXISTS shop.old_table", false);
+        run(
+            "CREATE TABLE shop.old_table (id INT PRIMARY KEY) ENGINE = MyISAM",
+            false,
+        );
+        let details = bridge
+            .call("tree", "table", &["shop", "old_table"])
+            .unwrap();
+        assert_eq!(details["transactional"], false);
+        let change = json!({ "schema": "shop", "table": "old_table", "changes": [
+            { "type": "insert", "label": "Row 1", "set": [["id", "1"]] },
+        ]});
+        let error = submit(&bridge, engine, change).unwrap_err();
+        assert!(error.contains("no transactions"), "{error}");
+        run("INSERT INTO shop.old_table VALUES (1)", false);
+        let undone = run("ROLLBACK", true);
+        println!("{undone}");
+        assert!(undone["note"].is_string());
+        // MySQL empties such a table without counting rows.
+        let emptied = run("DELETE FROM shop.old_table", false);
+        assert_eq!(emptied["updated"], 1);
+        assert_eq!(emptied["pending"], true);
+        run("ROLLBACK", true);
+    }
+    let details = bridge.call("tree", "table", &["shop", "edits"]).unwrap();
+    assert_eq!(details["transactional"], true);
+
     // Two that wait for each other: the server undoes one of them, and that is said.
     let other = bridge.clone();
     let ask = move |bridge: &Bridge, session: &str, id: i32, pending| {
@@ -843,6 +1163,14 @@ fn changes_rows_of_a_server() {
         .unwrap_err();
     let refused = refused.to_lowercase().replace('-', " ");
     assert!(refused.contains("read only"), "{refused}");
+    if is_postgresql {
+        // Not even after the transaction that was read-only has ended.
+        let sql = "SELECT 1; COMMIT; DELETE FROM shop.edits";
+        let error = bridge
+            .call("tab", "query", &["shop", sql, "5"])
+            .unwrap_err();
+        assert!(error.contains("read-only"), "{error}");
+    }
 }
 
 /// Against a real server, such as one in Docker:
@@ -954,6 +1282,7 @@ fn reads_mysql_and_cannot_change_it() {
         filter: "id > 5 # all but one".to_owned(),
         order: "id".to_owned(),
         page: 0,
+        key: vec![],
     });
     assert_eq!(query(&page).unwrap()["rows"].as_array().unwrap().len(), 1);
     for name in ["các loại", "nhìn"] {
@@ -1040,4 +1369,66 @@ fn reads_other_servers_and_cannot_change_them() {
     }
     let count = query("SELECT COUNT(*) FROM odd_name").unwrap();
     assert_eq!(count["rows"], json!([["2"]]));
+}
+
+/// One page of this table holds more than the Java process may use. Started like
+/// `changes_rows_of_a_server`.
+#[test]
+#[ignore = "needs a server"]
+fn a_page_of_huge_values_does_not_fill_the_memory() {
+    let value = std::env::var("CARSON_TEST_SERVER").expect("engine:port:password");
+    let parts: Vec<_> = value.splitn(3, ':').collect();
+    let engine = Engine::parse(parts[0]).unwrap();
+    let folder = TestFolder::new(&format!("huge-{}", parts[1]));
+    let databases = Databases::new(folder.0.clone());
+    drivers::install(&databases.driver_folder(), engine, drivers::download).unwrap();
+    let repository = Repository::in_memory().unwrap();
+    let group = GroupInput {
+        engine,
+        shared: true,
+        ..group("shop")
+    };
+    let group_id = repository.save_database_group(1, None, &group).unwrap();
+    let is_postgresql = engine == Engine::Postgresql;
+    let input = ConnectionInput {
+        host: "127.0.0.1".to_owned(),
+        port: parts[1].parse().unwrap(),
+        username: if is_postgresql { "postgres" } else { "root" }.to_owned(),
+        password: Some(parts[2].to_owned()),
+        database: if is_postgresql { "postgres" } else { "shop" }.to_owned(),
+        read_only: false,
+        ..environment(group_id, "test")
+    };
+    let id = repository.save_database_connection(&input).unwrap();
+    let bridge = databases.connect(&repository, id).unwrap();
+    let kind = if is_postgresql { "TEXT" } else { "LONGTEXT" };
+    for sql in [
+        "DROP TABLE IF EXISTS shop.huge".to_owned(),
+        format!("CREATE TABLE shop.huge (id INT PRIMARY KEY, body {kind})"),
+        "INSERT INTO shop.huge VALUES (1, REPEAT('x', 5000000))".to_owned(),
+    ] {
+        let answer = run_in(&bridge, engine, "console", &sql, false);
+        assert_eq!(answer["error"], Value::Null, "{sql}");
+        run_in(&bridge, engine, "console", "COMMIT", false);
+    }
+    for step in [1, 2, 4, 8, 16, 32, 64] {
+        let sql = format!("INSERT INTO shop.huge SELECT id + {step}, body FROM shop.huge");
+        run_in(&bridge, engine, "console", &sql, false);
+        let answer = run_in(&bridge, engine, "console", "COMMIT", true);
+        assert_eq!(answer["error"], Value::Null);
+    }
+    let page = engine.page_sql(&TablePage {
+        schema: "shop".to_owned(),
+        table: "huge".to_owned(),
+        key: vec!["id".to_owned()],
+        ..TablePage::default()
+    });
+    let answer = bridge
+        .call("tab", "query", &["shop", &page, "500"])
+        .unwrap();
+    println!("{} ms", answer["ms"]);
+    assert_eq!(answer["rows"].as_array().unwrap().len(), 128);
+    assert_eq!(answer["cut"].as_array().unwrap().len(), 128);
+    run_in(&bridge, engine, "console", "DROP TABLE shop.huge", false);
+    run_in(&bridge, engine, "console", "COMMIT", is_postgresql);
 }

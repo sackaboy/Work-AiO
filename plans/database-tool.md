@@ -61,6 +61,7 @@
 
 **Console có transaction (chặng 2)**
 - Thay đổi nằm trong một transaction qua nhiều câu lệnh, cho đến khi bấm **Commit** hoặc **Rollback**. Đóng tab khi chưa commit thì app hỏi.
+- Nút Commit và Rollback luôn hiện khi được phép ghi, nhưng chỉ bấm được khi server báo có thay đổi thật (hoặc đang giữ khóa dòng). Câu lệnh không trúng dòng nào, hay gọi hàm và thủ tục chỉ đọc, thì nút vẫn mờ.
 - `UPDATE`/`DELETE` không có `WHERE`, `DROP`, `TRUNCATE` phải xác nhận. MySQL và MariaDB tự commit với lệnh DDL, app báo trước điều này nếu còn thay đổi chưa commit.
 - Mất kết nối khi chưa commit thì app báo rõ, không lặng lẽ nối lại.
 
@@ -109,6 +110,18 @@
   - [x] Console: transaction qua nhiều câu lệnh, Commit và Rollback
   - [x] Xác nhận câu lệnh nguy hiểm
   - [x] Thử với MySQL 8.4, MySQL 5.7, PostgreSQL 17, MariaDB 11 thật
+- [x] **Sửa theo code review (2026-12-24)**
+  - [x] Tab cũ không ghi được sang server khác sau khi sửa connection (số phiên bản, migration 11)
+  - [x] DDL lỗi vẫn commit ngầm: app báo đúng trạng thái; `ROLLBACK` báo phần không hoàn tác được
+  - [x] Bảng không có transaction (MyISAM) thì chỉ xem
+  - [x] Giữ nguyên CRLF; phân biệt `NULL`, chuỗi rỗng và chữ `NULL` khi nhập
+  - [x] Read-only: hiểu `E'…'`, comment lồng nhau, `$` trong tên, nhiều lệnh không có `;` của SQL Server; PostgreSQL chặn ghi ở cấp phiên
+  - [x] `WHERE` trong subquery không được tính; hàm có ghi trong `SELECT` thì chờ Commit
+  - [x] Hỏi trước khi Disconnect hoặc sửa connection làm mất thay đổi; khóa bảng khi đang ghi
+  - [x] Phân trang theo khóa; giới hạn bộ nhớ và thời gian chạy; cảnh báo khi xuất giá trị bị cắt; chặn công thức trong CSV
+  - [x] Tên DB, môi trường, server và quyền ghi hiện ở góc phải phía trên, dưới hàng tab
+  - [x] Commit chỉ bấm được khi có thay đổi thật, đo bằng bộ đếm của phiên (MySQL, MariaDB) hoặc số transaction (PostgreSQL)
+  - [x] Phát hiện thay đổi ở phần bị cắt khi xóa dòng; kiểm tra JSON trước khi gửi
 - [ ] **Chặng 3: Redis**
   - [ ] Duyệt key bằng `SCAN` (không dùng `KEYS`), xem giá trị theo kiểu, TTL
   - [ ] Console chạy lệnh Redis, chỉ cho lệnh đọc khi Read-only

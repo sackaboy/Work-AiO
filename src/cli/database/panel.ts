@@ -6,7 +6,17 @@ import { type MenuItem, openMenu } from "../menu";
 import type { SidePanel } from "../panel";
 import { reorder } from "../reorder";
 import { plain } from "../spaces";
-import type { DatabaseApi, DbConnection, DbGroup, DbSource, DbTable, Driver, Schemas, TableDetails } from "./api";
+import {
+  canWrite,
+  type DatabaseApi,
+  type DbConnection,
+  type DbGroup,
+  type DbSource,
+  type DbTable,
+  type Driver,
+  type Schemas,
+  type TableDetails,
+} from "./api";
 import { openConnectionDialog, openDriversDialog, openGroupDialog } from "./dialogs";
 
 const FOLDED_KEY = "carson-cli.databases";
@@ -15,12 +25,41 @@ const FOLDED_KEY = "carson-cli.databases";
 export interface DatabaseTabs {
   openTable(source: DbSource, schema: string, table: string, view: "rows" | "ddl"): void;
   openConsole(source: DbSource): void;
+  /**
+   * Does `work`, but asks first when tabs of these connections have changes that it would lose. `action` names it.
+   * Changes to rows are only in the tab, so they outlast a connection that is closed.
+   */
+  unlessChanged(ids: number[], action: string, consolesOnly: boolean, work: () => void): Promise<void>;
+  /** Starts the tabs of changed connections anew, so that they show and use what is stored now. */
+  renew(sources: DbSource[]): void;
+  close(ids: number[]): void;
+  /** The connection was closed; its tabs stay. */
+  disconnected(id: number): void;
 }
 
 /** A branch of the tree that is read when it is opened. */
 interface Branch<T> {
   value?: T;
   error?: string;
+}
+
+/** Tells which database and which environment a tab works on, and whether it can change data. */
+export function renderSource(source: DbSource): HTMLElement {
+  const { group, connection, driver } = source;
+  const writable = canWrite(source);
+  const address = `${connection.host}:${connection.port}${connection.database ? `/${connection.database}` : ""}`;
+  const about = `${driver.name} · ${address}`;
+  return h(
+    "div",
+    { class: "db-source", testid: "db-source", title: `${group.name} · ${connection.environment}\n${about}` },
+    h("span", { class: "db-address", text: about }),
+    h("span", { class: "db-access", text: writable ? "Can change data" : "Read-only" }),
+    h("strong", {
+      class: `db-place${writable ? " writable" : ""}`,
+      testid: "db-place",
+      text: `${group.name} · ${connection.environment}`,
+    }),
+  );
 }
 
 /** Databases as groups that hold a connection for each environment. A connection opens into schemas and tables. */
@@ -191,21 +230,35 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
 
   function editGroup(group: DbGroup | null): void {
     if (!target) return;
-    openGroupDialog(host, api, target, drivers, group, () => {
-      for (const connection of group?.connections ?? []) forget(connection.id);
-      void load();
-    });
+    const project = target;
+    const ids = group?.connections.map(({ id }) => id) ?? [];
+    void tabs.unlessChanged(ids, "Editing the DB group", false, () =>
+      openGroupDialog(host, api, project, drivers, group, async () => {
+        ids.forEach(forget);
+        await renew(ids);
+      }),
+    );
+  }
+
+  /** Reads everything again, and lets the tabs of these connections begin anew. */
+  async function renew(ids: number[]): Promise<void> {
+    await load();
+    const all = (groups ?? []).flatMap((group) => group.connections.map((connection) => sourceOf(group, connection)));
+    tabs.renew(all.filter((source) => source !== null && ids.includes(source.connection.id)) as DbSource[]);
   }
 
   function editConnection(group: DbGroup, connection: DbConnection | null): void {
     const driver = drivers.find((item) => item.engine === group.engine);
     if (!driver) return;
-    openConnectionDialog(host, api, group, driver, connection, (id) => {
-      folded.delete(group.id);
-      forget(id);
-      expanded.delete(keyOf(id));
-      void load();
-    });
+    const open = (): void =>
+      openConnectionDialog(host, api, group, driver, connection, async (id) => {
+        folded.delete(group.id);
+        forget(id);
+        expanded.delete(keyOf(id));
+        await renew([id]);
+      });
+    if (connection) void tabs.unlessChanged([connection.id], "Editing the connection", false, open);
+    else open();
   }
 
   function groupMenu(group: DbGroup, anchor: HTMLElement, point?: { x: number; y: number }): void {
@@ -222,10 +275,11 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
           run: () =>
             openConfirmDialog(host, {
               title: "Remove DB group?",
-              message: `Remove “${group.name}”${length ? ` and its ${length} ${length === 1 ? "connection" : "connections"}` : ""} from Carson, with the stored passwords? The databases themselves are not touched.`,
+              message: `Remove “${group.name}”${length ? ` and its ${length} ${length === 1 ? "connection" : "connections"}` : ""} from Carson, with the stored passwords? Its tabs are closed, and changes in them that are not saved are lost. The databases themselves are not touched.`,
               confirmLabel: "Remove",
               confirm: async () => {
                 await api.removeDbGroup(group.id);
+                tabs.close(group.connections.map(({ id }) => id));
                 await load();
               },
             }),
@@ -253,11 +307,15 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
       items.push({
         label: "Disconnect",
         testid: "db-disconnect",
-        run: attempt(async () => {
-          forget(connection.id);
-          expanded.delete(key);
-          await api.disconnectDb(connection.id);
-        }),
+        run: () => {
+          const work = attempt(async () => {
+            forget(connection.id);
+            expanded.delete(key);
+            await api.disconnectDb(connection.id);
+            tabs.disconnected(connection.id);
+          });
+          void tabs.unlessChanged([connection.id], "Disconnecting", true, () => void work());
+        },
       });
     }
     items.push(
@@ -268,10 +326,11 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
         run: () =>
           openConfirmDialog(host, {
             title: "Remove connection?",
-            message: `Remove “${connection.environment}” of ${group.name} from Carson, with its stored password? The database itself is not touched.`,
+            message: `Remove “${connection.environment}” of ${group.name} from Carson, with its stored password? Its tabs are closed, and changes in them that are not saved are lost. The database itself is not touched.`,
             confirmLabel: "Remove",
             confirm: async () => {
               await api.removeDbConnection(connection.id);
+              tabs.close([connection.id]);
               forget(connection.id);
               await load();
             },

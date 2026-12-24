@@ -33,6 +33,9 @@ pub enum Change {
         label: String,
         key: Values,
         old: Values,
+        /// Columns of which the page showed only a part, with the fingerprint of the whole.
+        #[serde(default)]
+        cut: Values,
     },
 }
 
@@ -49,24 +52,36 @@ impl TableChanges {
 
     /// What the bridge needs to make the changes: the table, how many there are, and
     /// for each its label, a query that locks the row and reads what the page
-    /// showed, and the statement, both with their values.
+    /// showed, and the statement, all with their values.
     pub fn arguments(&self, engine: Engine) -> Result<Vec<String>, String> {
         let table = engine.table(&self.schema, &self.table);
         let mut arguments = vec![
+            self.schema.clone(),
+            self.table.clone(),
             format!("SELECT * FROM {table} WHERE 1 = 0"),
             self.changes.len().to_string(),
         ];
         for change in &self.changes {
+            let none = Values::new();
             let (label, check) = match change {
                 Change::Insert { label, .. } => (label, None),
                 Change::Update {
                     label, key, old, ..
-                }
-                | Change::Delete { label, key, old } => (label, Some((key, old))),
+                } => (label, Some((key, old, &none))),
+                Change::Delete {
+                    label,
+                    key,
+                    old,
+                    cut,
+                } => (label, Some((key, old, cut))),
             };
             arguments.push(label.clone());
-            if let Some((key, old)) = check {
-                let columns: Vec<_> = old.iter().map(|(name, _)| engine.quote(name)).collect();
+            if let Some((key, old, cut)) = check {
+                let columns: Vec<_> = old
+                    .iter()
+                    .chain(cut)
+                    .map(|(name, _)| engine.quote(name))
+                    .collect();
                 if columns.is_empty() {
                     return Err("there is nothing to compare the row with".to_owned());
                 }
@@ -81,6 +96,7 @@ impl TableChanges {
                 ));
                 push_values(&mut arguments, &found);
                 push_values(&mut arguments, old);
+                push_values(&mut arguments, cut);
             } else {
                 arguments.push(String::new());
             }

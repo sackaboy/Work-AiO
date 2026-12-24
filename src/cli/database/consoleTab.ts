@@ -11,7 +11,7 @@ import { h } from "../../dom";
 import { look } from "../editor";
 import type { TerminalPane } from "../terminal";
 import { canWrite, type DatabaseApi, type DbSource, type Engine, newSession, type Rows } from "./api";
-import { createGrid, toCsv } from "./grid";
+import { createGrid, exportCsv } from "./grid";
 
 const TEXT_KEY = "carson-cli.console:";
 const PARSE_MS = 500;
@@ -34,11 +34,16 @@ export function statementAt(state: EditorState): string {
   return chosen ? state.sliceDoc(chosen.from, chosen.to) : state.sliceDoc();
 }
 
+export interface ConsolePane extends TerminalPane {
+  /** The connection was closed, and the server has undone what waited for Commit. */
+  disconnected(): void;
+}
+
 /**
  * SQL to write and run on one environment, with the answer below. The text is kept. Changes stay in a transaction
  * until Commit or Rollback.
  */
-export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: DbSource): TerminalPane {
+export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: DbSource): ConsolePane {
   const { connection, group, driver } = source;
   const session = newSession();
   const { id } = connection;
@@ -56,7 +61,10 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
   const rollback = button("db-rollback", "Undo the changes", "Rollback", () => void execute("ROLLBACK"));
   commit.classList.add("primary");
   const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(fail));
-  const csv = button("db-export", "Save these rows as CSV", "Export CSV", () => void save());
+  const csv = button("db-export", "Save these rows as CSV", "Export CSV", () => {
+    const say = (text: string): string => (status.textContent = text);
+    if (answer) exportCsv(api, host, `${group.name}-${connection.environment}`, answer, say, fail);
+  });
   const schema = h("select", {
     testid: "db-console-schema",
     "aria-label": "Schema",
@@ -64,7 +72,7 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     on: { change: () => void complete() },
   });
   const status = h("p", { class: "db-status", role: "status", testid: "db-status" });
-  const grid = createGrid(host);
+  const grid = createGrid(host, { refused: fail });
   const place = `${group.name} · ${connection.environment}`;
   const body = h("div", { class: "editor-body db-editor" });
   const element = h(
@@ -73,7 +81,6 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     h(
       "div",
       { class: "db-toolbar" },
-      h("strong", { class: `db-place${canWrite(source) ? " writable" : ""}`, testid: "db-place", text: place }),
       schema,
       h("span", { class: "db-path" }),
       rollback,
@@ -117,8 +124,8 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     stop.hidden = !running;
     csv.hidden = !answer?.rows.length;
     for (const item of [commit, rollback]) {
-      item.hidden = !pending;
-      item.disabled = running;
+      item.hidden = !canWrite(source);
+      item.disabled = running || !pending;
     }
   }
 
@@ -133,7 +140,7 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     render();
     const waited = pending;
     try {
-      const result = await api.runDbQuery(id, session, { schema: schema.value, sql, pending, confirmed });
+      const result = await api.runDbQuery(connection, session, { schema: schema.value, sql, pending, confirmed });
       if ("confirm" in result) {
         status.textContent = "Not run.";
         openConfirmDialog(host, {
@@ -154,6 +161,7 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
             waited && !pending && !result.columns ? (/^rollback/i.test(sql.trim()) ? "Rolled back" : "Committed") : null,
             result.columns ? countOf(result) : null,
             result.columns ? `${result.ms} ms` : null,
+            result.note,
           ]
             .filter(Boolean)
             .join(" · ") || "Done";
@@ -172,15 +180,6 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     const text = `${count} ${count === 1 ? "row" : "rows"}`;
     if (updated !== undefined) return `${text} changed`;
     return more ? `The first ${text}` : text;
-  }
-
-  async function save(): Promise<void> {
-    if (!answer) return;
-    try {
-      if (await api.saveCsv(`${group.name}-${connection.environment}.csv`, toCsv(answer))) status.textContent = "Saved.";
-    } catch (thrown) {
-      fail(thrown);
-    }
   }
 
   /** Offers the names of the chosen schema while typing. */
@@ -212,6 +211,12 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     focus: () => view.focus(),
     isBusy: async () => running || pending,
     state: () => "idle",
+    disconnected() {
+      pending = false;
+      status.classList.remove("error");
+      status.textContent = "Disconnected. The next statement connects again.";
+      render();
+    },
     dispose() {
       void api.stopDbQuery(id, session, true).catch(() => {});
       view.destroy();

@@ -5,9 +5,9 @@ import { type AgentView, renderAgents } from "./agents";
 import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
 import type { DbSource } from "./database/api";
-import { createConsolePane } from "./database/consoleTab";
+import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
-import { createDatabasePanel } from "./database/panel";
+import { createDatabasePanel, renderSource } from "./database/panel";
 import { type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
 import { createFilesPanel, isWithin, parentOf } from "./files";
 import { createGitPanel } from "./git";
@@ -24,13 +24,19 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected">>;
   /** The file in the editor. */
   path: string | null;
   /** The earlier chat it went on with. */
   chat?: string;
   /** The table or the console of a database. */
   place?: string;
+  /** The connection to that database. */
+  source?: DbSource;
+  /** Makes what the tab shows anew, for a connection that was changed. */
+  open?: OpenPlace;
+  /** It begins when it is shown, and not before: that would connect. */
+  asleep?: boolean;
 }
 
 /** The tabs of one project. */
@@ -39,6 +45,8 @@ interface Group {
   tabs: Tab[];
   active: number | null;
 }
+
+type OpenPlace = (source: DbSource) => { title: string; pane: Tab["pane"] };
 
 /** What the row of tabs shows. */
 type View = Pick<Group, "tabs" | "active">;
@@ -154,7 +162,16 @@ export function createCliApp(
     void files.refresh();
     void currentTab()?.pane.refresh?.();
   });
-  const databases = createDatabasePanel(api, host, { openTable, openConsole });
+  const databases = createDatabasePanel(api, host, {
+    openTable,
+    openConsole,
+    unlessChanged: unlessDatabaseChanged,
+    renew: renewDatabaseTabs,
+    close: (ids) => removeTabs(databaseTabs(ids)),
+    disconnected(id) {
+      for (const tab of databaseTabs([id])) tab.pane.disconnected?.();
+    },
+  });
   const rightPanels: Record<RightView, SidePanel> = { files, changes, git, databases };
   const right = h("aside", { class: "changes", "aria-label": "Project" }, ...Object.values(rightPanels).map((panel) => panel.element));
   const storedView = localStorage.getItem(RIGHT_KEY);
@@ -198,6 +215,9 @@ export function createCliApp(
     return tabsIn(view).find((tab) => tab.id === view.active);
   };
   const tabsIn = ({ tabs }: View): Tab[] => [...pinnedTabs, ...tabs];
+  const allTabs = (): Tab[] => [...pinnedTabs, ...Array.from(groups.values()).flatMap(({ tabs }) => tabs)];
+  const databaseTabs = (ids: number[]): Tab[] =>
+    allTabs().filter((tab) => tab.source !== undefined && ids.includes(tab.source.connection.id));
 
   /** A pinned tab has no group. */
   function findTab(id: number): { group: Group | null; tab: Tab } | null {
@@ -355,6 +375,7 @@ export function createCliApp(
             text: project.branch ? `${project.path} · ${project.branch}` : project.path,
           })
         : "",
+      tab?.source ? renderSource(tab.source) : "",
     );
     notice.hidden = error === null;
     notice.textContent = error;
@@ -383,8 +404,11 @@ export function createCliApp(
         ),
       ),
     );
-    const all = [...pinnedTabs, ...Array.from(groups.values()).flatMap(({ tabs }) => tabs)];
-    for (const item of all) item.pane.element.hidden = item !== tab;
+    for (const item of allTabs()) item.pane.element.hidden = item !== tab;
+    if (tab?.asleep) {
+      tab.asleep = false;
+      void tab.pane.start();
+    }
   }
 
   async function reload(): Promise<void> {
@@ -530,36 +554,70 @@ export function createCliApp(
   }
 
   /** Opens something of a database in a tab, unless it is open already. */
-  function openPlace(kind: "table" | "console", place: string, title: string, create: () => Tab["pane"]): Tab | null {
+  function openPlace(kind: "table" | "console", place: string, source: DbSource, open: OpenPlace): Tab | null {
     const target = selected;
     if (!target) return null;
     error = null;
-    const open = tabsIn(currentGroup() ?? noProject).find((tab) => tab.place === place);
-    if (open) {
-      selectTab(open.id);
-      return open;
+    const found = tabsIn(currentGroup() ?? noProject).find((tab) => tab.place === place);
+    if (found) {
+      selectTab(found.id);
+      return found;
     }
-    const tab = addTab(target, kind, null, create);
-    tab.place = place;
-    tab.title = title;
+    const { title, pane } = open(source);
+    const tab = addTab(target, kind, null, () => pane);
+    Object.assign(tab, { place, title, open, source });
     render();
     tab.pane.focus();
     return null;
   }
 
   function openTable(source: DbSource, schema: string, table: string, view: "rows" | "ddl"): void {
-    const { id, environment } = source.connection;
-    const open = openPlace("table", JSON.stringify([id, schema, table]), `${table} · ${environment}`, () =>
-      createDataPane(api, host, source, schema, table, view),
-    );
-    open?.pane.view?.(view);
+    const found = openPlace("table", JSON.stringify([source.connection.id, schema, table]), source, (current) => ({
+      title: `${table} · ${current.connection.environment}`,
+      pane: createDataPane(api, host, current, schema, table, view),
+    }));
+    found?.pane.view?.(view);
   }
 
   function openConsole(source: DbSource): void {
-    const { id, environment } = source.connection;
-    openPlace("console", `console:${id}`, `${source.group.name} · ${environment}`, () =>
-      createConsolePane(api, host, source),
-    );
+    openPlace("console", `console:${source.connection.id}`, source, (current) => ({
+      title: `${current.group.name} · ${current.connection.environment}`,
+      pane: createConsolePane(api, host, current),
+    }));
+  }
+
+  async function unlessDatabaseChanged(
+    ids: number[],
+    action: string,
+    consolesOnly: boolean,
+    work: () => void,
+  ): Promise<void> {
+    const tabs = databaseTabs(ids).filter((tab) => !consolesOnly || tab.tool === "console");
+    if (!tabs.length) return work();
+    const busy = await Promise.all(tabs.map((tab) => tab.pane.isBusy()));
+    const names = tabs.filter((_, index) => busy[index]).map((tab) => tab.title);
+    if (!names.length) return work();
+    openConfirmDialog(host, {
+      title: "Discard changes?",
+      message: `${action} discards changes that are not saved in: ${names.join(", ")}.`,
+      confirmLabel: "Discard changes",
+      // Once this dialog is gone, as the work may open another one.
+      confirm: async () => void window.setTimeout(work),
+    });
+  }
+
+  /** The tabs keep their place, also when they are pinned, but show and use the connection as it is now. */
+  function renewDatabaseTabs(sources: DbSource[]): void {
+    for (const source of sources) {
+      for (const tab of databaseTabs([source.connection.id])) {
+        const { title, pane } = tab.open!(source);
+        tab.pane.dispose();
+        Object.assign(tab, { title, pane, source, asleep: true });
+        pane.element.hidden = true;
+        stage.append(pane.element);
+      }
+    }
+    render();
   }
 
   /** Open files that are `path` or, when it is a folder, somewhere in it. */

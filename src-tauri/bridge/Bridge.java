@@ -4,6 +4,8 @@ import java.io.InputStreamReader;
 import java.io.PrintStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.Driver;
@@ -11,6 +13,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
@@ -40,6 +43,23 @@ import java.util.concurrent.Executors;
 public class Bridge {
   /** Longer text is cut: a page of such cells would not fit on a screen anyway. */
   private static final int CELL_LENGTH = 10_000;
+
+  /** Together the cells of an answer hold about this much text; after that each is cut short. */
+  private static final int ANSWER_LENGTH = 16_000_000;
+
+  private static final int SHORT_LENGTH = 100;
+  /** Rows fetched at a time, so that the driver does not hold all of a page with large values. */
+  private static final int FETCH_ROWS = 20;
+
+  /** In seconds. Consoles have none: the user looks on and can stop them. */
+  private static final int PAGE_TIMEOUT = 300;
+
+  private static final int CHANGE_TIMEOUT = 60;
+  /** Statements in functions, procedures and triggers count too. */
+  private static final String WRITES =
+      "SHOW SESSION STATUS WHERE Variable_name IN ('Handler_write', 'Handler_update', 'Handler_delete',"
+          + " 'Com_insert', 'Com_insert_select', 'Com_replace', 'Com_replace_select', 'Com_update',"
+          + " 'Com_update_multi', 'Com_delete', 'Com_delete_multi')";
 
   private static final int IDLE_MS = 30_000;
   private static final int MAX_COLUMNS = 50_000;
@@ -169,6 +189,12 @@ public class Bridge {
         Connection opened = connect();
         try {
           opened.setReadOnly(readOnly);
+          if (readOnly && url.startsWith("jdbc:postgresql:")) {
+            // The driver only does this for its own transactions, not for what follows a COMMIT.
+            try (Statement statement = opened.createStatement()) {
+              statement.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
+            }
+          }
           opened.setAutoCommit(false);
         } catch (SQLException error) {
           opened.close();
@@ -229,9 +255,10 @@ public class Bridge {
         case "product" -> meta.getDatabaseProductName() + " " + meta.getDatabaseProductVersion();
         case "schemas" -> schemas(connection, meta);
         case "tables" -> tables(meta, arguments[0]);
-        case "table" -> table(meta, arguments[0], arguments[1]);
+        case "table" -> table(connection, meta, arguments[0], arguments[1]);
         case "names" -> names(meta, arguments[0]);
-        case "query" -> query(connection, arguments[0], arguments[1], Integer.parseInt(arguments[2]));
+        case "query" ->
+            query(connection, arguments[0], arguments[1], Integer.parseInt(arguments[2]), PAGE_TIMEOUT);
         case "run" -> runInConsole(connection, arguments);
         case "change" -> change(connection, Arrays.asList(arguments).iterator());
         default -> throw new IllegalArgumentException("unknown command " + command);
@@ -255,17 +282,25 @@ public class Bridge {
             pending = false;
           }
           case "rollback" -> {
-            connection.rollback();
+            String note = rollback(connection);
             pending = false;
+            if (note != null) answer.put("note", note);
           }
           default -> {
-            answer.putAll(query(connection, arguments[0], arguments[1], Integer.parseInt(arguments[2])));
+            if (arguments[3].equals("commits")) {
+              // The server does this before it even looks whether the statement can succeed.
+              connection.commit();
+              pending = false;
+            }
+            boolean change = arguments[3].equals("change");
+            boolean ask = !pending && !readOnly && (change || arguments[3].equals("read"));
+            Map<String, Long> before = ask ? writes(connection) : Map.of();
+            answer.putAll(query(connection, arguments[0], arguments[1], Integer.parseInt(arguments[2]), 0));
+            if (ask) pending = hasWritten(connection, before, answer.get("updated"), change);
+            // MySQL also counts the rows that already had the new values.
+            if (change && !pending) answer.computeIfPresent("updated", (key, count) -> 0);
             switch (arguments[3]) {
               case "write" -> pending = true;
-              case "commits" -> {
-                connection.commit();
-                pending = false;
-              }
               case "session" -> {
                 if (!pending) connection.commit();
               }
@@ -278,6 +313,62 @@ public class Bridge {
       }
       answer.put("pending", pending);
       return answer;
+    }
+
+    /** Returns what the server could not undo, such as changes to a MyISAM table. */
+    private String rollback(Connection connection) throws SQLException {
+      if (!catalogs) {
+        connection.rollback();
+        return null;
+      }
+      try (Statement statement = connection.createStatement()) {
+        statement.execute("ROLLBACK");
+        SQLWarning warning = statement.getWarnings();
+        return warning == null ? null : warning.getMessage();
+      }
+    }
+
+    /**
+     * Whether a statement changed anything, also through a function that it calls. When the server does not tell,
+     * the answer is `otherwise`.
+     */
+    private boolean hasWritten(Connection connection, Map<String, Long> before, Object updated, boolean otherwise)
+        throws SQLException {
+      if (!catalogs) {
+        // A question that an old server does not know would end the transaction.
+        if (connection.getMetaData().getDatabaseMajorVersion() < 10) return otherwise;
+        // PostgreSQL gives a transaction its number when it first writes.
+        try (Statement statement = connection.createStatement();
+            ResultSet result = statement.executeQuery("SELECT pg_catalog.txid_current_if_assigned()")) {
+          return result.next() && result.getString(1) != null;
+        }
+      }
+      Map<String, Long> after = writes(connection);
+      if (before.isEmpty() || after.isEmpty()) return otherwise;
+      long statements = 0;
+      long deletes = 0;
+      long rows = 0;
+      for (Map.Entry<String, Long> count : after.entrySet()) {
+        long more = count.getValue() - before.getOrDefault(count.getKey(), 0L);
+        if (count.getKey().startsWith("Handler_")) rows += more;
+        else statements += more;
+        if (count.getKey().startsWith("Com_delete")) deletes += more;
+      }
+      // Rows alone may be those of a temporary table for sorting. A MyISAM table is emptied without counting rows.
+      return rows > 0 ? statements > 0 : deletes > 0 && !Integer.valueOf(0).equals(updated);
+    }
+
+    /** What MySQL and MariaDB have counted in this session: statements that write, and rows written. */
+    private Map<String, Long> writes(Connection connection) {
+      Map<String, Long> counts = new LinkedHashMap<>();
+      if (!catalogs) return counts;
+      try (Statement statement = connection.createStatement();
+          ResultSet result = statement.executeQuery(WRITES)) {
+        while (result.next()) counts.put(result.getString(1), result.getLong(2));
+      } catch (SQLException error) {
+        counts.clear();
+      }
+      return counts;
     }
 
     /** After a deadlock, for one, the server has already undone everything. */
@@ -297,6 +388,9 @@ public class Bridge {
 
     /** Makes all changes to the rows of a table, or none: `release` undoes what is not committed. */
     private Object change(Connection connection, Iterator<String> input) throws SQLException {
+      if (!isTransactional(connection, input.next(), input.next())) {
+        throw new SQLException("this table has no transactions, so a part of the changes could stay when one fails");
+      }
       Map<String, Integer> types = new LinkedHashMap<>();
       try (Statement statement = connection.createStatement();
           ResultSet result = statement.executeQuery(input.next())) {
@@ -326,15 +420,24 @@ public class Bridge {
       if (!check.isEmpty()) {
         List<Value> key = values(input);
         List<Value> old = values(input);
+        List<Value> cut = values(input);
         // Locks the row until the end, so that nobody changes it in between.
         try (PreparedStatement statement = prepare(connection, check, types, key);
             ResultSet result = statement.executeQuery()) {
           if (!result.next()) throw new SQLException("somebody deleted this row, or changed its key, meanwhile");
           for (int index = 0; index < old.size(); index++) {
             Value shown = old.get(index);
-            Cell now = cell(result, index + 1, result.getMetaData().getColumnType(index + 1));
-            if (!Objects.equals(now.text(), shown.text())) {
+            Cell now = cell(result, index + 1, result.getMetaData().getColumnType(index + 1), CELL_LENGTH);
+            // What is cut now was short when the page showed it.
+            if (now.fingerprint() != null || !Objects.equals(now.text(), shown.text())) {
               throw new SQLException("somebody changed “" + shown.column() + "” to " + now.text() + " meanwhile");
+            }
+          }
+          for (int index = 0; index < cut.size(); index++) {
+            Value shown = cut.get(index);
+            int column = old.size() + index + 1;
+            if (!fingerprint(result, column, result.getMetaData().getColumnType(column)).equals(shown.text())) {
+              throw new SQLException("somebody changed “" + shown.column() + "” meanwhile");
             }
           }
           if (result.next()) throw new SQLException("its key belongs to more than one row");
@@ -350,6 +453,8 @@ public class Bridge {
         Connection connection, String sql, Map<String, Integer> types, List<Value> values) throws SQLException {
       PreparedStatement statement = connection.prepareStatement(sql);
       try {
+        // Somebody else may keep the row locked for long.
+        statement.setQueryTimeout(CHANGE_TIMEOUT);
         for (int index = 0; index < values.size(); index++) {
           Value value = values.get(index);
           Integer type = types.get(value.column());
@@ -364,7 +469,7 @@ public class Bridge {
       return statement;
     }
 
-    private Map<String, Object> query(Connection connection, String schema, String sql, int limit)
+    private Map<String, Object> query(Connection connection, String schema, String sql, int limit, int timeout)
         throws SQLException {
       if (!schema.isEmpty()) {
         if (catalogs) connection.setCatalog(schema);
@@ -375,12 +480,16 @@ public class Bridge {
         // Oracle's {escapes} and the like are not for what a user types.
         statement.setEscapeProcessing(false);
         statement.setMaxRows(limit + 1);
+        statement.setQueryTimeout(timeout);
+        // This number is how Connector/J is told to read one row at a time.
+        statement.setFetchSize(url.startsWith("jdbc:mysql:") ? Integer.MIN_VALUE : Math.min(FETCH_ROWS, limit + 1));
         running = statement;
         Map<String, Object> answer = new LinkedHashMap<>();
         List<Object> columns = new ArrayList<>();
         List<Object> rows = new ArrayList<>();
         List<Object> cut = new ArrayList<>();
         boolean more = false;
+        int length = 0;
         if (statement.execute(sql)) {
           try (ResultSet result = statement.getResultSet()) {
             ResultSetMetaData about = result.getMetaData();
@@ -394,8 +503,10 @@ public class Bridge {
               }
               List<Object> row = new ArrayList<>();
               for (int index = 1; index <= columns.size(); index++) {
-                Cell cell = cell(result, index, about.getColumnType(index));
-                if (cell.cut()) cut.add(List.of(rows.size(), index - 1));
+                Cell cell =
+                    cell(result, index, about.getColumnType(index), length < ANSWER_LENGTH ? CELL_LENGTH : SHORT_LENGTH);
+                if (cell.fingerprint() != null) cut.add(List.of(rows.size(), index - 1, cell.fingerprint()));
+                if (cell.text() != null) length += cell.text().length();
                 row.add(cell.text());
               }
               rows.add(row);
@@ -426,8 +537,8 @@ public class Bridge {
     throw new SQLException("the driver does not know this kind of address");
   }
 
-  /** Text to show; `cut` when that is not the whole value. */
-  private record Cell(String text, boolean cut) {}
+  /** Text to show. The fingerprint of the whole value is there when that is not all of it. */
+  private record Cell(String text, String fingerprint) {}
 
   /** A value for a column, as the page writes it. */
   private record Value(String column, String text) {}
@@ -443,31 +554,63 @@ public class Bridge {
   }
 
   /** Values are shown as the driver writes them, so that dates and long numbers stay as they are. */
-  private static Cell cell(ResultSet result, int index, int type) {
+  private static Cell cell(ResultSet result, int index, int type, int length) {
     try {
-      switch (type) {
-        case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> {
-          return binary(result.getBytes(index));
-        }
-        case Types.BIT, Types.BOOLEAN -> {
-          Object value = result.getObject(index);
-          return value instanceof byte[] bytes ? binary(bytes) : new Cell(value == null ? null : value.toString(), false);
-        }
-        default -> {
-          String value = result.getString(index);
-          if (value == null || value.length() <= CELL_LENGTH) return new Cell(value, false);
-          return new Cell(value.substring(0, CELL_LENGTH) + "… (" + value.length() + " characters)", true);
-        }
+      Object value = read(result, index, type);
+      if (value == null) return new Cell(null, null);
+      if (value instanceof byte[] bytes) {
+        if (bytes.length <= 32) return new Cell("0x" + HexFormat.of().formatHex(bytes), null);
+        return new Cell("(binary, " + bytes.length + " bytes)", hash(bytes));
       }
+      String text = value.toString();
+      if (text.length() <= length) return new Cell(text, null);
+      // Not between the two halves of an emoji.
+      int end = Character.isHighSurrogate(text.charAt(length - 1)) ? length - 1 : length;
+      return new Cell(
+          text.substring(0, end) + "… (" + text.length() + " characters)", hash(text.getBytes(StandardCharsets.UTF_8)));
     } catch (SQLException | RuntimeException error) {
-      return new Cell("(cannot be shown: " + describe(error) + ")", true);
+      return new Cell("(cannot be shown: " + describe(error) + ")", "");
     }
   }
 
-  private static Cell binary(byte[] bytes) {
-    if (bytes == null) return new Cell(null, false);
-    if (bytes.length > 32) return new Cell("(binary, " + bytes.length + " bytes)", true);
-    return new Cell("0x" + HexFormat.of().formatHex(bytes), false);
+  /** Text, or bytes for what is binary. */
+  private static Object read(ResultSet result, int index, int type) throws SQLException {
+    return switch (type) {
+      case Types.BINARY, Types.VARBINARY, Types.LONGVARBINARY, Types.BLOB -> result.getBytes(index);
+      case Types.BIT, Types.BOOLEAN -> result.getObject(index);
+      default -> result.getString(index);
+    };
+  }
+
+  /** Tells whether a value that is too long to show is still the same. */
+  private static String fingerprint(ResultSet result, int index, int type) throws SQLException {
+    Object value = read(result, index, type);
+    if (value == null) return "NULL";
+    return hash(value instanceof byte[] bytes ? bytes : value.toString().getBytes(StandardCharsets.UTF_8));
+  }
+
+  private static String hash(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException error) {
+      throw new IllegalStateException(error);
+    }
+  }
+
+  /** Whether changes to a table can be undone. MySQL has tables, such as those of MyISAM, that cannot. */
+  private static boolean isTransactional(Connection connection, String schema, String table) throws SQLException {
+    if (!catalogs) return true;
+    try (PreparedStatement statement =
+        connection.prepareStatement(
+            "SELECT e.TRANSACTIONS FROM information_schema.TABLES t"
+                + " JOIN information_schema.ENGINES e ON e.ENGINE = t.ENGINE"
+                + " WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ?")) {
+      statement.setString(1, schema);
+      statement.setString(2, table);
+      try (ResultSet result = statement.executeQuery()) {
+        return result.next() && "YES".equalsIgnoreCase(result.getString(1));
+      }
+    }
   }
 
   /** The opposite of `cell`. */
@@ -550,7 +693,8 @@ public class Bridge {
     return tables;
   }
 
-  private static Object table(DatabaseMetaData meta, String schema, String table) throws SQLException {
+  private static Object table(Connection connection, DatabaseMetaData meta, String schema, String table)
+      throws SQLException {
     Set<String> keys = new HashSet<>();
     try (ResultSet result = meta.getPrimaryKeys(catalogOf(schema), schemaOf(schema), table)) {
       while (result.next()) keys.add(result.getString("COLUMN_NAME"));
@@ -572,6 +716,7 @@ public class Bridge {
     Map<String, Object> answer = new LinkedHashMap<>();
     answer.put("columns", columns);
     answer.put("indexes", indexes(meta, schema, table));
+    answer.put("transactional", isTransactional(connection, schema, table));
     return answer;
   }
 

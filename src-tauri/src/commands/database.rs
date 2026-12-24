@@ -224,11 +224,12 @@ pub fn read_database_rows<R: Runtime>(
     repository: Repo<'_>,
     databases: Open<'_>,
     id: i64,
+    revision: i64,
     session: String,
     page: TablePage,
 ) -> Result<Value, String> {
     require_cli(&window)?;
-    let (engine, _) = access(&repository, id)?;
+    let (engine, _) = access(&repository, id, revision)?;
     let sql = engine.read_statement(&engine.page_sql(&page))?;
     let bridge = databases.connect(&repository, id)?;
     bridge.call(&session, "query", &[&page.schema, &sql, &PAGE.to_string()])
@@ -241,11 +242,12 @@ pub fn read_database_ddl<R: Runtime>(
     repository: Repo<'_>,
     databases: Open<'_>,
     id: i64,
+    revision: i64,
     schema: String,
     table: String,
 ) -> Result<String, String> {
     require_cli(&window)?;
-    let (engine, _) = access(&repository, id)?;
+    let (engine, _) = access(&repository, id, revision)?;
     let sql = engine.ddl_sql(&schema, &table)?;
     let bridge = databases.connect(&repository, id)?;
     let answer = bridge.call(TREE, "query", &[&schema, &sql, "1"])?;
@@ -266,6 +268,7 @@ pub fn run_database_query<R: Runtime>(
     repository: Repo<'_>,
     databases: Open<'_>,
     id: i64,
+    revision: i64,
     session: String,
     schema: String,
     sql: String,
@@ -273,7 +276,7 @@ pub fn run_database_query<R: Runtime>(
     confirmed: bool,
 ) -> Result<Value, String> {
     require_cli(&window)?;
-    let (engine, writable) = access(&repository, id)?;
+    let (engine, writable) = access(&repository, id, revision)?;
     let (sql, kind) = if writable {
         let statement = engine.statement(&sql, pending)?;
         if let (Some(warning), false) = (&statement.warning, confirmed) {
@@ -299,10 +302,11 @@ pub fn preview_database_changes<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
     id: i64,
+    revision: i64,
     changes: TableChanges,
 ) -> Result<String, String> {
     require_cli(&window)?;
-    changes.preview(access(&repository, id)?.0)
+    changes.preview(access(&repository, id, revision)?.0)
 }
 
 /// Makes all changes to the rows of a table, or none of them.
@@ -312,11 +316,12 @@ pub fn submit_database_changes<R: Runtime>(
     repository: Repo<'_>,
     databases: Open<'_>,
     id: i64,
+    revision: i64,
     session: String,
     changes: TableChanges,
 ) -> Result<(), String> {
     require_cli(&window)?;
-    let (engine, writable) = access(&repository, id)?;
+    let (engine, writable) = access(&repository, id, revision)?;
     if !writable {
         return Err("this connection is read-only".to_owned());
     }
@@ -326,8 +331,9 @@ pub fn submit_database_changes<R: Runtime>(
     bridge.call(&session, "change", &arguments).map(drop)
 }
 
-/// The kind of database behind a connection, and whether it may change data.
-fn access(repository: &Repository, id: i64) -> Result<(Engine, bool), String> {
+/// The kind of database behind the connection of a tab, and whether it may change data.
+fn access(repository: &Repository, id: i64, revision: i64) -> Result<(Engine, bool), String> {
+    repository.check_database_revision(id, revision)?;
     let connection = repository.database_connection(id)?;
     let engine = repository.database_engine(connection.group_id)?;
     Ok((engine, engine.can_write() && !connection.read_only))

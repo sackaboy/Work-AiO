@@ -10,6 +10,44 @@ const READS: [&str; 8] = [
     "SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE",
 ];
 
+/// What a statement for SQL Server that only reads never has outside of quotes.
+const WRITES_IN_SQL_SERVER: [&str; 34] = [
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "MERGE",
+    "INTO",
+    "CREATE",
+    "ALTER",
+    "DROP",
+    "TRUNCATE",
+    "EXEC",
+    "EXECUTE",
+    "COMMIT",
+    "ROLLBACK",
+    "BEGIN",
+    "SAVE",
+    "GRANT",
+    "REVOKE",
+    "DENY",
+    "SET",
+    "USE",
+    "DECLARE",
+    "KILL",
+    "BACKUP",
+    "RESTORE",
+    "DBCC",
+    "SHUTDOWN",
+    "RECONFIGURE",
+    "WAITFOR",
+    "BULK",
+    "WRITETEXT",
+    "UPDATETEXT",
+    "REVERT",
+    "IF",
+    "WHILE",
+];
+
 /// Statements that MySQL commits by itself.
 const COMMITS_AT_ONCE: [&str; 15] = [
     "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "ANALYZE", "OPTIMIZE",
@@ -149,6 +187,9 @@ impl Engine {
                 &[
                     ("readOnlyMode", "transaction"),
                     ("stringtype", "unspecified"),
+                    // A query that runs often would get its numbers in another form, such as
+                    // `1.0` for `1`, and a row would look changed.
+                    ("prepareThreshold", "0"),
                 ],
             ),
             Self::Oracle => (&[("oracle.net.CONNECT_TIMEOUT", "10000")], &[]),
@@ -180,7 +221,13 @@ impl Engine {
         if !filter.is_empty() {
             sql += &format!("\nWHERE ({filter}\n)");
         }
-        let order = table.order.trim();
+        // Without an order the server may show a row on two pages, and another on none.
+        let keys: Vec<_> = table.key.iter().map(|name| self.quote(name)).collect();
+        let by_key = keys.join(", ");
+        let order = match table.order.trim() {
+            "" => by_key.as_str(),
+            order => order,
+        };
         if !order.is_empty() {
             sql += &format!("\nORDER BY {order}\n");
         }
@@ -250,6 +297,16 @@ impl Engine {
                 READS.join(", ")
             ));
         }
+        // There one statement can follow another without anything in between.
+        if self == Self::Sqlserver
+            && let Some((_, word)) = words_of(&code)
+                .into_iter()
+                .find(|(_, word)| WRITES_IN_SQL_SERVER.contains(&word.as_str()))
+        {
+            return Err(format!(
+                "this connection is read-only: {word} is not allowed"
+            ));
+        }
         Ok(sql)
     }
 
@@ -257,14 +314,10 @@ impl Engine {
     /// `pending` tells whether changes wait to be committed.
     pub fn statement(self, sql: &str, pending: bool) -> Result<Statement, String> {
         let (sql, code) = self.single(sql)?;
-        let words: Vec<String> = code
-            .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
-            .filter(|word| !word.is_empty())
-            .map(str::to_uppercase)
-            .collect();
-        let has = |word: &str| words.iter().any(|item| item == word);
+        let words = words_of(&code);
+        let has = |word: &str| words.iter().any(|(_, item)| item == word);
         let first = first_word(&code);
-        let second = words.get(1).map_or("", String::as_str);
+        let second = words.get(1).map_or("", |(_, word)| word.as_str());
         let kind = match first.as_str() {
             "COMMIT" => Kind::Commit,
             // Back to a savepoint the transaction goes on.
@@ -276,6 +329,8 @@ impl Engine {
                 return Err("changes are committed with Commit, or COMMIT".to_owned());
             }
             "SET" | "USE" | "RESET" => Kind::Session,
+            // It only tells what would happen.
+            "EXPLAIN" if !has("ANALYZE") => Kind::Read,
             // Such as `WITH … DELETE`, `EXPLAIN ANALYZE UPDATE` or `SELECT … INTO`.
             word if READS.contains(&word)
                 && !["INSERT", "UPDATE", "DELETE", "MERGE", "INTO"]
@@ -290,6 +345,10 @@ impl Engine {
             {
                 Kind::Commits
             }
+            "INSERT" | "UPDATE" | "DELETE" | "REPLACE" | "MERGE" => Kind::Change,
+            "CALL" if self.uses_catalogs() => Kind::Change,
+            // `FOR UPDATE` changes nothing, but its locks are to stay.
+            word if READS.contains(&word) && !has("FOR") => Kind::Change,
             _ => Kind::Write,
         };
         let label = self.label();
@@ -300,7 +359,7 @@ impl Engine {
             "DROP" | "TRUNCATE" => Some(format!("{first} deletes everything in it.")),
             // Elsewhere the words mean something else, as in `ON DELETE CASCADE`.
             "UPDATE" | "DELETE" | "WITH" | "EXPLAIN"
-                if (has("UPDATE") || has("DELETE")) && !has("WHERE") =>
+                if kind != Kind::Read && changes_every_row(&words) =>
             {
                 Some("There is no WHERE, so this changes every row.".to_owned())
             }
@@ -346,14 +405,31 @@ impl Engine {
             let rest = &bytes[at..];
             let end = match rest[0] {
                 quote @ (b'\'' | b'"' | b'`') => {
+                    // PostgreSQL has them only in `E'…'`.
+                    let is_e = self == Self::Postgresql
+                        && quote == b'\''
+                        && at > 0
+                        && bytes[at - 1].eq_ignore_ascii_case(&b'e')
+                        && !(at > 1 && is_name(bytes[at - 2]));
+                    let has_escapes = is_e || (is_mysql && quote != b'`');
                     let mut end = at + 1;
                     while end < bytes.len() && bytes[end] != quote {
-                        let escaped = is_mysql && quote != b'`' && bytes[end] == b'\\';
+                        let escaped = has_escapes && bytes[end] == b'\\';
                         end += if escaped { 2 } else { 1 };
                     }
                     end + 1
                 }
-                b'$' if self == Self::Postgresql => {
+                b'[' if self == Self::Sqlserver => {
+                    let mut end = at + 1;
+                    while end < bytes.len()
+                        && (bytes[end] != b']' || bytes.get(end + 1) == Some(&b']'))
+                    {
+                        end += if bytes[end] == b']' { 2 } else { 1 };
+                    }
+                    end + 1
+                }
+                // In a name, `$` is a letter.
+                b'$' if self == Self::Postgresql && !(at > 0 && is_name(bytes[at - 1])) => {
                     // `$$ … $$` or `$tag$ … $tag$`.
                     let tag = rest[1..].iter().position(|byte| *byte == b'$');
                     let tag = tag.map(|length| &rest[..length + 2]).filter(|tag| {
@@ -369,11 +445,17 @@ impl Engine {
                     };
                     find(bytes, at + tag.len(), tag).map_or(bytes.len(), |end| end + tag.len())
                 }
-                // MySQL runs what is in `/*! … */`.
-                b'/' if rest.starts_with(b"/*") && !rest.starts_with(b"/*!") => {
-                    find(bytes, at + 2, b"*/").map_or(bytes.len(), |end| end + 2)
+                b'/' if rest.starts_with(b"/*") && !(is_mysql && is_run_by_mysql(rest)) => {
+                    let nests = matches!(self, Self::Postgresql | Self::Sqlserver);
+                    comment_end(bytes, at, nests)
                 }
-                b'-' if rest.starts_with(b"--") => find(bytes, at, b"\n").unwrap_or(bytes.len()),
+                // For MySQL, `1--1` is a calculation.
+                b'-' if rest.starts_with(b"--")
+                    && !(is_mysql
+                        && rest.get(2).is_some_and(|byte| !byte.is_ascii_whitespace())) =>
+                {
+                    find(bytes, at, b"\n").unwrap_or(bytes.len())
+                }
                 b'#' if is_mysql => find(bytes, at, b"\n").unwrap_or(bytes.len()),
                 _ => {
                     at += 1;
@@ -396,6 +478,72 @@ fn find(bytes: &[u8], from: usize, wanted: &[u8]) -> Option<usize> {
         .map(|position| from + position)
 }
 
+/// Part of a name that is not in quotes.
+fn is_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'$') || !byte.is_ascii()
+}
+
+/// `/*! … */`, or `/*M! … */` for MariaDB.
+fn is_run_by_mysql(comment: &[u8]) -> bool {
+    comment.starts_with(b"/*!") || comment.starts_with(b"/*M!")
+}
+
+/// Where a comment that begins at `at` is over. In some engines comments hold others.
+fn comment_end(bytes: &[u8], at: usize, nests: bool) -> usize {
+    let mut depth = 1;
+    let mut end = at + 2;
+    while depth > 0 && end < bytes.len() {
+        if bytes[end..].starts_with(b"*/") {
+            depth -= 1;
+            end += 2;
+        } else if nests && bytes[end..].starts_with(b"/*") {
+            depth += 1;
+            end += 2;
+        } else {
+            end += 1;
+        }
+    }
+    end
+}
+
+/// The words of a statement in capitals, each with the number of brackets around it.
+fn words_of(code: &str) -> Vec<(usize, String)> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut depth = 0_usize;
+    for letter in code.chars().chain([' ']) {
+        if letter.is_alphanumeric() || letter == '_' {
+            word.extend(letter.to_uppercase());
+            continue;
+        }
+        if !word.is_empty() {
+            words.push((depth, std::mem::take(&mut word)));
+        }
+        match letter {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    words
+}
+
+/// Whether an `UPDATE` or a `DELETE` has no `WHERE` of its own. One in a subquery does
+/// not limit it.
+fn changes_every_row(words: &[(usize, String)]) -> bool {
+    words.iter().enumerate().any(|(index, (depth, word))| {
+        // Such as `FOR UPDATE`, `ON DUPLICATE KEY UPDATE` or `ON CONFLICT DO UPDATE`.
+        let continues =
+            index > 0 && matches!(words[index - 1].1.as_str(), "FOR" | "KEY" | "ON" | "DO");
+        matches!(word.as_str(), "UPDATE" | "DELETE")
+            && !continues
+            && !words[index + 1..]
+                .iter()
+                .take_while(|(other, _)| other >= depth)
+                .any(|(other, word)| other == depth && word == "WHERE")
+    })
+}
+
 /// The first word of a statement, in capitals.
 fn first_word(code: &str) -> String {
     code.trim_start_matches(|letter: char| letter.is_whitespace() || letter == '(')
@@ -411,7 +559,9 @@ pub enum Kind {
     Read,
     /// Changes settings of the session, not data.
     Session,
-    /// Waits to be committed.
+    /// Waits to be committed if it changed anything, which the server is asked.
+    Change,
+    /// Waits to be committed, as it may also lock or announce something.
     Write,
     /// The server commits it by itself, and everything before it.
     Commits,
@@ -424,6 +574,7 @@ impl Kind {
         match self {
             Self::Read => "read",
             Self::Session => "session",
+            Self::Change => "change",
             Self::Write => "write",
             Self::Commits => "commits",
             Self::Commit => "commit",
@@ -448,6 +599,9 @@ pub struct TablePage {
     pub filter: String,
     /// What follows `ORDER BY`; may be empty.
     pub order: String,
+    /// Columns of the key, which give the order when `order` is empty.
+    #[serde(default)]
+    pub key: Vec<String>,
     /// Counts from 0.
     pub page: usize,
 }

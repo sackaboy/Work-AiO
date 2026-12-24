@@ -27,6 +27,8 @@ export interface Driver {
 /** One environment of a database. */
 export interface DbConnection {
   id: number;
+  /** Goes up with every change of the connection or its group. */
+  revision: number;
   environment: string;
   host: string;
   port: number;
@@ -53,7 +55,7 @@ export interface GroupInput extends Omit<DbGroup, "id" | "connections"> {
   id: number | null;
 }
 
-export interface ConnectionInput extends Omit<DbConnection, "id" | "has_password"> {
+export interface ConnectionInput extends Omit<DbConnection, "id" | "revision" | "has_password"> {
   /** Null for a new one. */
   id: number | null;
   group_id: number;
@@ -74,13 +76,15 @@ export interface DbTable {
 export interface TableDetails {
   columns: Array<{ name: string; type: string; nullable: boolean; key: boolean; remarks: string | null }>;
   indexes: Array<{ name: string; unique: boolean; columns: string[] }>;
+  /** Changes can be undone. Some tables of MySQL cannot do that. */
+  transactional: boolean;
 }
 
 export interface Rows {
   columns: Array<{ name: string; type: string }>;
   rows: Array<Array<string | null>>;
-  /** Cells that show only a part of the value, as numbers of row and column. */
-  cut: Array<[row: number, column: number]>;
+  /** Cells that show only a part of the value, with a fingerprint of the whole. */
+  cut: Array<[row: number, column: number, fingerprint: string]>;
   /** The server has more rows than these. */
   more: boolean;
   ms: number;
@@ -90,6 +94,8 @@ export interface Rows {
 export interface Answer extends Rows {
   /** Rows that the statement changed. */
   updated?: number;
+  /** What a rollback could not undo. */
+  note?: string;
   /** Changes wait for Commit. */
   pending: boolean;
 }
@@ -107,7 +113,8 @@ export type NamedValue = [column: string, value: string | null];
 export type Change =
   | { type: "update"; label: string; key: NamedValue[]; old: NamedValue[]; set: NamedValue[] }
   | { type: "insert"; label: string; set: NamedValue[] }
-  | { type: "delete"; label: string; key: NamedValue[]; old: NamedValue[] };
+  /** `cut` holds the fingerprints of values that were only shown in part. */
+  | { type: "delete"; label: string; key: NamedValue[]; old: NamedValue[]; cut: NamedValue[] };
 
 export interface TableChanges {
   schema: string;
@@ -122,9 +129,14 @@ export interface TablePage {
   filter: string;
   /** What follows ORDER BY; may be empty. */
   order: string;
+  /** Columns that give the order when `order` is empty. */
+  key: string[];
   /** Counts from 0. */
   page: number;
 }
+
+/** The connection as a tab was opened with it. When it was changed since, the backend refuses. */
+export type DbRef = Pick<DbConnection, "id" | "revision">;
 
 /** What the DB panel and its tabs ask of the backend. `id` is a connection. Only a console and `submitDbChanges` can change a database, and only when the connection is not read-only. */
 export interface DatabaseApi {
@@ -154,21 +166,21 @@ export interface DatabaseApi {
   /** All tables of a schema with the names of their columns. */
   listDbNames(id: number, schema: string): Promise<Record<string, string[]>>;
   /** `session` belongs to a tab, so that tabs do not wait for each other. */
-  readDbRows(id: number, session: string, page: TablePage): Promise<Rows>;
-  readDbDdl(id: number, schema: string, table: string): Promise<string>;
+  readDbRows(connection: DbRef, session: string, page: TablePage): Promise<Rows>;
+  readDbDdl(connection: DbRef, schema: string, table: string): Promise<string>;
   /**
    * Runs one statement in a console. `schema` may be empty. `pending` tells that changes wait for Commit,
    * and `confirmed` that the user agreed to a warning.
    */
   runDbQuery(
-    id: number,
+    connection: DbRef,
     session: string,
     query: { schema: string; sql: string; pending: boolean; confirmed: boolean },
   ): Promise<QueryResult>;
   /** The statements that would make the changes. */
-  previewDbChanges(id: number, changes: TableChanges): Promise<string>;
+  previewDbChanges(connection: DbRef, changes: TableChanges): Promise<string>;
   /** Makes all changes, or none. */
-  submitDbChanges(id: number, session: string, changes: TableChanges): Promise<void>;
+  submitDbChanges(connection: DbRef, session: string, changes: TableChanges): Promise<void>;
   /** Stops what runs in the session. `close` also ends the session. */
   stopDbQuery(id: number, session: string, close: boolean): Promise<void>;
   /** Asks the user where to save it; resolves to false when they cancel. */
@@ -194,11 +206,12 @@ export const tauriDatabaseApi: DatabaseApi = {
   listDbTables: (id, schema) => invoke("list_database_tables", { id, schema }),
   readDbTable: (id, schema, table) => invoke("read_database_table", { id, schema, table }),
   listDbNames: (id, schema) => invoke("list_database_names", { id, schema }),
-  readDbRows: (id, session, page) => invoke("read_database_rows", { id, session, page }),
-  readDbDdl: (id, schema, table) => invoke("read_database_ddl", { id, schema, table }),
-  runDbQuery: (id, session, query) => invoke("run_database_query", { id, session, ...query }),
-  previewDbChanges: (id, changes) => invoke("preview_database_changes", { id, changes }),
-  submitDbChanges: (id, session, changes) => invoke("submit_database_changes", { id, session, changes }),
+  readDbRows: ({ id, revision }, session, page) => invoke("read_database_rows", { id, revision, session, page }),
+  readDbDdl: ({ id, revision }, schema, table) => invoke("read_database_ddl", { id, revision, schema, table }),
+  runDbQuery: ({ id, revision }, session, query) => invoke("run_database_query", { id, revision, session, ...query }),
+  previewDbChanges: ({ id, revision }, changes) => invoke("preview_database_changes", { id, revision, changes }),
+  submitDbChanges: ({ id, revision }, session, changes) =>
+    invoke("submit_database_changes", { id, revision, session, changes }),
   stopDbQuery: (id, session, close) => invoke("stop_database_query", { id, session, close }),
   saveCsv: (name, text) => invoke("save_csv", { name, text }),
 };

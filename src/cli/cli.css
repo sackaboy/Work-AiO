@@ -485,6 +485,21 @@ input {
   white-space: nowrap;
 }
 
+/* At the top right, below the tabs. */
+.db-source {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  margin: -1px -4px -1px auto;
+  font-size: 12px;
+}
+
+.db-access {
+  flex: none;
+}
+
 /* The environment stays in view, whatever else has to give way. */
 .db-place {
   flex: none;

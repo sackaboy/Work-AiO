@@ -207,23 +207,23 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ("list_database_names", json!({ "id": 1, "schema": "a" })),
         (
             "read_database_rows",
-            json!({ "id": 1, "session": "a", "page": { "schema": "a", "table": "b", "filter": "", "order": "", "page": 0 } }),
+            json!({ "id": 1, "revision": 1, "session": "a", "page": { "schema": "a", "table": "b", "filter": "", "order": "", "page": 0 } }),
         ),
         (
             "read_database_ddl",
-            json!({ "id": 1, "schema": "a", "table": "b" }),
+            json!({ "id": 1, "revision": 1, "schema": "a", "table": "b" }),
         ),
         (
             "run_database_query",
-            json!({ "id": 1, "session": "a", "schema": "", "sql": "SELECT 1", "pending": false, "confirmed": false }),
+            json!({ "id": 1, "revision": 1, "session": "a", "schema": "", "sql": "SELECT 1", "pending": false, "confirmed": false }),
         ),
         (
             "preview_database_changes",
-            json!({ "id": 1, "changes": { "schema": "a", "table": "b", "changes": [] } }),
+            json!({ "id": 1, "revision": 1, "changes": { "schema": "a", "table": "b", "changes": [] } }),
         ),
         (
             "submit_database_changes",
-            json!({ "id": 1, "session": "a", "changes": { "schema": "a", "table": "b", "changes": [] } }),
+            json!({ "id": 1, "revision": 1, "session": "a", "changes": { "schema": "a", "table": "b", "changes": [] } }),
         ),
         (
             "stop_database_query",

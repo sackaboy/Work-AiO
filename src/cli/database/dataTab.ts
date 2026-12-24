@@ -5,7 +5,7 @@ import { h } from "../../dom";
 import type { TerminalPane } from "../terminal";
 import { canWrite, type DatabaseApi, type DbSource, newSession, type Rows, type TableChanges } from "./api";
 import { createDraft, type Draft, rowKey } from "./draft";
-import { createGrid, toCsv } from "./grid";
+import { createGrid, exportCsv } from "./grid";
 
 /** Rows on a page; the same as in engine.rs. */
 const PAGE = 500;
@@ -33,10 +33,10 @@ export function createDataPane(
   let page = 0;
   let rows: Rows | null = null;
   let draft: Draft | null = null;
-  /** The columns that find a row. Undefined until they are read. */
-  let key: string[] | null | undefined = canWrite(source) ? undefined : null;
+  /** The columns that find a row and give the pages an order. Undefined until they are read. */
+  let key: string[] | null | undefined;
   /** Why nothing can be changed. */
-  let viewOnly = canWrite(source) ? "" : "read-only";
+  let viewOnly = "";
   let ddl: string | null = null;
   /** Raised to drop an answer that is not wanted any more. */
   let turn = 0;
@@ -68,8 +68,10 @@ export function createDataPane(
   const previous = button("db-previous", "Previous page", "◀", () => go(page - 1));
   const next = button("db-next", "Next page", "▶", () => go(page + 1));
   const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(fail));
-  const reload = button("db-reload", "Read again", "↻", () => (current === "ddl" ? void readDdl() : go(page)));
-  const csv = button("db-export", "Save this page as CSV", "Export CSV", () => void save());
+  const reload = button("db-reload", "Read again", "↻", () => (current === "ddl" ? void readDdl() : go(page, true)));
+  const csv = button("db-export", "Save this page as CSV", "Export CSV", () => {
+    if (rows) exportCsv(api, host, `${table}-${connection.environment}`, rows, say, fail);
+  });
   const toggle = button("db-view", "Show the statement that creates the table", "DDL", () =>
     view(current === "ddl" ? "rows" : "ddl"),
   );
@@ -95,11 +97,6 @@ export function createDataPane(
     h(
       "div",
       { class: "db-toolbar" },
-      h("strong", {
-        class: `db-place${canWrite(source) ? " writable" : ""}`,
-        testid: "db-place",
-        text: `${group.name} · ${connection.environment}`,
-      }),
       h("span", { class: "db-path", text: `${schema}.${table}` }),
       add,
       revert,
@@ -141,7 +138,8 @@ export function createDataPane(
     previous.disabled = loading || page === 0;
     next.disabled = loading || !rows?.more;
     csv.disabled = !rows?.rows.length;
-    stop.hidden = !loading || isDdl;
+    stop.hidden = !(loading || submitting) || isDdl;
+    grid.lock(loading || submitting);
     add.hidden = isDdl || !draft;
     revert.hidden = submit.hidden = isDdl || !count;
     submit.textContent = `Submit ${count}`;
@@ -181,30 +179,35 @@ export function createDataPane(
   /** Shows the page as it was read. */
   function showPage(): void {
     const names = rows?.columns.map((column) => column.name) ?? [];
-    draft = rows && key?.every((name) => names.includes(name)) ? createDraft(rows, key) : null;
+    draft = rows && !viewOnly && key?.every((name) => names.includes(name)) ? createDraft(rows, key) : null;
     grid.show(rows, draft);
     render();
   }
 
-  /** Finds out how a row is told from others. Once is enough, and rows are shown even when it fails. */
+  /** Finds out how a row is told from others. Rows are shown even when that fails. */
   async function findKey(): Promise<void> {
     if (key !== undefined) return;
     try {
-      key = rowKey(await api.readDbTable(id, schema, table));
-      viewOnly = key ? "" : "view only: the table has neither a primary key nor a unique index without NULL";
+      const details = await api.readDbTable(id, schema, table);
+      key = rowKey(details);
+      viewOnly = !canWrite(source)
+        ? "read-only"
+        : !key
+          ? "view only: the table has neither a primary key nor a unique index without NULL"
+          : details.transactional
+            ? ""
+            : "view only: the table has no transactions, so a part of the changes could stay when one fails";
     } catch (thrown) {
-      viewOnly = `view only: ${errorMessage(thrown)}`;
+      viewOnly = canWrite(source) ? `view only: ${errorMessage(thrown)}` : "read-only";
     }
   }
 
   async function read(wanted: number, before = ""): Promise<void> {
     await load(
       async () => {
-        const [found] = await Promise.all([
-          api.readDbRows(id, session, { schema, table, filter: filter.value, order: order.value, page: wanted }),
-          findKey(),
-        ]);
-        return found;
+        await findKey();
+        const [where, by] = [filter.value, order.value];
+        return api.readDbRows(connection, session, { schema, table, filter: where, order: by, key: key ?? [], page: wanted });
       },
       (found) => {
         rows = found;
@@ -218,25 +221,48 @@ export function createDataPane(
     );
   }
 
-  const go = (wanted: number): void => unlessChanged(() => void read(wanted));
+  /** `afresh` also looks at the table itself again, which may have another key by now. */
+  const go = (wanted: number, afresh = false): void =>
+    unlessChanged(() => {
+      if (afresh) key = undefined;
+      void read(wanted);
+    });
 
   const readDdl = (): Promise<void> =>
     load(
-      () => api.readDbDdl(id, schema, table),
+      () => api.readDbDdl(connection, schema, table),
       (text) => {
         ddl = text;
         return "";
       },
     );
 
+  /** Names the first new value that is no JSON although its column wants it. */
+  function wrongJson({ changes }: TableChanges): string | null {
+    const wanted = new Set(rows?.columns.filter(({ type }) => /^jsonb?$/i.test(type)).map(({ name }) => name));
+    for (const change of changes) {
+      for (const [name, value] of change.type === "delete" ? [] : change.set) {
+        if (value === null || !wanted.has(name)) continue;
+        try {
+          JSON.parse(value);
+        } catch (thrown) {
+          return `${change.label}: “${name}” is not valid JSON. ${errorMessage(thrown)}`;
+        }
+      }
+    }
+    return null;
+  }
+
   /** Shows the statements, and runs them when the user agrees. */
   async function review(): Promise<void> {
     const changes: TableChanges = { schema, table, changes: draft?.changes() ?? [] };
     const count = changes.changes.length;
     if (!count || submitting) return;
+    const wrong = wrongJson(changes);
+    if (wrong) return fail(wrong);
     let text: string;
     try {
-      text = await api.previewDbChanges(id, changes);
+      text = await api.previewDbChanges(connection, changes);
     } catch (thrown) {
       return fail(thrown);
     }
@@ -255,7 +281,7 @@ export function createDataPane(
         submitting = true;
         render();
         try {
-          await api.submitDbChanges(id, session, changes);
+          await api.submitDbChanges(connection, session, changes);
         } catch (thrown) {
           // Also here, for when the dialog was closed meanwhile.
           fail(thrown);
@@ -278,15 +304,6 @@ export function createDataPane(
       order.value = order.value === name ? `${name} DESC` : order.value === `${name} DESC` ? "" : name;
       void read(0);
     });
-  }
-
-  async function save(): Promise<void> {
-    if (!rows) return;
-    try {
-      if (await api.saveCsv(`${table}-${connection.environment}.csv`, toCsv(rows))) say("Saved.");
-    } catch (thrown) {
-      fail(thrown);
-    }
   }
 
   function view(wanted: "rows" | "ddl"): void {

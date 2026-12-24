@@ -22,6 +22,8 @@ pub struct GroupView {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConnectionView {
     pub id: i64,
+    /// Goes up with every change.
+    pub revision: i64,
     pub environment: String,
     pub host: String,
     pub port: u16,
@@ -127,6 +129,13 @@ impl Repository {
                     params![space, project, name, engine, description, id],
                 )
                 .map_err(text)?;
+            // The name and the engine of the group are part of what its tabs show.
+            connection
+                .execute(
+                    "UPDATE database_connections SET revision = revision + 1 WHERE group_id = ?1",
+                    [id],
+                )
+                .map_err(text)?;
             return exists(changed, id);
         }
         connection
@@ -170,7 +179,8 @@ impl Repository {
             Some(id) => transaction
                 .execute(
                     "UPDATE database_connections SET environment = ?1, host = ?2, port = ?3,
-                     username = ?4, database = ?5, parameters = ?6, read_only = ?7
+                     username = ?4, database = ?5, parameters = ?6, read_only = ?7,
+                     revision = revision + 1
                      WHERE id = ?8 AND group_id = ?9",
                     params![
                         environment,
@@ -269,6 +279,26 @@ impl Repository {
             .ok_or_else(|| "this connection was removed".to_owned())
     }
 
+    /// Fails when the connection is not the one any more that a tab was opened with.
+    pub fn check_database_revision(&self, id: i64, revision: i64) -> Result<(), String> {
+        let current: Option<i64> = self
+            .lock()?
+            .query_row(
+                "SELECT revision FROM database_connections WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(text)?;
+        match current {
+            Some(current) if current == revision => Ok(()),
+            Some(_) => Err(
+                "this connection was changed since the tab was opened: open it again".to_owned(),
+            ),
+            None => Err("this connection was removed".to_owned()),
+        }
+    }
+
     pub fn database_engine(&self, group_id: i64) -> Result<Engine, String> {
         engine_of(&*self.lock()?, group_id)
     }
@@ -288,7 +318,7 @@ impl Repository {
 fn connections_of(connection: &Connection, group: i64) -> Result<Vec<ConnectionView>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, environment, host, port, username, database, parameters, read_only,
+            "SELECT id, environment, host, port, username, database, parameters, read_only, revision,
              EXISTS (SELECT 1 FROM database_passwords WHERE connection_id = id)
              FROM database_connections WHERE group_id = ?1 ORDER BY position, id",
         )
@@ -304,7 +334,8 @@ fn connections_of(connection: &Connection, group: i64) -> Result<Vec<ConnectionV
                 database: row.get(5)?,
                 parameters: row.get(6)?,
                 read_only: row.get(7)?,
-                has_password: row.get(8)?,
+                revision: row.get(8)?,
+                has_password: row.get(9)?,
             })
         })
         .and_then(Iterator::collect)

@@ -88,7 +88,7 @@ export function openGroupDialog(
   target: Target,
   drivers: Driver[],
   group: DbGroup | null,
-  saved: (id: number) => void,
+  saved: (id: number) => Promise<void>,
 ): void {
   const name = h("input", {
     type: "text",
@@ -133,7 +133,7 @@ export function openGroupDialog(
         description: description.value,
         shared: shared.checked,
       });
-      saved(id);
+      await saved(id);
       return null;
     },
   });
@@ -145,7 +145,7 @@ export function openConnectionDialog(
   group: DbGroup,
   driver: Driver,
   connection: DbConnection | null,
-  saved: (id: number) => void,
+  saved: (id: number) => Promise<void>,
 ): void {
   const input = (testid: string, value: string, more: Record<string, unknown> = {}): HTMLInputElement =>
     h("input", { type: "text", testid, value, autocomplete: "off", spellcheck: "false", ...more });
@@ -232,7 +232,7 @@ export function openConnectionDialog(
     onSubmit: async () => {
       const problem = portProblem();
       if (problem) return problem;
-      saved(await api.saveDbConnection(typed()));
+      await saved(await api.saveDbConnection(typed()));
       return null;
     },
   });
