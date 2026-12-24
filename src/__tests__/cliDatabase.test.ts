@@ -1,0 +1,447 @@
+// @vitest-environment jsdom
+import { EditorState } from "@codemirror/state";
+import { MySQL, sql } from "@codemirror/lang-sql";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { CliApi, Space } from "../cli/api";
+import { createCliApp } from "../cli/app";
+import type { ConnectionInput, DbConnection, DbGroup, Driver, Rows, TablePage } from "../cli/database/api";
+import { statementAt } from "../cli/database/consoleTab";
+import { toCsv } from "../cli/database/grid";
+import { h } from "../dom";
+import { all, byId, click, flush, maybe, type } from "./helpers";
+
+let root: HTMLElement;
+
+beforeEach(() => {
+  localStorage.clear();
+  localStorage.setItem("carson-cli.changes", "databases");
+  document.body.innerHTML = '<div id="cli"></div>';
+  root = document.querySelector<HTMLElement>("#cli")!;
+});
+
+const space: Space = {
+  id: 1,
+  kind: "project",
+  missing: false,
+  name: "one",
+  path: "~/one",
+  branch: "main",
+  pinned: false,
+  projects: [],
+};
+const driver = (engine: Driver["engine"], name: string, installed: boolean): Driver => ({
+  engine,
+  name,
+  port: engine === "mysql" ? 3306 : 5432,
+  quotes: engine === "mysql" ? ["`", "`"] : ['"', '"'],
+  has_ddl: engine === "mysql",
+  version: "1.0",
+  vendor: "Maker",
+  url: `https://repo1.maven.org/maven2/${engine}.jar`,
+  size: 2_600_000,
+  installed,
+});
+const connection = (id: number, environment: string): DbConnection => ({
+  id,
+  environment,
+  host: `${environment}.example.test`,
+  port: 3306,
+  username: "carson",
+  database: "shop",
+  parameters: "",
+  has_password: true,
+});
+const group = (id: number, name: string, ...connections: DbConnection[]): DbGroup => ({
+  id,
+  name,
+  engine: "mysql",
+  description: `About ${name}`,
+  shared: false,
+  connections,
+});
+const page = (rows: Rows["rows"], more = false): Rows => ({
+  columns: [
+    { name: "id", type: "BIGINT" },
+    { name: "note", type: "VARCHAR" },
+  ],
+  rows,
+  more,
+  ms: 3,
+});
+
+async function start<Overrides extends Partial<CliApi> = object>(groups: DbGroup[], overrides?: Overrides) {
+  const drivers = [driver("mysql", "MySQL", true), driver("postgresql", "PostgreSQL", false)];
+  const api = {
+    listTools: async () => ["shell"],
+    listSpaces: async () => [space],
+    listChats: async () => ({ chats: [], problem: null }),
+    listDrivers: async () => structuredClone(drivers),
+    listDatabases: vi.fn(async () => structuredClone(groups)),
+    listDbSchemas: vi.fn(async () => ({ names: ["shop", "stats"], current: "shop" })),
+    listDbTables: vi.fn(async () => [
+      { name: "orders", view: false },
+      { name: "Đơn hàng", view: true },
+    ]),
+    readDbTable: vi.fn(async () => ({
+      columns: [{ name: "id", type: "BIGINT", nullable: false, key: true, remarks: null }],
+      indexes: [{ name: "by_note", unique: true, columns: ["note", "id"] }],
+    })),
+    listDbNames: async () => ({ orders: ["id", "note"] }),
+    readDbRows: vi.fn(async (_id: number, _session: string, _page: TablePage) => page([["1", null]], true)),
+    readDbDdl: vi.fn(async () => "CREATE TABLE orders"),
+    runDbQuery: vi.fn(async () => page([["7", "x"]])),
+    stopDbQuery: vi.fn(async () => {}),
+    ...overrides,
+  };
+  const pane = () => ({ element: h("div"), start: async () => {}, focus() {}, isBusy: async () => false, state: () => "idle" as const, dispose() {} });
+  await createCliApp(root, api as unknown as CliApi, pane).ready;
+  await flush();
+  return { api, drivers };
+}
+
+const names = (testid: string): string[] =>
+  all(root, testid).map((row) => row.querySelector(".db-name")!.textContent!);
+const row = (testid: string, name: string): HTMLElement =>
+  all(root, testid).find((item) => item.querySelector(".db-name")!.textContent === name)!;
+const rightClick = (element: HTMLElement): void =>
+  void element.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+const twice = (element: HTMLElement): void => {
+  for (const name of ["pointerdown", "click"]) element.dispatchEvent(new MouseEvent(name, { bubbles: true, detail: 2 }));
+};
+const submit = async (): Promise<void> => {
+  byId(root, "dialog").dispatchEvent(new Event("submit", { cancelable: true }));
+  await flush();
+};
+const two = () => [group(1, "Orders", connection(11, "dev"), connection(12, "production")), group(2, "Users", connection(21, "dev"))];
+
+describe("DB groups", () => {
+  it("lists each group with its environments, and folds it for good", async () => {
+    await start(two());
+    expect(names("db-group-row")).toEqual(["Orders", "Users"]);
+    expect(names("db-connection")).toEqual(["dev", "production", "dev"]);
+    expect(byId(root, "databases").textContent).toContain("About Orders");
+
+    click(row("db-group-row", "Orders"));
+    expect(names("db-connection")).toEqual(["dev"]);
+
+    document.body.innerHTML = '<div id="cli"></div>';
+    root = document.querySelector<HTMLElement>("#cli")!;
+    await start(two());
+    expect(names("db-connection")).toEqual(["dev"]);
+  });
+
+  it("creates a group, and offers the driver that is missing", async () => {
+    const saveDbGroup = vi.fn<CliApi["saveDbGroup"]>(async () => 5);
+    const installDriver = vi.fn<CliApi["installDriver"]>(async () => {});
+    await start([], { saveDbGroup, installDriver });
+    expect(byId(root, "db-note").textContent).toContain("No databases yet");
+
+    click(byId(root, "db-add-group"));
+    expect(byId(root, "driver-status").textContent).toBe("Downloaded");
+    const engine = byId<HTMLSelectElement>(root, "db-engine");
+    engine.value = "postgresql";
+    engine.dispatchEvent(new Event("change"));
+    expect(byId(root, "driver-button").textContent).toBe("Download (2.6 MB)");
+    click(byId(root, "driver-button"));
+    await flush();
+    expect(installDriver).toHaveBeenCalledWith("postgresql");
+    expect(byId(root, "driver-status").textContent).toBe("Downloaded");
+    type(byId<HTMLInputElement>(root, "db-name"), "Báo cáo");
+    type(byId<HTMLInputElement>(root, "db-description"), "Số liệu");
+    await submit();
+
+    expect(saveDbGroup.mock.calls[0]).toEqual([
+      { spaceId: 1, project: null },
+      { id: null, name: "Báo cáo", engine: "postgresql", description: "Số liệu", shared: false },
+    ]);
+  });
+
+  it("asks for an environment, and keeps the stored password unless another is typed", async () => {
+    const saved: ConnectionInput[] = [];
+    const saveDbConnection = vi.fn(async (input: ConnectionInput) => {
+      if (!input.environment) throw "Environment is required";
+      return saved.push(input);
+    });
+    const testDbConnection = vi
+      .fn<CliApi["testDbConnection"]>()
+      .mockRejectedValueOnce("Access denied")
+      .mockResolvedValue("MySQL 8.4");
+    await start(two(), { saveDbConnection, testDbConnection });
+
+    click(all(root, "db-group-add")[0]);
+    expect(byId<HTMLInputElement>(root, "db-port").value).toBe("3306");
+    await submit();
+    expect(byId(root, "dialog-error").textContent).toBe("Environment is required");
+    click(byId(root, "db-test"));
+    await flush();
+    expect(byId(root, "db-test-status").textContent).toBe("Access denied");
+    click(byId(root, "db-test"));
+    await flush();
+    expect(byId(root, "db-test-status").textContent).toBe("✓ Connected to MySQL 8.4");
+    type(byId<HTMLInputElement>(root, "db-environment"), "staging");
+    await submit();
+    expect(saved[0]).toMatchObject({ id: null, group_id: 1, environment: "staging", password: "" });
+
+    rightClick(row("db-connection", "production"));
+    click(byId(root, "db-edit"));
+    expect(byId<HTMLInputElement>(root, "db-password").placeholder).toBe("Unchanged");
+    await submit();
+    expect(saved[1]).toMatchObject({ id: 12, environment: "production", password: null });
+  });
+
+  it("asks before it removes a group", async () => {
+    const removeDbGroup = vi.fn<CliApi["removeDbGroup"]>(async () => {});
+    await start(two(), { removeDbGroup });
+    rightClick(row("db-group-row", "Orders"));
+    click(byId(root, "db-remove"));
+    expect(byId(root, "confirm-message").textContent).toContain("“Orders” and its 2 connections");
+    expect(removeDbGroup).not.toHaveBeenCalled();
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(removeDbGroup).toHaveBeenCalledWith(1);
+  });
+
+  describe("order", () => {
+    /** Drags the first item among its siblings below the second. */
+    async function dragFirst(handle: HTMLElement): Promise<void> {
+      const item = handle.closest<HTMLElement>(".db-row")!.parentElement!;
+      Array.from(item.parentElement!.children).forEach((element, index) => {
+        element.getBoundingClientRect = () => ({ top: index * 60, bottom: index * 60 + 60 }) as DOMRect;
+      });
+      const send = (target: EventTarget, name: string, clientY: number, buttons = 1) =>
+        target.dispatchEvent(new MouseEvent(name, { clientY, buttons, bubbles: true }));
+      send(handle, "pointerdown", 10);
+      send(document, "pointermove", 60);
+      send(document, "pointerup", 60, 0);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+
+    it("of the groups and of the environments in one changes by dragging", async () => {
+      const groups = two();
+      const byOrder = (order: number[]) => (a: { id: number }, b: { id: number }) => order.indexOf(a.id) - order.indexOf(b.id);
+      const reorderDbGroups = vi.fn(async (order: number[]) => void groups.sort(byOrder(order)));
+      const reorderDbConnections = vi.fn(async (order: number[]) => void groups.find(({ id }) => id === 1)!.connections.sort(byOrder(order)));
+      await start(groups, { reorderDbGroups, reorderDbConnections });
+
+      await dragFirst(row("db-connection", "dev"));
+      expect(reorderDbConnections.mock.calls).toEqual([[[12, 11]]]);
+      expect(reorderDbGroups).not.toHaveBeenCalled();
+      expect(names("db-connection")).toEqual(["production", "dev", "dev"]);
+
+      await dragFirst(row("db-group-row", "Orders"));
+      expect(reorderDbGroups.mock.calls).toEqual([[[2, 1]]]);
+      expect(names("db-group-row")).toEqual(["Users", "Orders"]);
+    });
+
+    it("goes back and says why when it could not be saved", async () => {
+      await start(two(), { reorderDbGroups: () => Promise.reject("disk full") });
+      await dragFirst(row("db-group-row", "Orders"));
+      expect(names("db-group-row")).toEqual(["Orders", "Users"]);
+      expect(byId(root, "db-note").textContent).toBe("disk full");
+    });
+  });
+});
+
+describe("Drivers", () => {
+  it("shows where each comes from, and downloads it when asked", async () => {
+    const installDriver = vi.fn<CliApi["installDriver"]>().mockRejectedValueOnce("the download failed").mockResolvedValue();
+    await start([], { installDriver });
+    click(byId(root, "db-drivers"));
+
+    const rows = all(root, "driver");
+    expect(rows).toHaveLength(2);
+    expect(rows[1].textContent).toContain("repo1.maven.org/maven2/postgresql.jar");
+    const button = byId(rows[1], "driver-button");
+    click(button);
+    await flush();
+    expect(byId(rows[1], "driver-status").textContent).toBe("the download failed");
+    click(button);
+    await flush();
+    expect(button.textContent).toBe("Remove");
+    expect(maybe(root, "dialog-cancel")).toBeNull();
+  });
+});
+
+describe("Tree", () => {
+  it("connects when an environment is opened, and reads each branch once", async () => {
+    const { api } = await start(two());
+    expect(api.listDbSchemas).not.toHaveBeenCalled();
+
+    click(row("db-connection", "production"));
+    await flush();
+    expect(vi.mocked(api.listDbSchemas).mock.calls).toEqual([[12]]);
+    // The schema of the connection opens by itself.
+    expect(names("db-schema")).toEqual(["shop", "stats"]);
+    expect(names("db-table")).toEqual(["orders", "Đơn hàng"]);
+    click(row("db-table", "orders").querySelector<HTMLElement>(".file-arrow")!);
+    await flush();
+    expect(byId(root, "db-column").textContent).toBe("idBIGINT · not null");
+    expect(byId(root, "db-index").textContent).toBe("by_note(note, id) unique");
+
+    type(byId<HTMLInputElement>(root, "db-search"), "don");
+    expect(names("db-table")).toEqual(["Đơn hàng"]);
+    click(row("db-connection", "production"));
+    click(row("db-connection", "production"));
+    await flush();
+    expect(api.listDbSchemas).toHaveBeenCalledOnce();
+  });
+
+  it("says why it could not connect, and tries again", async () => {
+    const listDbSchemas = vi
+      .fn<CliApi["listDbSchemas"]>()
+      .mockRejectedValueOnce("Access denied")
+      .mockResolvedValue({ names: ["shop"], current: null });
+    await start(two(), { listDbSchemas });
+    const first = () => all(root, "db-connection")[0];
+    click(first());
+    await flush();
+    expect(byId(root, "db-branch-error").textContent).toBe("Access denied");
+    click(first());
+    click(first());
+    await flush();
+    expect(maybe(root, "db-branch-error")).toBeNull();
+    expect(names("db-schema")).toEqual(["shop"]);
+  });
+});
+
+describe("Rows of a table", () => {
+  async function openOrders(overrides: Partial<CliApi> = {}) {
+    const started = await start(two(), overrides);
+    click(row("db-connection", "production"));
+    await flush();
+    twice(row("db-table", "orders"));
+    await flush();
+    return started;
+  }
+  const asked = ({ readDbRows }: Pick<CliApi, "readDbRows">) => vi.mocked(readDbRows).mock.calls.at(-1)![2];
+
+  it("open in a tab that names the environment, once", async () => {
+    const { api } = await openOrders();
+    expect(byId(root, "tab").textContent).toContain("orders · production");
+    expect(byId(root, "db-place").textContent).toBe("Orders · production");
+    expect(byId(root, "db-grid").querySelector("td.null")!.textContent).toBe("NULL");
+    expect(byId(root, "db-status").textContent).toBe("Rows 1–1 of more · 3 ms");
+    // It is no agent.
+    expect(maybe(root, "agents-count")).toBeNull();
+
+    twice(row("db-table", "orders"));
+    await flush();
+    expect(all(root, "tab")).toHaveLength(1);
+    const session = vi.mocked(api.readDbRows).mock.calls[0][1];
+    click(byId(root, "tab-close"));
+    await flush();
+    expect(api.stopDbQuery).toHaveBeenCalledWith(12, session, true);
+  });
+
+  it("are filtered, sorted and turned over by the server", async () => {
+    const { api } = await openOrders();
+    click(byId(root, "db-next"));
+    await flush();
+    expect(asked(api).page).toBe(1);
+
+    click(all(root, "db-sort")[0]);
+    await flush();
+    expect(asked(api)).toEqual({ schema: "shop", table: "orders", filter: "", order: "`id`", page: 0 });
+    click(all(root, "db-sort")[0]);
+    await flush();
+    expect(asked(api).order).toBe("`id` DESC");
+
+    const filter = byId<HTMLInputElement>(root, "db-filter");
+    type(filter, "id > 5");
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    expect(asked(api).filter).toBe("id > 5");
+  });
+
+  it("keep the last page when a filter is wrong", async () => {
+    await openOrders({
+      readDbRows: vi.fn(async (_id: number, _session: string, { filter }: TablePage) => {
+        if (filter) throw "You have an error in your SQL syntax";
+        return page([["1", "a"]]);
+      }),
+    });
+    const filter = byId<HTMLInputElement>(root, "db-filter");
+    type(filter, "oops");
+    filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await flush();
+    expect(byId(root, "db-status").textContent).toContain("SQL syntax");
+    expect(byId(root, "db-grid").querySelectorAll("tbody tr")).toHaveLength(1);
+  });
+
+  it("can be copied, exported and swapped for the DDL", async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const saveCsv = vi.fn<CliApi["saveCsv"]>(async () => true);
+    await openOrders({ saveCsv });
+    rightClick(byId(root, "db-grid").querySelectorAll("td")[1]);
+    click(byId(root, "copy-row"));
+    expect(writeText).toHaveBeenCalledWith("1\tNULL");
+    vi.unstubAllGlobals();
+    click(byId(root, "db-export"));
+    await flush();
+    expect(saveCsv).toHaveBeenCalledWith("orders-production.csv", "\uFEFFid,note\r\n1,\r\n");
+
+    rightClick(row("db-table", "orders"));
+    click(byId(root, "db-ddl"));
+    await flush();
+    expect(all(root, "tab")).toHaveLength(1);
+    expect(byId(root, "db-statement").textContent).toBe("CREATE TABLE orders");
+    expect(byId(root, "db-grid").hidden).toBe(true);
+  });
+
+  it("become CSV that keeps commas, quotes and lines", () => {
+    expect(toCsv(page([['a,"b"', "x\ny"], [null, "đ"]]))).toBe('\uFEFFid,note\r\n"a,""b""","x\ny"\r\n,đ\r\n');
+  });
+});
+
+describe("Console", () => {
+  it("runs what was written, says what went wrong, and keeps the text", async () => {
+    localStorage.setItem("carson-cli.console:11", "SELECT 1; SELECT 2;");
+    const runDbQuery = vi
+      .fn<CliApi["runDbQuery"]>()
+      .mockRejectedValueOnce("connections only read for now")
+      .mockResolvedValue(page([["7", "x"]], true));
+    await start(two(), { runDbQuery });
+    click(all(root, "db-open-console")[0]);
+    await flush();
+    expect(byId(root, "tab").textContent).toContain("Orders · dev");
+    expect(byId<HTMLSelectElement>(root, "db-console-schema").value).toBe("shop");
+
+    click(byId(root, "db-run"));
+    await flush();
+    expect(runDbQuery.mock.calls[0].slice(2)).toEqual(["shop", "SELECT 1;"]);
+    expect(byId(root, "db-status").textContent).toBe("connections only read for now");
+    click(byId(root, "db-run"));
+    await flush();
+    expect(byId(root, "db-status").textContent).toBe("The first 1 rows · 3 ms");
+
+    click(all(root, "db-open-console")[0]);
+    expect(all(root, "tab")).toHaveLength(1);
+  });
+
+  it("can stop a statement that takes long", async () => {
+    let fail: (reason: string) => void = () => {};
+    const { api } = await start(two(), { runDbQuery: () => new Promise<Rows>((_, reject) => (fail = reject)) });
+    click(all(root, "db-open-console")[0]);
+    await flush();
+    expect(byId(root, "db-stop").hidden).toBe(true);
+    click(byId(root, "db-run"));
+    click(byId(root, "db-stop"));
+    expect(api.stopDbQuery).toHaveBeenCalledWith(11, expect.any(String), false);
+    fail("Statement cancelled");
+    await flush();
+    expect(byId(root, "db-status").textContent).toBe("Statement cancelled");
+    expect(byId<HTMLButtonElement>(root, "db-run").disabled).toBe(false);
+  });
+
+  it("finds the statement at the cursor", () => {
+    const text = "SELECT ';' FROM a;\n\n-- the second\nSELECT 2\nFROM b;\n";
+    const at = (anchor: number, head = anchor) =>
+      statementAt(EditorState.create({ doc: text, selection: { anchor, head }, extensions: sql({ dialect: MySQL }) }));
+    expect(at(3)).toBe("SELECT ';' FROM a;");
+    expect(at(text.indexOf("FROM b"))).toBe("SELECT 2\nFROM b;");
+    expect(at(text.length)).toBe("SELECT 2\nFROM b;");
+    expect(at(0, 6)).toBe("SELECT");
+  });
+});

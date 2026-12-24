@@ -1,5 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
+import { type DatabaseApi, tauriDatabaseApi } from "./database/api";
+
 export type SpaceKind = "project" | "folder";
 
 export interface Project {
@@ -219,7 +221,7 @@ export interface TerminalEvents {
 }
 
 /** Everything the Carson CLI window may ask of the backend. */
-export interface CliApi {
+export interface CliApi extends DatabaseApi {
   listSpaces(): Promise<Space[]>;
   /** Asks the user for a folder; resolves to null when they cancel. */
   addSpace(kind: SpaceKind): Promise<number | null>;
@@ -291,6 +293,8 @@ export interface CliApi {
 }
 
 export const tauriCliApi: CliApi = {
+  ...tauriDatabaseApi,
+
   listSpaces: () => invoke("list_spaces"),
   addSpace: (kind) => invoke("add_space", { kind }),
   renameSpace: (id, name) => invoke("rename_space", { id, name }),

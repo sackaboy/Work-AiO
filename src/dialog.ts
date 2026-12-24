@@ -6,6 +6,8 @@ export interface DialogOptions {
   body: HTMLElement;
   submitLabel: string;
   submitTestId?: string;
+  /** For a dialog that has nothing to take back. */
+  noCancel?: boolean;
   /** Resolve with an error message to keep the dialog open, or null when done. */
   onSubmit: () => Promise<string | null>;
 }
@@ -45,7 +47,7 @@ export function openDialog(host: HTMLElement, options: DialogOptions): HTMLButto
     h("h2", { text: options.title }),
     options.body,
     error,
-    h("div", { class: "dialog-actions" }, cancel, submit),
+    h("div", { class: "dialog-actions" }, options.noCancel ? null : cancel, submit),
   );
   const overlay = h("div", { class: "overlay" }, form);
 

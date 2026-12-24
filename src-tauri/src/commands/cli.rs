@@ -22,13 +22,13 @@ use crate::{
     tools::{Tool, installed_tools, path_probe},
 };
 
-type Repo<'a> = State<'a, Arc<Repository>>;
+pub(super) type Repo<'a> = State<'a, Arc<Repository>>;
 
 pub const CLI_WINDOW: &str = "cli";
 
 /// The main window shows text written by other people in Jira and the wiki, so
 /// only the Carson CLI window may run programs.
-fn require_cli<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
+pub(super) fn require_cli<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), String> {
     if window.label() == CLI_WINDOW {
         Ok(())
     } else {

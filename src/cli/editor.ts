@@ -34,7 +34,7 @@ export interface CodeMenu {
   edit: MenuItem[];
 }
 
-const look = EditorView.theme(
+export const look = EditorView.theme(
   {
     "&": { height: "100%", backgroundColor: "transparent", fontSize: "13px" },
     ".cm-scroller": { fontFamily: '"JetBrains Mono", Menlo, monospace', lineHeight: "1.55" },

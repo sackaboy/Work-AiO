@@ -4,6 +4,10 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
+import type { DbSource } from "./database/api";
+import { createConsolePane } from "./database/consoleTab";
+import { createDataPane, type DataPane } from "./database/dataTab";
+import { createDatabasePanel } from "./database/panel";
 import { type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
 import { createFilesPanel, isWithin, parentOf } from "./files";
 import { createGitPanel } from "./git";
@@ -20,11 +24,13 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view">>;
   /** The file in the editor. */
   path: string | null;
   /** The earlier chat it went on with. */
   chat?: string;
+  /** The table or the console of a database. */
+  place?: string;
 }
 
 /** The tabs of one project. */
@@ -35,14 +41,14 @@ interface Group {
 }
 
 const RIGHT_KEY = "carson-cli.changes";
-const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git" };
+const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git", databases: "DB" };
 type RightView = keyof typeof RIGHT_VIEWS;
 const AGENTS_REFRESH_MS = 1000;
 const FILE_REFRESH_MS = 3000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
-const isAgent = (tab: TabView): boolean => !["shell", "file", "history"].includes(tab.tool);
+const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console"].includes(tab.tool);
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
 function targetOf(key: string): Target {
@@ -141,12 +147,13 @@ export function createCliApp(
     void files.refresh();
     void currentTab()?.pane.refresh?.();
   });
-  const rightPanels: Record<RightView, SidePanel> = { files, changes, git };
-  const right = h("aside", { class: "changes", "aria-label": "Project" }, files.element, changes.element, git.element);
+  const databases = createDatabasePanel(api, host, { openTable, openConsole });
+  const rightPanels: Record<RightView, SidePanel> = { files, changes, git, databases };
+  const right = h("aside", { class: "changes", "aria-label": "Project" }, ...Object.values(rightPanels).map((panel) => panel.element));
   const storedView = localStorage.getItem(RIGHT_KEY);
   /** Nothing when the right side is closed. */
   let rightView: RightView | null = null;
-  showRight(storedView === "closed" ? null : storedView === "files" || storedView === "git" ? storedView : "changes");
+  showRight(storedView === "closed" ? null : storedView && storedView in RIGHT_VIEWS ? (storedView as RightView) : "changes");
   const work = h("div", { class: "work" }, h("div", { class: "panel" }, header, stage, empty), right);
   sidebar.append(
     createResizer({
@@ -504,6 +511,39 @@ export function createCliApp(
       );
     }
     if (line) currentTab()?.pane.reveal?.(line, column);
+  }
+
+  /** Opens something of a database in a tab, unless it is open already. */
+  function openPlace(kind: "table" | "console", place: string, title: string, create: () => Tab["pane"]): Tab | null {
+    const target = selected;
+    if (!target) return null;
+    error = null;
+    const open = currentGroup()?.tabs.find((tab) => tab.place === place);
+    if (open) {
+      selectTab(open.id);
+      return open;
+    }
+    const tab = addTab(target, kind, null, create);
+    tab.place = place;
+    tab.title = title;
+    render();
+    tab.pane.focus();
+    return null;
+  }
+
+  function openTable(source: DbSource, schema: string, table: string, view: "rows" | "ddl"): void {
+    const { id, environment } = source.connection;
+    const open = openPlace("table", JSON.stringify([id, schema, table]), `${table} · ${environment}`, () =>
+      createDataPane(api, host, source, schema, table, view),
+    );
+    open?.pane.view?.(view);
+  }
+
+  function openConsole(source: DbSource): void {
+    const { id, environment } = source.connection;
+    openPlace("console", `console:${id}`, `${source.group.name} · ${environment}`, () =>
+      createConsolePane(api, host, source),
+    );
   }
 
   /** Open files that are `path` or, when it is a folder, somewhere in it. */

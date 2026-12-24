@@ -1,0 +1,310 @@
+use std::sync::Arc;
+
+use serde_json::Value;
+use tauri::{Runtime, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
+
+use super::cli::{Repo, require_cli};
+use crate::database::{
+    Databases, TREE,
+    drivers::{self, DriverView},
+    engine::{Engine, PAGE, TablePage},
+    store::{ConnectionInput, GroupInput, GroupView},
+};
+
+type Open<'a> = State<'a, Arc<Databases>>;
+
+#[tauri::command]
+pub fn list_drivers<R: Runtime>(
+    window: WebviewWindow<R>,
+    databases: Open<'_>,
+) -> Result<Vec<DriverView>, String> {
+    require_cli(&window)?;
+    Ok(drivers::list(&databases.driver_folder()))
+}
+
+#[tauri::command(async)]
+pub fn install_driver<R: Runtime>(
+    window: WebviewWindow<R>,
+    databases: Open<'_>,
+    engine: Engine,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    drivers::install(&databases.driver_folder(), engine, drivers::download)
+}
+
+#[tauri::command]
+pub fn remove_driver<R: Runtime>(
+    window: WebviewWindow<R>,
+    databases: Open<'_>,
+    engine: Engine,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    drivers::remove(&databases.driver_folder(), engine)
+}
+
+#[tauri::command]
+pub fn list_databases<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Vec<GroupView>, String> {
+    require_cli(&window)?;
+    repository.list_databases(space_id, project.as_deref())
+}
+
+#[tauri::command(async)]
+pub fn save_database_group<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    space_id: i64,
+    project: Option<String>,
+    input: GroupInput,
+) -> Result<i64, String> {
+    require_cli(&window)?;
+    let other_engine = match input.id {
+        Some(id) => repository.database_engine(id)? != input.engine,
+        None => false,
+    };
+    let id = repository.save_database_group(space_id, project.as_deref(), &input)?;
+    if other_engine {
+        let groups = repository.list_databases(space_id, project.as_deref())?;
+        let group = groups.into_iter().find(|group| group.id == id);
+        let connections = group.into_iter().flat_map(|group| group.connections);
+        databases.disconnect(&connections.map(|item| item.id).collect::<Vec<_>>());
+    }
+    Ok(id)
+}
+
+#[tauri::command(async)]
+pub fn remove_database_group<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    databases.disconnect(&repository.remove_database_group(id)?);
+    Ok(())
+}
+
+/// Gets the groups that the page shows, from the first to the last.
+#[tauri::command]
+pub fn reorder_database_groups<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    order: Vec<i64>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.reorder_database_groups(&order)
+}
+
+#[tauri::command(async)]
+pub fn save_database_connection<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    input: ConnectionInput,
+) -> Result<i64, String> {
+    require_cli(&window)?;
+    let id = repository.save_database_connection(&input)?;
+    databases.disconnect(&[id]);
+    Ok(id)
+}
+
+#[tauri::command(async)]
+pub fn remove_database_connection<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.remove_database_connection(id)?;
+    databases.disconnect(&[id]);
+    Ok(())
+}
+
+/// Gets the connections of one group, from the first to the last.
+#[tauri::command]
+pub fn reorder_database_connections<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    order: Vec<i64>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.reorder_database_connections(&order)
+}
+
+/// Returns the name and the version of the server.
+#[tauri::command(async)]
+pub fn test_database_connection<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    input: ConnectionInput,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    databases.test(&repository, input)
+}
+
+#[tauri::command(async)]
+pub fn disconnect_database<R: Runtime>(
+    window: WebviewWindow<R>,
+    databases: Open<'_>,
+    id: i64,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    databases.disconnect(&[id]);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn list_database_schemas<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(TREE, "schemas", &[])
+}
+
+#[tauri::command(async)]
+pub fn list_database_tables<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    schema: String,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(TREE, "tables", &[&schema])
+}
+
+/// Columns and indexes of a table.
+#[tauri::command(async)]
+pub fn read_database_table<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    schema: String,
+    table: String,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(TREE, "table", &[&schema, &table])
+}
+
+/// All tables of a schema with the names of their columns.
+#[tauri::command(async)]
+pub fn list_database_names<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    schema: String,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(TREE, "names", &[&schema])
+}
+
+/// `session` belongs to a tab, so that tabs do not wait for each other.
+#[tauri::command(async)]
+pub fn read_database_rows<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    session: String,
+    page: TablePage,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    let engine = repository.database_engine(repository.database_connection(id)?.group_id)?;
+    let sql = engine.read_statement(&engine.page_sql(&page))?;
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(&session, "query", &[&page.schema, &sql, &PAGE.to_string()])
+}
+
+/// The statement that creates a table.
+#[tauri::command(async)]
+pub fn read_database_ddl<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    schema: String,
+    table: String,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let engine = repository.database_engine(repository.database_connection(id)?.group_id)?;
+    let sql = engine.ddl_sql(&schema, &table)?;
+    let bridge = databases.connect(&repository, id)?;
+    let answer = bridge.call(TREE, "query", &[&schema, &sql, "1"])?;
+    // The first column is the name of the table or the view.
+    answer["rows"][0][1]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| "the server did not answer with a statement".to_owned())
+}
+
+/// Runs one statement that only reads. `schema` may be empty.
+#[tauri::command(async)]
+pub fn run_database_query<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    session: String,
+    schema: String,
+    sql: String,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    let engine = repository.database_engine(repository.database_connection(id)?.group_id)?;
+    let sql = engine.read_statement(&sql)?;
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(&session, "query", &[&schema, &sql, &PAGE.to_string()])
+}
+
+/// Stops what runs in a session, or also ends the session when its tab is closed.
+#[tauri::command(async)]
+pub fn stop_database_query<R: Runtime>(
+    window: WebviewWindow<R>,
+    databases: Open<'_>,
+    id: i64,
+    session: String,
+    close: bool,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    databases.stop_session(id, &session, close)
+}
+
+/// Asks where to save rows as a file. Returns false when the user cancels.
+#[tauri::command(async)]
+pub fn save_csv<R: Runtime>(
+    window: WebviewWindow<R>,
+    name: String,
+    text: String,
+) -> Result<bool, String> {
+    require_cli(&window)?;
+    let chosen = window
+        .dialog()
+        .file()
+        .set_title("Export as CSV")
+        .set_file_name(name)
+        .set_parent(&window)
+        .blocking_save_file();
+    let Some(file) = chosen else {
+        return Ok(false);
+    };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    std::fs::write(path, text)
+        .map(|()| true)
+        .map_err(|error| error.to_string())
+}

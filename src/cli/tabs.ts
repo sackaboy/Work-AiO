@@ -1,8 +1,8 @@
 import { h } from "../dom";
 import type { Tool } from "./api";
 
-/** What a tab holds: a program, a file in the editor, or the list of past chats. */
-export type TabKind = Tool | "file" | "history";
+/** What a tab holds: a program, a file in the editor, the list of past chats, or something of a database. */
+export type TabKind = Tool | "file" | "history" | "table" | "console";
 
 export const TOOLS: Record<TabKind, { label: string; icon: string; color: string }> = {
   shell: { label: "Terminal", icon: "❯", color: "#8be36b" },
@@ -13,6 +13,8 @@ export const TOOLS: Record<TabKind, { label: string; icon: string; color: string
   opencode: { label: "OpenCode", icon: "▣", color: "#c9a0e8" },
   file: { label: "File", icon: "≡", color: "#8fb0f0" },
   history: { label: "AI Chat History", icon: "↺", color: "#b9bdcb" },
+  table: { label: "Table", icon: "▦", color: "#8fc7d4" },
+  console: { label: "Console", icon: "⌗", color: "#e0c58a" },
 };
 
 export interface TabView {

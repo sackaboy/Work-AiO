@@ -85,6 +85,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .pragma_update(None, "user_version", 8)
             .map_err(db_error)?;
     }
+    if version < 9 {
+        connection
+            .execute_batch(include_str!("../migrations/009_databases.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 9)
+            .map_err(db_error)?;
+    }
     Ok(())
 }
 

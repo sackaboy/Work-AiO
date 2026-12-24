@@ -330,6 +330,398 @@ input {
   }
 }
 
+/* ---------- databases ---------- */
+
+.db-buttons {
+  display: flex;
+  margin: -2px -6px -2px auto;
+}
+
+.db-search {
+  display: flex;
+  flex: none;
+  padding: 4px 12px 8px;
+}
+
+.db-row {
+  position: relative;
+}
+
+.db-row:hover .space-actions {
+  opacity: 1;
+}
+
+.db-row:hover .db-more {
+  visibility: hidden;
+}
+
+.db-row .space-actions {
+  right: 4px;
+}
+
+/* What is dragged covers what it passes. */
+.db-groups .dragged {
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.4);
+}
+
+.db-group {
+  padding-bottom: 2px;
+}
+
+.db-group > .db-row .db-name {
+  font-weight: 600;
+}
+
+.db-name {
+  flex: 0 1 auto;
+  min-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-more {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
+
+.db-group > .db-row .db-more,
+.db-connection > .db-row .db-more {
+  text-align: right;
+}
+
+.db-description {
+  margin: 0;
+  padding: 0 8px 4px 40px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.db-error,
+.db-status.error,
+.db-test.error,
+.driver-status.error {
+  color: var(--danger);
+}
+
+.db-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: currentColor;
+  color: var(--muted);
+  -webkit-mask: var(--icon) center / contain no-repeat;
+  mask: var(--icon) center / contain no-repeat;
+}
+
+.db-icon.database,
+.db-icon.schema {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='8' cy='4' rx='5' ry='2'/%3E%3Cpath d='M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2'/%3E%3C/svg%3E");
+}
+
+.db-icon.database {
+  color: #e0c58a;
+}
+
+.db-icon.connection {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3.5'/%3E%3C/svg%3E");
+}
+
+.db-icon.connected {
+  color: #8be36b;
+}
+
+.db-icon.failed {
+  color: var(--danger);
+}
+
+.db-icon.table,
+.db-icon.view {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.5 3h11v10h-11zM2.5 6.5h11M6.5 6.5V13'/%3E%3C/svg%3E");
+  color: #8fc7d4;
+}
+
+.db-icon.view {
+  color: #c9a0e8;
+}
+
+.db-icon.column,
+.db-icon.key,
+.db-icon.index {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.5 3h5v10h-5z'/%3E%3C/svg%3E");
+}
+
+.db-icon.key {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5' cy='8' r='2.5'/%3E%3Cpath d='M7.5 8H14M11.5 8v2.5'/%3E%3C/svg%3E");
+  color: #ffd166;
+}
+
+.db-icon.index {
+  --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 3v10M2.8 10.8 5 13l2.2-2.2M9.5 4H14M9.5 8H13M9.5 12H12'/%3E%3C/svg%3E");
+}
+
+.db-pane {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.db-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px 8px 16px;
+  white-space: nowrap;
+}
+
+/* The environment stays in view, whatever else has to give way. */
+.db-place {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: #4a4030;
+  color: #ffd166;
+  font-weight: 600;
+}
+
+.db-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+
+.db-status {
+  flex: none;
+  min-height: 28px;
+  max-height: 120px;
+  margin: 0;
+  padding: 5px 16px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-wrap;
+}
+
+.db-toolbar select,
+.db-form select,
+.db-form textarea,
+.db-clauses input {
+  min-width: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: inherit;
+  font: inherit;
+}
+
+.db-toolbar select {
+  max-width: 180px;
+}
+
+.db-clauses {
+  display: flex;
+  flex: none;
+  gap: 12px;
+  padding: 0 12px 8px 16px;
+}
+
+.db-clauses label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.db-clauses input {
+  flex: 1;
+  color: var(--text);
+  font-family: "JetBrains Mono", Menlo, monospace;
+}
+
+.db-grid,
+.db-statement {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--border);
+  outline: none;
+}
+
+.db-statement {
+  margin: 0;
+  padding: 12px 16px;
+  font: 13px/1.55 "JetBrains Mono", Menlo, monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.db-grid table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font: 12px/1.5 "JetBrains Mono", Menlo, monospace;
+}
+
+.db-grid th,
+.db-grid td {
+  max-width: 360px;
+  padding: 3px 10px;
+  overflow: hidden;
+  border-right: 1px solid #343743;
+  border-bottom: 1px solid #343743;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.db-grid td.null {
+  color: #6b6f7d;
+  font-style: italic;
+}
+
+.db-grid td.selected {
+  background: #2a3145;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.db-grid thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--raised);
+  font-weight: 600;
+}
+
+.db-grid tbody th {
+  color: #6b6f7d;
+  font-weight: 400;
+  text-align: right;
+}
+
+.db-grid th button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+
+.db-editor {
+  flex: 0 1 45%;
+  min-height: 80px;
+  overflow: hidden;
+}
+
+.db-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.db-server {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+  gap: 10px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.db-test-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.db-test-row .button {
+  flex: none;
+}
+
+.db-test {
+  margin: 0;
+  padding: 3px 0;
+  overflow-wrap: anywhere;
+}
+
+.driver-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+}
+
+.driver-status {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.db-form .driver-status {
+  flex: 1;
+}
+
+.dialog:has(.drivers) {
+  width: min(680px, calc(100vw - 32px));
+}
+
+.drivers ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.driver {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border);
+}
+
+.driver-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.driver-text strong {
+  color: var(--text);
+  font-size: 13px;
+}
+
+.driver-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.driver .driver-state {
+  max-width: 55%;
+}
+
 /* ---------- resizing ---------- */
 
 .resizer {

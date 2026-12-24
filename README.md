@@ -32,6 +32,7 @@ Jira and the wiki have their own window: choose **Window → Open Jira & Wiki**,
 
 - macOS, Node.js (with `npx`), Rust (`cargo`).
 - A Jira and/or Confluence MCP endpoint and a personal token.
+- For the DB panel, a JDK of version 17 or newer.
 
 The app talks to the servers through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote)
 (pinned to `0.17.2`), started with `npx` on demand. The first start downloads it.
@@ -94,7 +95,9 @@ sidebar of the Jira and wiki window.
   create, merge, fetch, pull, push, and check out a pull request. *Commit* takes the
   ticked files as they are on disk; what else is staged stays staged.
 
-The buttons at the top right switch between these three; the active one hides the side.
+- **DB** (right) – databases, see [below](#databases).
+
+The buttons at the top right switch between these four; the active one hides the side.
 
 **Account** in Git chooses who signs in to the server. *Automatic* takes `glab` for
 GitLab, also self-hosted, and GitHub Desktop for GitHub. Carson CLI stores no token of
@@ -140,6 +143,31 @@ Claude Code and Codex take images.
 Terminals start your login shell, so your profile, PATH and aliases apply. Only the
 Carson CLI window can run programs; the other window, which shows text from Jira and
 the wiki, cannot.
+
+### Databases
+
+*Drivers* lists the JDBC drivers for MySQL (also Aurora), MariaDB, PostgreSQL, Oracle and
+SQL Server. *Download* gets one from Maven Central, where its maker publishes it, in a fixed
+version; a file whose SHA-256 is not the expected one is deleted.
+
+`＋` adds a **DB group**: one database, with its kind and a description. In it, add a
+connection for each **environment**, such as dev, staging or production. Click a group to
+fold it; drag groups, or the connections in a group, into another order. A group belongs to
+the project unless *Show in all projects* is ticked.
+
+Click a connection to see its schemas, tables, columns and indexes. Double-click a table for
+its rows, 500 at a time, with *WHERE*, *ORDER BY*, the DDL (MySQL and MariaDB) and an export
+of the page as CSV. `❯_` opens a console: `Cmd+Enter` runs the selection or the statement at
+the cursor.
+
+Databases can only be read for now. One statement that reads is let through at a time, the
+server is asked to refuse changes, and every statement is rolled back.
+
+Passwords are kept in the app's own database, which only your account can read; they are
+**not encrypted**. Each open connection runs its driver in a Java process of its own.
+
+The tests against real servers are left out by default; `src-tauri/tests/database_test.rs`
+says how to run them.
 
 ## First run
 

@@ -9,7 +9,13 @@ use tauri::{
     test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder, mock_context, noop_assets},
     webview::InvokeRequest,
 };
-use work_noti::{commands::cli, repository::Repository, spaces::SpaceKind, terminal::Terminals};
+use work_noti::{
+    commands::{cli, database},
+    database::Databases,
+    repository::Repository,
+    spaces::SpaceKind,
+    terminal::Terminals,
+};
 
 fn call(
     window: &WebviewWindow<MockRuntime>,
@@ -36,6 +42,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let app = mock_builder()
         .manage(Arc::new(Terminals::default()))
         .manage(spaces.clone())
+        .manage(Arc::new(Databases::new(std::env::temp_dir())))
         .invoke_handler(tauri::generate_handler![
             cli::list_spaces,
             cli::add_space,
@@ -71,7 +78,28 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::terminal_drawn,
             cli::terminal_busy,
             cli::close_terminal,
-            cli::paste_image
+            cli::paste_image,
+            database::list_drivers,
+            database::install_driver,
+            database::remove_driver,
+            database::list_databases,
+            database::save_database_group,
+            database::remove_database_group,
+            database::reorder_database_groups,
+            database::save_database_connection,
+            database::remove_database_connection,
+            database::reorder_database_connections,
+            database::test_database_connection,
+            database::disconnect_database,
+            database::list_database_schemas,
+            database::list_database_tables,
+            database::read_database_table,
+            database::list_database_names,
+            database::read_database_rows,
+            database::read_database_ddl,
+            database::run_database_query,
+            database::stop_database_query,
+            database::save_csv
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -147,6 +175,51 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ("terminal_drawn", json!({ "id": 99, "bytes": 1 })),
         ("close_terminal", json!({ "id": 99 })),
         ("paste_image", json!({})),
+        ("list_drivers", json!({})),
+        ("install_driver", json!({ "engine": "mysql" })),
+        ("remove_driver", json!({ "engine": "mysql" })),
+        ("list_databases", json!({ "spaceId": 1 })),
+        (
+            "save_database_group",
+            json!({ "spaceId": 1, "input": { "name": "a", "engine": "mysql", "description": "", "shared": true } }),
+        ),
+        ("remove_database_group", json!({ "id": 1 })),
+        ("reorder_database_groups", json!({ "order": [1] })),
+        (
+            "save_database_connection",
+            json!({ "input": { "group_id": 1, "environment": "dev", "host": "a", "port": 1, "username": "", "database": "", "parameters": "" } }),
+        ),
+        ("remove_database_connection", json!({ "id": 1 })),
+        ("reorder_database_connections", json!({ "order": [1] })),
+        (
+            "test_database_connection",
+            json!({ "input": { "group_id": 1, "environment": "dev", "host": "a", "port": 1, "username": "", "database": "", "parameters": "" } }),
+        ),
+        ("disconnect_database", json!({ "id": 1 })),
+        ("list_database_schemas", json!({ "id": 1 })),
+        ("list_database_tables", json!({ "id": 1, "schema": "a" })),
+        (
+            "read_database_table",
+            json!({ "id": 1, "schema": "a", "table": "b" }),
+        ),
+        ("list_database_names", json!({ "id": 1, "schema": "a" })),
+        (
+            "read_database_rows",
+            json!({ "id": 1, "session": "a", "page": { "schema": "a", "table": "b", "filter": "", "order": "", "page": 0 } }),
+        ),
+        (
+            "read_database_ddl",
+            json!({ "id": 1, "schema": "a", "table": "b" }),
+        ),
+        (
+            "run_database_query",
+            json!({ "id": 1, "session": "a", "schema": "", "sql": "SELECT 1" }),
+        ),
+        (
+            "stop_database_query",
+            json!({ "id": 1, "session": "a", "close": true }),
+        ),
+        ("save_csv", json!({ "name": "a.csv", "text": "" })),
     ];
 
     for (command, arguments) in calls {

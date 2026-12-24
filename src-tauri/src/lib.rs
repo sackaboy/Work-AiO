@@ -5,6 +5,7 @@ pub mod chats;
 pub mod code_search;
 pub mod commands;
 pub mod credentials;
+pub mod database;
 pub mod endpoints;
 pub mod files;
 pub mod git_branches;
@@ -41,6 +42,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     commands::cli::CLI_WINDOW,
+    database::Databases,
     live_sources::LiveSources,
     models::EventKind,
     notify::{ClickAction, Notifier, TauriNotifier, click_action},
@@ -143,7 +145,28 @@ pub fn run() {
             commands::cli::terminal_drawn,
             commands::cli::terminal_busy,
             commands::cli::close_terminal,
-            commands::cli::paste_image
+            commands::cli::paste_image,
+            commands::database::list_drivers,
+            commands::database::install_driver,
+            commands::database::remove_driver,
+            commands::database::list_databases,
+            commands::database::save_database_group,
+            commands::database::remove_database_group,
+            commands::database::reorder_database_groups,
+            commands::database::save_database_connection,
+            commands::database::remove_database_connection,
+            commands::database::reorder_database_connections,
+            commands::database::test_database_connection,
+            commands::database::disconnect_database,
+            commands::database::list_database_schemas,
+            commands::database::list_database_tables,
+            commands::database::read_database_table,
+            commands::database::list_database_names,
+            commands::database::read_database_rows,
+            commands::database::read_database_ddl,
+            commands::database::run_database_query,
+            commands::database::stop_database_query,
+            commands::database::save_csv
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Carson")
@@ -194,6 +217,7 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
     ));
 
     app.manage(repository);
+    app.manage(Arc::new(Databases::new(data_dir)));
     app.manage(notifier);
     app.manage(engine);
     app.manage(live);
