@@ -1094,7 +1094,12 @@ describe("Console", () => {
       click(byId(root, "confirm-ok"));
       await flush();
       expect(runDbQuery.mock.lastCall![2]).toMatchObject({ sql: "DELETE FROM orders", confirmed: true });
-      expect(said()).toContain("9 rows changed");
+      // Agreed to, it is the same entry and no other one.
+      expect(logged()).toEqual([
+        ["", "Connected. Changes wait for Commit."],
+        ["DELETE FROM orders", "Not run."],
+        ["DELETE FROM orders", "9 rows changed · 1 ms · Not committed yet"],
+      ]);
     });
 
     it("says when the changes that waited are gone", async () => {
@@ -1112,6 +1117,7 @@ describe("Console", () => {
       click(byId(root, "db-commit"));
       await flush();
       expect(said()).toBe("the changes that waited for Commit are gone");
+      expect(logged().map(([sql]) => sql)).toEqual(["", "DELETE FROM orders", "DELETE FROM orders", "COMMIT"]);
       expect(byId<HTMLButtonElement>(root, "db-commit").disabled).toBe(true);
     });
   });
@@ -1123,6 +1129,14 @@ describe("Console", () => {
     await flush();
     expect(byId(root, "db-stop").hidden).toBe(true);
     click(byId(root, "db-run"));
+    expect(said()).toBe("Running…");
+    // Pressed once more, nothing else runs, and the log says nothing of it.
+    // ⌘ on a Mac, Ctrl elsewhere.
+    for (const modifier of ["metaKey", "ctrlKey"]) {
+      const init = { key: "Enter", [modifier]: true, bubbles: true, cancelable: true };
+      byId(root, "db-console-pane").querySelector(".cm-content")!.dispatchEvent(new KeyboardEvent("keydown", init));
+    }
+    expect(logged()).toHaveLength(2);
     click(byId(root, "db-stop"));
     expect(api.stopDbQuery).toHaveBeenCalledWith(11, expect.any(String), false);
     fail("Statement cancelled");

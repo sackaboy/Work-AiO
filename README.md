@@ -163,8 +163,8 @@ its rows, 500 at a time, with *WHERE*, *ORDER BY*, the DDL (MySQL and MariaDB) a
 of the page as CSV. `❯_` opens a console: `Cmd+Enter` runs the selection or the statement at
 the cursor.
 
-The bottom of a table lists the statements that ran for it, with their time and what came of
-them, also when they failed. Values that you submit are written out in them.
+The bottom of a table or a console lists the statements that ran in it, with their time and
+what came of them, also when they failed. Values that you submit in a table are written out.
 
 Right-click a table and choose *View details* for its comment, engine and size, and for its
 columns, keys, foreign keys, indexes, checks, triggers and grants. Click one of them for its

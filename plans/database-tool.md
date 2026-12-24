@@ -125,8 +125,9 @@
 - [x] **Xem chi tiết bảng (chỉ xem, không sửa cấu trúc)**
   - [x] Chuột phải vào bảng hoặc view → *View details*: cây columns, keys, foreign keys, indexes, checks, triggers, grants; thuộc tính bên phải; DDL bên dưới
   - [x] Đọc từ `information_schema` (MySQL, MariaDB) và `pg_catalog` (PostgreSQL) trong `database/details.rs`; Oracle và SQL Server chỉ có cột và index
-- [x] **Nhật ký SQL ở cuối tab bảng**
+- [x] **Nhật ký SQL ở cuối tab bảng và tab query**
   - [x] Mỗi lần đọc trang, đọc DDL hoặc Submit là một mục: giờ, câu SQL, kết quả hoặc lỗi; giữ 200 mục gần nhất trong tab
+  - [x] Tab query: mỗi câu đã chạy, kể cả Commit và Rollback; câu phải xác nhận thì không hiện hai lần
 - [ ] **Chặng 3: Redis**
   - [ ] Duyệt key bằng `SCAN` (không dùng `KEYS`), xem giá trị theo kiểu, TTL
   - [ ] Console chạy lệnh Redis, chỉ cho lệnh đọc khi Read-only
