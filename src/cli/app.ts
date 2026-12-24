@@ -12,6 +12,7 @@ import { openImportDialog } from "./importChats";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
+import { reorder } from "./reorder";
 import { createResizer } from "./resize";
 import { openEverywhere, openSymbolList, openTextSearch } from "./search";
 import { firstTarget, renderSpaces, sameTarget } from "./spaces";
@@ -44,6 +45,11 @@ const DOUBLE_TAP_MS = 400;
 const isAgent = (tab: TabView): boolean => !["shell", "file", "history"].includes(tab.tool);
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
+function targetOf(key: string): Target {
+  const slash = key.indexOf("/");
+  return { spaceId: Number(key.slice(0, slash)), project: key.slice(slash + 1) || null };
+}
+
 function findProject(spaces: Space[], target: Target | null): Project | null {
   const space = spaces.find((item) => item.id === target?.spaceId);
   if (!space || !target) return null;
@@ -68,6 +74,10 @@ export function createCliApp(
   let agents: AgentView[] = [];
   /** What Paste in Files copies. */
   let copied: Place | null = null;
+  /** The pinned projects can be dragged. */
+  let arranging = false;
+  /** Something is being dragged; drawing the window again would take it out of the user's hand. */
+  let dragging = false;
 
   // Stays in the page while the list below is drawn again: replacing it would break typing with an input method.
   const search = h("input", {
@@ -106,7 +116,7 @@ export function createCliApp(
   const stage = h("div", { class: "stage" });
   const emptyTop = h("div", { class: "empty-top" });
   // Like the terminals, not drawn again each time: that would lose the place in a long list.
-  const pastChats = createChatHistory(api, openChat, importChats);
+  const pastChats = createChatHistory(api, openChat, importChats, chatMenu);
   const empty = h("div", { class: "empty", testid: "empty" }, emptyTop, pastChats.element);
   const host = h("div");
   const changes = createChangesPanel(
@@ -220,7 +230,22 @@ export function createCliApp(
     );
   }
 
+  /** For a list whose items can be dragged. `moved` gets their new order. */
+  const drag =
+    (axis: "x" | "y", moved: (order: string[]) => void) =>
+    (press: PointerEvent, item: HTMLElement): void =>
+      reorder(press, item, {
+        axis,
+        start: () => (dragging = true),
+        end(order) {
+          dragging = false;
+          if (order) moved(order);
+          render();
+        },
+      });
+
   function renderSidebar(): void {
+    if (dragging) return;
     const focused = focusKey(document.activeElement);
     agents = runningAgents();
     sideTabs.replaceChildren(sideTab("spaces", "Spaces"), sideTab("agents", "Agents", agents.length));
@@ -241,12 +266,19 @@ export function createCliApp(
             pin: (target, pinned) => void pin(target, pinned),
             menu: (target, anchor, point) => openMenu(host, anchor, toolItems(target), point),
             edit: editMenu,
+            arranging,
+            arrange() {
+              arranging = !arranging;
+              renderSidebar();
+            },
+            drag: drag("y", (order) => void orderPins(order.map(targetOf))),
           })),
     );
     if (!document.activeElement || document.activeElement === document.body) findByFocusKey(sidebar, focused)?.focus();
   }
 
   function render(): void {
+    if (dragging) return;
     const focused = focusKey(document.activeElement);
     renderSidebar();
 
@@ -262,6 +294,11 @@ export function createCliApp(
             close: (id) => void closeTab(id),
             add: newTabMenu,
             menu: tabMenu,
+            drag: drag("x", (order) => {
+              // A tab that was opened meanwhile is not among them and stays at the end.
+              const place = new Map(order.map((id, index) => [Number(id), index]));
+              group.tabs.sort((a, b) => (place.get(a.id) ?? order.length) - (place.get(b.id) ?? order.length));
+            }),
           })
         : []),
       h(
@@ -390,10 +427,40 @@ export function createCliApp(
     else openTab(chat.tool, target, chat);
   }
 
+  function refreshChats(): void {
+    void pastChats.refresh();
+    void currentTab()?.pane.refresh?.();
+  }
+
   function importChats(target: Target): void {
-    openImportDialog(host, api, target, () => {
-      void pastChats.refresh();
-      void currentTab()?.pane.refresh?.();
+    openImportDialog(host, api, target, refreshChats);
+  }
+
+  function chatMenu(target: Target, chat: Chat, anchor: HTMLElement, point: { x: number; y: number }): void {
+    // Codex keeps the list of its chats in a database of its own.
+    if (chat.tool !== "claude") return;
+    openMenu(
+      host,
+      anchor,
+      [{ label: "Delete chat…", testid: "chat-delete", run: () => deleteChat(target, chat) }],
+      point,
+    );
+  }
+
+  function deleteChat(target: Target, chat: Chat): void {
+    // Claude Code would write the rest of the chat into a new file.
+    const open = Array.from(groups.values()).some(({ tabs }) => tabs.some((tab) => tab.chat === chat.id));
+    error = open ? `“${chat.title}” is open in a tab. Close the tab to delete the chat.` : null;
+    render();
+    if (open) return;
+    openConfirmDialog(host, {
+      title: "Delete chat?",
+      message: `Move “${chat.title}” to the Trash? If it was imported, the original stays where it is. Make sure that Claude Code does not have this chat open.`,
+      confirmLabel: "Move to Trash",
+      confirm: async () => {
+        await api.deleteChat(target, chat.id);
+        refreshChats();
+      },
     });
   }
 
@@ -401,7 +468,7 @@ export function createCliApp(
     const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.tool === "history");
     if (open) return selectTab(open.id);
     addTab(target, "history", null, () => {
-      const history = createChatHistory(api, openChat, importChats);
+      const history = createChatHistory(api, openChat, importChats, chatMenu);
       const element = h("div", { class: "history-pane" }, history.element);
       return {
         element,
@@ -701,6 +768,21 @@ export function createCliApp(
     await reload();
   }
 
+  async function orderPins(order: Target[]): Promise<void> {
+    // Shown at once, not only when it is saved.
+    order.forEach((target, index) => {
+      const project = findProject(spaces, target);
+      if (project) project.pin_order = index;
+    });
+    try {
+      await api.reorderPins(order);
+    } catch (thrown) {
+      error = errorMessage(thrown);
+      render();
+    }
+    await reload();
+  }
+
   async function add(kind: SpaceKind): Promise<void> {
     try {
       const id = await api.addSpace(kind);
@@ -821,6 +903,19 @@ export function createCliApp(
       event.preventDefault();
       event.stopPropagation();
       searchText();
+    },
+    true,
+  );
+
+  // Escape ends arranging, but it belongs to a terminal or an editor that has the focus, and to a drag.
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.key !== "Escape" || !arranging || dragging || side !== "spaces") return;
+      if (host.hasChildNodes() || stage.contains(document.activeElement)) return;
+      event.preventDefault();
+      arranging = false;
+      renderSidebar();
     },
     true,
   );

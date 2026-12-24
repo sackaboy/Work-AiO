@@ -59,8 +59,9 @@ sidebar of the Jira and wiki window.
 - **Spaces** (left) – `＋` adds one project, or a folder whose git repositories are
   listed by themselves. Hover a space and choose `⋯` to rename it or take it off the
   list; files on disk are never touched. Search finds a project by name, with or
-  without accents. 📌 keeps a project at the top. Right-click a project to open a
-  terminal or an agent in it.
+  without accents. 📌 keeps a project at the top. `⚙` next to *Pinned* lets you drag the
+  pinned projects into another order; press it again, or `Esc`, when you are done.
+  Right-click a project to open a terminal or an agent in it.
 - **Agents** (left, next to Spaces) – every agent that is still running, in all
   projects, split into *Working* and *Idle*. Click one to go to it, or `×` to close it.
   An agent counts as working while it prints by itself.
@@ -68,7 +69,7 @@ sidebar of the Jira and wiki window.
   by itself. `＋` opens a terminal, or Claude
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
-  closes.
+  closes. Drag a tab to move it; `Esc` puts it back.
   Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
   files without asking. *Claude Code (asks first)* starts it with its permission prompts;
   choose that for a project you do not trust.
@@ -78,6 +79,7 @@ sidebar of the Jira and wiki window.
   it in a new tab, where Claude Code again does not ask before it acts. Chats started by
   scripts and archived Codex chats are left out. *Import chats…* copies chats with Claude
   Code from other projects on this computer into this one; the originals stay as they are.
+  Right-click a chat with Claude Code to move it to the Trash, such as one imported by mistake.
 - **Files** (right) – every file of the project, hidden ones included. Folders that hold
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an

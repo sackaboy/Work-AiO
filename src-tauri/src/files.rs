@@ -216,8 +216,11 @@ pub fn rename_entry(directory: &Path, path: &str, name: &str) -> Result<String, 
 
 /// Moves a file or a folder to the Trash and returns where it is there.
 pub fn trash_entry(directory: &Path, path: &str) -> Result<PathBuf, String> {
-    let place = path_text(&locate_entry(directory, path)?)?;
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&place));
+    move_to_trash(&locate_entry(directory, path)?)
+}
+
+pub(crate) fn move_to_trash(place: &Path) -> Result<PathBuf, String> {
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&path_text(place)?));
     let mut trashed = None;
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url, Some(&mut trashed))

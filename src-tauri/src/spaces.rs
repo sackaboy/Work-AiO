@@ -31,8 +31,9 @@ pub struct Space {
     pub name: String,
     pub path: PathBuf,
     pub kind: SpaceKind,
-    /// Pinned repositories of a folder; an empty name is the space itself.
-    pub pinned: Vec<String>,
+    /// Pinned repositories of a folder, each with its place among all pins. An
+    /// empty name is the space itself.
+    pub pinned: Vec<(String, i64)>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -43,6 +44,9 @@ pub struct ProjectView {
     pub branch: Option<String>,
     /// Kept at the top of the list.
     pub pinned: bool,
+    /// Pinned projects are listed from the lowest to the highest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pin_order: Option<i64>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -72,7 +76,8 @@ impl Space {
                 } else {
                     current_branch(&self.path)
                 },
-                pinned: self.is_pinned(""),
+                pinned: self.pin_order("").is_some(),
+                pin_order: self.pin_order(""),
             },
             projects: if is_folder {
                 repositories_in(&self.path)
@@ -82,7 +87,8 @@ impl Space {
                         ProjectView {
                             path: display_path(&path),
                             branch: current_branch(&path),
-                            pinned: self.is_pinned(&name),
+                            pinned: self.pin_order(&name).is_some(),
+                            pin_order: self.pin_order(&name),
                             name,
                         }
                     })
@@ -93,8 +99,11 @@ impl Space {
         }
     }
 
-    fn is_pinned(&self, project: &str) -> bool {
-        self.pinned.iter().any(|name| name == project)
+    fn pin_order(&self, project: &str) -> Option<i64> {
+        self.pinned
+            .iter()
+            .find(|(name, _)| name == project)
+            .map(|(_, order)| *order)
     }
 
     /// Where a terminal opens. `project` must be one of the listed repositories,
@@ -170,7 +179,8 @@ pub(crate) fn display_path(path: &Path) -> String {
 }
 
 const SELECT_SPACE: &str = "SELECT id, name, path, kind,
-    (SELECT json_group_array(project) FROM pinned_projects WHERE space_id = spaces.id)
+    (SELECT json_group_array(json_array(project, position))
+     FROM pinned_projects WHERE space_id = spaces.id)
     FROM spaces";
 
 fn read_space(row: &Row<'_>) -> rusqlite::Result<Space> {
@@ -243,10 +253,11 @@ impl Repository {
             .map_err(|error| error.to_string())
     }
 
-    /// `project` names a repository inside a folder space.
+    /// `project` names a repository inside a folder space. A new pin comes last.
     pub fn pin_project(&self, id: i64, project: Option<&str>, pinned: bool) -> Result<(), String> {
         let statement = if pinned {
-            "INSERT OR IGNORE INTO pinned_projects (space_id, project) VALUES (?1, ?2)"
+            "INSERT OR IGNORE INTO pinned_projects (space_id, project, position)
+             SELECT ?1, ?2, COALESCE(MAX(position) + 1, 0) FROM pinned_projects"
         } else {
             "DELETE FROM pinned_projects WHERE space_id = ?1 AND project = ?2"
         };
@@ -254,6 +265,23 @@ impl Repository {
             .execute(statement, params![id, project.unwrap_or_default()])
             .map(|_| ())
             .map_err(|error| error.to_string())
+    }
+
+    /// `order` names the pinned projects from the first to the last.
+    pub fn reorder_pins(&self, order: &[(i64, Option<String>)]) -> Result<(), String> {
+        let mut connection = self.lock()?;
+        let transaction = connection
+            .transaction()
+            .map_err(|error| error.to_string())?;
+        for (position, (id, project)) in (0_i64..).zip(order) {
+            transaction
+                .execute(
+                    "UPDATE pinned_projects SET position = ?1 WHERE space_id = ?2 AND project = ?3",
+                    params![position, id, project.as_deref().unwrap_or_default()],
+                )
+                .map_err(|error| error.to_string())?;
+        }
+        transaction.commit().map_err(|error| error.to_string())
     }
 
     /// Only takes it off the list; nothing on disk changes.

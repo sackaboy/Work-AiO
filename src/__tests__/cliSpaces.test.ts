@@ -255,6 +255,80 @@ describe("Spaces", () => {
       await start(spaces);
       expect(byId(root, "project-name").textContent).toBe("three");
     });
+
+    describe("order", () => {
+      const pinned = (space: Space, pin_order: number): Space => ({ ...space, pinned: true, pin_order });
+      const list = () => {
+        const group = folder(2, "GitHub", "api", "web");
+        Object.assign(group.projects[1], { pinned: true, pin_order: 0 });
+        return [pinned(project(1, "one"), 1), group, pinned(project(3, "three"), 2)];
+      };
+      const rows = () => Array.from(byId(root, "pinned").children) as HTMLElement[];
+      /** Rows are 32 pixels high; drags the first one down to `clientY`. */
+      function dragFirst(clientY: number): void {
+        rows().forEach((row, index) => {
+          row.getBoundingClientRect = () => ({ top: index * 32, bottom: index * 32 + 32 }) as DOMRect;
+        });
+        const send = (target: EventTarget, type: string, y: number, buttons = 1) =>
+          target.dispatchEvent(new MouseEvent(type, { clientY: y, buttons, bubbles: true }));
+        send(rows()[0].querySelector("button")!, "pointerdown", 16);
+        send(document, "pointermove", clientY);
+        send(document, "pointerup", clientY, 0);
+      }
+      const slid = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+      it("is the one that was saved, and its first project is chosen", async () => {
+        await start(list());
+        expect(names(byId(root, "pinned"))).toEqual(["web", "one", "three"]);
+        expect(byId(root, "project-name").textContent).toBe("web");
+      });
+
+      it("changes by dragging, but only after ⚙ is pressed", async () => {
+        const spaces = list();
+        const reorderPins = vi.fn<CliApi["reorderPins"]>(async (order) => {
+          order.forEach((target, index) => {
+            const space = spaces.find((item) => item.id === target.spaceId)!;
+            (space.projects.find((item) => item.name === target.project) ?? space).pin_order = index;
+          });
+        });
+        await start(spaces, { reorderPins });
+        dragFirst(50);
+        await slid();
+        expect(reorderPins).not.toHaveBeenCalled();
+
+        click(byId(root, "arrange-pins"));
+        expect(byId(root, "arrange-pins").getAttribute("aria-pressed")).toBe("true");
+        dragFirst(50);
+        await slid();
+
+        expect(reorderPins.mock.calls).toEqual([
+          [[{ spaceId: 1, project: null }, { spaceId: 2, project: "web" }, { spaceId: 3, project: null }]],
+        ]);
+        expect(names(byId(root, "pinned"))).toEqual(["one", "web", "three"]);
+      });
+
+      it("goes back and says why when it could not be saved", async () => {
+        await start(list(), { reorderPins: () => Promise.reject("disk full") });
+        click(byId(root, "arrange-pins"));
+        dragFirst(50);
+        await slid();
+        expect(names(byId(root, "pinned"))).toEqual(["web", "one", "three"]);
+        expect(byId(root, "notice").textContent).toBe("disk full");
+      });
+
+      it("stops arranging with ⚙ or Escape, and is not offered in a search", async () => {
+        await start(list());
+        const arranging = () => maybe(root, "arrange-pins")?.getAttribute("aria-pressed");
+        click(byId(root, "arrange-pins"));
+        click(byId(root, "arrange-pins"));
+        expect(arranging()).toBe("false");
+        click(byId(root, "arrange-pins"));
+        document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        expect(arranging()).toBe("false");
+        type(byId<HTMLInputElement>(root, "space-search"), "one");
+        expect(maybe(root, "arrange-pins")).toBeNull();
+      });
+    });
   });
 
   describe("resizing", () => {

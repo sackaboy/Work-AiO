@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliApi, Space, Tool } from "../cli/api";
 import { createCliApp } from "../cli/app";
@@ -183,6 +183,100 @@ describe("Tabs", () => {
     expect(all(root, "tab")[1]).toBe(tab);
     expect(titles()[0]).toBe("Terminal");
     expect(cleanTitle("✳ ")).toBeNull();
+  });
+
+  describe("dragging", () => {
+    const boxes = () => Array.from(root.querySelectorAll<HTMLElement>(".tab"));
+    /** Tabs of 100 pixels with a gap of 2, as the page has no layout here. */
+    function layOut(): void {
+      boxes().forEach((box, index) => {
+        box.getBoundingClientRect = () => ({ left: index * 102, right: index * 102 + 100 }) as DOMRect;
+      });
+    }
+    const point = (type: string, clientX: number, buttons = 1): void => {
+      document.dispatchEvent(new MouseEvent(type, { clientX, buttons, bubbles: true }));
+    };
+    const press = (index: number): void => {
+      layOut();
+      all(root, "tab")[index].dispatchEvent(new MouseEvent("pointerdown", { clientX: index * 102 + 50, buttons: 1, bubbles: true }));
+    };
+    const settled = () => vi.advanceTimersByTime(500);
+
+    async function three() {
+      const started = await start();
+      open("claude");
+      open("codex");
+      vi.useFakeTimers();
+      return started;
+    }
+    afterEach(() => vi.useRealTimers());
+
+    it("slides the others aside and puts the tab where it is dropped", async () => {
+      const { panes, shown } = await three();
+
+      press(0);
+      point("pointermove", 170);
+      expect(boxes().map((box) => box.style.transform)).toEqual(["translateX(120px)", "translateX(-102px)", ""]);
+      point("pointermove", 9999);
+      expect(boxes()[0].style.transform).toBe("translateX(204px)");
+      point("pointerup", 9999, 0);
+      settled();
+
+      expect(titles()).toEqual(["Claude Code", "Codex", "Terminal"]);
+      expect(boxes().map((box) => box.style.transform)).toEqual(["", "", ""]);
+      // The one on screen stays, and nothing was started again.
+      expect(shown()).toEqual([panes[2]]);
+      expect(panes).toHaveLength(3);
+
+      press(2);
+      point("pointermove", 160);
+      point("pointerup", 160, 0);
+      settled();
+      expect(titles()).toEqual(["Claude Code", "Terminal", "Codex"]);
+    });
+
+    it("leaves a click a click", async () => {
+      const { panes, shown } = await three();
+      press(0);
+      point("pointermove", 52);
+      point("pointerup", 52, 0);
+      click(all(root, "tab")[0]);
+      expect(shown()).toEqual([panes[0]]);
+      expect(titles()).toEqual(["Terminal", "Claude Code", "Codex"]);
+    });
+
+    it("goes back with Escape", async () => {
+      await three();
+      press(0);
+      point("pointermove", 250);
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      settled();
+      point("pointerup", 250, 0);
+      expect(titles()).toEqual(["Terminal", "Claude Code", "Codex"]);
+      expect(boxes()[0].style.transform).toBe("");
+    });
+
+    it("goes on when a title changes meanwhile", async () => {
+      const { panes } = await three();
+      press(0);
+      point("pointermove", 170);
+      const dragged = boxes()[0];
+      panes[1].setTitle("✳ Sửa lỗi");
+      expect(boxes()[0]).toBe(dragged);
+      point("pointerup", 170, 0);
+      settled();
+      expect(titles()).toEqual(["Sửa lỗi", "Terminal", "Codex"]);
+    });
+
+    it("ends when the button was let go unseen", async () => {
+      await three();
+      press(0);
+      point("pointermove", 170);
+      point("pointermove", 180, 0);
+      settled();
+      open("shell");
+      expect(titles()).toHaveLength(4);
+    });
   });
 
   describe("Cmd+W", () => {

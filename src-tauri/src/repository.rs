@@ -77,6 +77,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .pragma_update(None, "user_version", 7)
             .map_err(db_error)?;
     }
+    if version < 8 {
+        connection
+            .execute_batch(include_str!("../migrations/008_pin_order.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 8)
+            .map_err(db_error)?;
+    }
     Ok(())
 }
 

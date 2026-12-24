@@ -285,6 +285,51 @@ input {
   filter: none;
 }
 
+.pinned-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 6px;
+}
+
+.pinned-heading .icon-button.active {
+  background: var(--raised);
+  color: var(--accent);
+}
+
+.grip {
+  flex: none;
+  color: var(--muted);
+  cursor: grab;
+}
+
+/* ---------- dragging into another order ---------- */
+
+/* The same time as in reorder.ts. */
+.reordering > * {
+  transition: transform 160ms ease;
+}
+
+.reordering > .dragged {
+  position: relative;
+  z-index: 1;
+}
+
+.reordering > .dragged:not(.dropped) {
+  transition: none;
+}
+
+.tab.dragged:not(.active),
+.dragged .space-link {
+  background: var(--raised);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reordering > * {
+    transition: none;
+  }
+}
+
 /* ---------- resizing ---------- */
 
 .resizer {

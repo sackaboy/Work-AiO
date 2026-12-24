@@ -11,11 +11,12 @@ export interface ChatHistory {
   refresh(): Promise<void>;
 }
 
-/** The past chats of a project. `open` goes on with one of them, and `add` brings in others. */
+/** The past chats of a project. `open` goes on with one of them, `add` brings in others, and `menu` is a right click. */
 export function createChatHistory(
   api: CliApi,
   open: (target: Target, chat: Chat) => void,
   add: (target: Target) => void,
+  menu: (target: Target, chat: Chat, anchor: HTMLElement, point: { x: number; y: number }) => void,
 ): ChatHistory {
   const note = h("p", { class: "space-note", role: "status", testid: "chats-note" });
   const list = h("ul");
@@ -77,7 +78,13 @@ export function createChatHistory(
             testid: "chat",
             data: { id: chat.id },
             title: `${chat.title}\n${TOOLS[chat.tool].label} · ${formatDateTime(chat.updated)}`,
-            on: { click: () => open(asked, chat) },
+            on: {
+              click: () => open(asked, chat),
+              contextmenu: (event) => {
+                event.preventDefault();
+                menu(asked, chat, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });
+              },
+            },
           },
           toolIcon(chat.tool),
           h("span", { class: "chat-title", text: chat.title }),

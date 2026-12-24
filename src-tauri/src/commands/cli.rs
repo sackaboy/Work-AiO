@@ -110,6 +110,17 @@ pub fn pin_project<R: Runtime>(
     repository.pin_project(space_id, project.as_deref(), pinned)
 }
 
+/// Gets the space and the project of each pin, from the first to the last.
+#[tauri::command]
+pub fn reorder_pins<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    order: Vec<(i64, Option<String>)>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.reorder_pins(&order)
+}
+
 #[tauri::command(async)]
 pub fn list_changes<R: Runtime>(
     window: WebviewWindow<R>,
@@ -419,6 +430,20 @@ pub fn import_chats<R: Runtime>(
             Some((id, error))
         })
         .collect())
+}
+
+/// Moves a chat with Claude Code to the Trash, where the user can get it back.
+#[tauri::command(async)]
+pub fn delete_chat<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    id: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    chats::delete(&home()?, &directory, &id).map(drop)
 }
 
 /// `project` names a repository inside a folder space, and `chat` an earlier chat to go on with.

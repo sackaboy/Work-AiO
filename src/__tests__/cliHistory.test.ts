@@ -155,6 +155,59 @@ describe("AI Chat History", () => {
   });
 });
 
+describe("Delete a chat", () => {
+  const rightClick = (index: number) =>
+    all(shown(), "chat")[index].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+
+  it("moves it to the Trash after asking, and takes it off the list", async () => {
+    let found = chats;
+    const deleteChat = vi.fn<CliApi["deleteChat"]>(async () => {
+      found = chats.slice(1);
+    });
+    await start(async () => ({ chats: found, problem: null }), { deleteChat });
+
+    rightClick(0);
+    click(byId(root, "chat-delete"));
+    expect(byId(root, "confirm-message").textContent).toContain("Move “Sửa lỗi” to the Trash?");
+    expect(deleteChat).not.toHaveBeenCalled();
+    click(byId(root, "confirm-ok"));
+    await flush();
+
+    expect(deleteChat.mock.calls).toEqual([[{ spaceId: 1, project: null }, "a"]]);
+    expect(maybe(root, "dialog")).toBeNull();
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("is not offered for Codex, which keeps its own list", async () => {
+    await start(async () => ({ chats, problem: null }));
+    rightClick(1);
+    expect(maybe(root, "menu")).toBeNull();
+  });
+
+  it("refuses while the chat is open in a tab", async () => {
+    const deleteChat = vi.fn<CliApi["deleteChat"]>(async () => {});
+    await start(async () => ({ chats, problem: null }), { deleteChat });
+    click(all(shown(), "chat")[0]);
+    openHistory();
+    await flush();
+
+    rightClick(0);
+    click(byId(root, "chat-delete"));
+
+    expect(maybe(root, "dialog")).toBeNull();
+    expect(byId(root, "notice").textContent).toBe("“Sửa lỗi” is open in a tab. Close the tab to delete the chat.");
+  });
+
+  it("says why it could not be deleted", async () => {
+    await start(async () => ({ chats, problem: null }), { deleteChat: () => Promise.reject("this chat no longer exists") });
+    rightClick(0);
+    click(byId(root, "chat-delete"));
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(byId(root, "dialog-error").textContent).toBe("this chat no longer exists");
+  });
+});
+
 describe("Import chats", () => {
   const others = [chat("x", "claude", "Dự án khác"), chat("y", "claude", "Viết tài liệu"), chat("z", "claude", "Sửa API")];
   const boxes = () => all<HTMLInputElement>(root, "import-chat").filter((box) => !box.closest("[hidden]"));

@@ -9,6 +9,8 @@ export interface Project {
   branch: string | null;
   /** Kept at the top of the list. */
   pinned: boolean;
+  /** Pinned projects are listed from the lowest to the highest. */
+  pin_order?: number;
 }
 
 export interface Space extends Project {
@@ -224,6 +226,8 @@ export interface CliApi {
   renameSpace(id: number, name: string): Promise<void>;
   removeSpace(id: number): Promise<void>;
   pinProject(target: Target, pinned: boolean): Promise<void>;
+  /** Gets the pinned projects from the first to the last. */
+  reorderPins(order: Target[]): Promise<void>;
 
   listChanges(target: Target): Promise<Changes>;
   /** Difference between the last commit and the file on disk. */
@@ -265,6 +269,8 @@ export interface CliApi {
   listOtherChats(target: Target): Promise<Chat[]>;
   /** Copies those chats into the project. Resolves to the ids that failed, and why. */
   importChats(target: Target, ids: string[]): Promise<Array<[id: string, reason: string]>>;
+  /** Moves a chat with Claude Code to the Trash. */
+  deleteChat(target: Target, id: string): Promise<void>;
   /** `chat` is the id of an earlier chat to go on with. */
   openTerminal(
     target: Target,
@@ -290,6 +296,7 @@ export const tauriCliApi: CliApi = {
   renameSpace: (id, name) => invoke("rename_space", { id, name }),
   removeSpace: (id) => invoke("remove_space", { id }),
   pinProject: ({ spaceId, project }, pinned) => invoke("pin_project", { spaceId, project, pinned }),
+  reorderPins: (order) => invoke("reorder_pins", { order: order.map(({ spaceId, project }) => [spaceId, project]) }),
 
   listChanges: ({ spaceId, project }) => invoke("list_changes", { spaceId, project }),
   readDiff: ({ spaceId, project }, path, status) => invoke("read_diff", { spaceId, project, path, status }),
@@ -317,6 +324,7 @@ export const tauriCliApi: CliApi = {
   listChats: ({ spaceId, project }) => invoke("list_chats", { spaceId, project }),
   listOtherChats: ({ spaceId, project }) => invoke("list_other_chats", { spaceId, project }),
   importChats: ({ spaceId, project }, ids) => invoke("import_chats", { spaceId, project, ids }),
+  deleteChat: ({ spaceId, project }, id) => invoke("delete_chat", { spaceId, project, id }),
   openTerminal: ({ spaceId, project }, tool, { rows, cols }, events, chat) => {
     const onEvent = new Channel<ArrayBuffer | { exit: number }>((message) => {
       if (message instanceof ArrayBuffer) events.output(new Uint8Array(message));

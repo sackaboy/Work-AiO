@@ -15,6 +15,12 @@ export interface SpacesProps {
   /** Right click on a project. */
   menu(target: Target, anchor: HTMLElement, point: { x: number; y: number }): void;
   edit(space: Space, anchor: HTMLElement): void;
+  /** The pinned projects can be dragged. */
+  arranging: boolean;
+  /** Starts or ends arranging. */
+  arrange(): void;
+  /** The mouse button went down on a pinned project that can be dragged. */
+  drag(press: PointerEvent, item: HTMLElement): void;
 }
 
 /** A project in the list, with what its row needs. */
@@ -45,10 +51,15 @@ function entriesOf(space: Space, index: number): Entry[] {
   }));
 }
 
+const pinnedOf = (entries: Entry[]): Entry[] =>
+  entries
+    .filter(({ project }) => project.pinned)
+    .sort((a, b) => (a.project.pin_order ?? 0) - (b.project.pin_order ?? 0));
+
 /** The project at the top of the list. */
 export function firstTarget(spaces: Space[]): Target | null {
   const entries = spaces.filter((space) => !space.missing).flatMap(entriesOf);
-  return (entries.find((entry) => entry.project.pinned) ?? entries[0])?.target ?? null;
+  return (pinnedOf(entries)[0] ?? entries[0])?.target ?? null;
 }
 
 function editButton(props: SpacesProps, space: Space): HTMLElement {
@@ -63,14 +74,16 @@ function editButton(props: SpacesProps, space: Space): HTMLElement {
   });
 }
 
-function projectRow(props: SpacesProps, { space, project, target, color }: Entry): HTMLElement {
+function projectRow(props: SpacesProps, { space, project, target, color }: Entry, movable = false): HTMLElement {
   const active = sameTarget(props.selected, target);
   const id = `${target.spaceId}/${target.project ?? ""}`;
   return h(
     "li",
     {
       class: "space-row",
+      data: { id },
       on: {
+        pointerdown: (event) => movable && props.drag(event, event.currentTarget as HTMLElement),
         contextmenu: (event) => {
           event.preventDefault();
           if (!space.missing) props.menu(target, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });
@@ -89,6 +102,7 @@ function projectRow(props: SpacesProps, { space, project, target, color }: Entry
         disabled: space.missing,
         on: { click: () => props.select(target) },
       },
+      movable ? h("span", { class: "grip", "aria-hidden": "true", text: "⠿" }) : null,
       h("span", { class: "space-color", style: `background: ${color}` }),
       h("span", { class: "space-name", text: project.name }),
       h("span", { class: "space-branch", text: space.missing ? "Not found" : (project.branch ?? "") }),
@@ -141,7 +155,9 @@ export function renderSpaces(props: SpacesProps): HTMLElement[] {
   // A folder whose own name matches brings all of its projects.
   const listed = (entry: Entry): boolean => matches(entry.project.name) || matches(entry.space.name);
 
-  const pinned = props.spaces.flatMap(entriesOf).filter((entry) => entry.project.pinned && listed(entry));
+  const pinned = pinnedOf(props.spaces.flatMap(entriesOf)).filter(listed);
+  // A search may leave some out, and their place would be unclear.
+  const arranging = props.arranging && !wanted;
   const rows = props.spaces.map((space, index) => {
     const entries = entriesOf(space, index).filter((entry) => !entry.project.pinned && listed(entry));
     if (space.kind === "project") return entries.length ? projectRow(props, entries[0]) : null;
@@ -166,8 +182,24 @@ export function renderSpaces(props: SpacesProps): HTMLElement[] {
   const result: HTMLElement[] = [];
   if (pinned.length) {
     result.push(
-      h("h2", { class: "list-heading", text: "Pinned" }),
-      h("ul", { testid: "pinned" }, ...pinned.map((entry) => projectRow(props, entry))),
+      h(
+        "div",
+        { class: "pinned-heading" },
+        h("h2", { class: "list-heading", text: "Pinned" }),
+        wanted
+          ? null
+          : h("button", {
+              type: "button",
+              class: `icon-button${arranging ? " active" : ""}`,
+              testid: "arrange-pins",
+              "aria-pressed": String(arranging),
+              "aria-label": "Arrange pinned projects",
+              title: arranging ? "Done" : "Drag to arrange",
+              text: "⚙",
+              on: { click: () => props.arrange() },
+            }),
+      ),
+      h("ul", { testid: "pinned" }, ...pinned.map((entry) => projectRow(props, entry, arranging))),
     );
     if (rows.some(Boolean)) result.push(h("h2", { class: "list-heading", text: "All projects" }));
   }

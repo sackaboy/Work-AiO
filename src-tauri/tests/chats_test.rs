@@ -322,6 +322,37 @@ fn imports_only_chats_from_elsewhere_and_leaves_nothing_half_done() {
 }
 
 #[test]
+fn deletes_a_chat_of_the_project_and_what_belongs_to_it() {
+    let home = Home::new("delete");
+    let other = home.0.join("project-two");
+    home.claude(1, 5, &[said(&other, "original")]);
+    home.claude(2, 9, &[said(&home.project(), "stays")]);
+    chats::import(&home.0, &home.project(), &id(1)).unwrap();
+    let copy = home.list().chats.remove(0);
+    let real = home.project().canonicalize().unwrap();
+    let name = real.to_str().unwrap().replace(['/', '.', '_'], "-");
+    let folder = home.0.join(".claude/projects").join(name);
+    fs::create_dir(folder.join(&copy.id)).unwrap();
+    fs::write(folder.join(&copy.id).join("result.txt"), "long").unwrap();
+
+    let delete = |id: &str| chats::delete(&home.0, &home.project(), id);
+    // The original belongs to another project.
+    for wrong in [&id(1), &id(9), "../any-name/x", ""] {
+        assert_eq!(delete(wrong).unwrap_err(), "this chat no longer exists");
+    }
+    let trashed = delete(&copy.id).unwrap();
+
+    assert_eq!(home.titles(), ["stays"]);
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    let others = chats::list_others(&home.0, &home.project()).unwrap();
+    assert_eq!(others[0].title, "original");
+    assert!(trashed[0].is_file());
+    assert!(trashed[1].join("result.txt").is_file());
+    fs::remove_file(&trashed[0]).unwrap();
+    fs::remove_dir_all(&trashed[1]).unwrap();
+}
+
+#[test]
 fn an_id_is_a_uuid() {
     assert!(is_id("01a27775-fbbc-7153-b266-5ac8346c2743"));
     for wrong in [

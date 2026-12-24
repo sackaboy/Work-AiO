@@ -158,6 +158,72 @@ fn pins_belong_to_their_space_and_go_with_it() {
     assert!(repository.space(again).unwrap().pinned.is_empty());
 }
 
+#[test]
+fn pins_keep_the_order_the_user_gave_them() {
+    let folder = TestFolder::new("pin-order");
+    for name in ["a", "b", "c"] {
+        folder.repository(name, "ref: refs/heads/main\n");
+    }
+    let database = folder.0.join("db");
+    let open = || Repository::new(rusqlite::Connection::open(&database).unwrap()).unwrap();
+    let repository = open();
+    let group = repository.add_space(&folder.0, SpaceKind::Folder).unwrap();
+    let project = repository
+        .add_space(&folder.0.join("a"), SpaceKind::Project)
+        .unwrap();
+    let order = |repository: &Repository| {
+        let mut pins: Vec<_> = repository
+            .list_spaces()
+            .unwrap()
+            .iter()
+            .map(|space| space.view())
+            .flat_map(|space| space.projects.into_iter().chain([space.project]))
+            .filter_map(|item| Some((item.pin_order?, item.name)))
+            .collect();
+        pins.sort();
+        pins.into_iter().map(|(_, name)| name).collect::<Vec<_>>()
+    };
+    repository.rename_space(project, "alone").unwrap();
+    for name in ["c", "a"] {
+        repository.pin_project(group, Some(name), true).unwrap();
+    }
+    repository.pin_project(project, None, true).unwrap();
+    // Pinned again, it stays where it is.
+    repository.pin_project(group, Some("c"), true).unwrap();
+    assert_eq!(order(&repository), ["c", "a", "alone"]);
+
+    let pin = |id, name: &str| (id, Some(name.to_owned()));
+    repository
+        .reorder_pins(&[(project, None), pin(group, "a"), pin(group, "c")])
+        .unwrap();
+    assert_eq!(order(&open()), ["alone", "a", "c"]);
+    // Naming a project that is not pinned does not pin it.
+    repository.reorder_pins(&[pin(group, "b")]).unwrap();
+    repository.pin_project(group, Some("b"), true).unwrap();
+    assert_eq!(order(&open()), ["alone", "a", "c", "b"]);
+}
+
+#[test]
+fn pins_from_before_they_had_an_order_stay_as_they_were_shown() {
+    let connection = rusqlite::Connection::open_in_memory().unwrap();
+    for script in [
+        include_str!("../migrations/005_spaces.sql"),
+        include_str!("../migrations/007_pins.sql"),
+        "INSERT INTO spaces VALUES (1, 'g', '/g', 'folder'), (2, 'p', '/p', 'project');
+         INSERT INTO pinned_projects VALUES (2, ''), (1, 'b'), (1, 'C'), (1, 'a');
+         PRAGMA user_version = 7;",
+    ] {
+        connection.execute_batch(script).unwrap();
+    }
+
+    let spaces = Repository::new(connection).unwrap().list_spaces().unwrap();
+
+    let mut pins: Vec<_> = spaces.iter().flat_map(|space| &space.pinned).collect();
+    pins.sort_by_key(|(_, order)| *order);
+    let names: Vec<_> = pins.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "C", ""]);
+}
+
 /// Checked against git itself, including a worktree, where `.git` is a file.
 #[test]
 fn branch_matches_git() {

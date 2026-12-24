@@ -28,6 +28,8 @@ export interface TabsProps {
   close(id: number): void;
   add(anchor: HTMLElement): void;
   menu(id: number, anchor: HTMLElement, point: { x: number; y: number }): void;
+  /** The mouse button went down on a tab, which may be the start of a drag. */
+  drag(press: PointerEvent, item: HTMLElement): void;
 }
 
 export const tabTitle = (tab: TabView): string => tab.title ?? TOOLS[tab.tool].label;
@@ -58,7 +60,9 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
           {
             class: `tab${active ? " active" : ""}`,
             role: "presentation",
+            data: { id: tab.id },
             on: {
+              pointerdown: (event) => props.drag(event, event.currentTarget as HTMLElement),
               contextmenu: (event) => {
                 event.preventDefault();
                 props.menu(tab.id, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });

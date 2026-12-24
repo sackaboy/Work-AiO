@@ -1,5 +1,6 @@
 //! Past chats of Claude Code and Codex, read from what they keep in the home folder.
-//! Those chats are never changed; importing one adds a copy.
+//! Those chats are never changed; importing one adds a copy. The user can move one
+//! to the Trash.
 
 use std::{
     fs::{File, OpenOptions},
@@ -16,7 +17,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::{spaces::display_path, tools::Tool};
+use crate::{files::move_to_trash, spaces::display_path, tools::Tool};
 
 /// How much of a chat is read at each end. Chats grow to many megabytes, but the
 /// folder is at the start, and Claude Code writes the title again near the end.
@@ -83,16 +84,38 @@ pub fn list_others(home: &Path, directory: &Path) -> Result<Vec<Chat>, String> {
 
 /// Copies a chat of `list_others`, so that `directory` has one of its own to go on with.
 pub fn import(home: &Path, directory: &Path, id: &str) -> Result<(), String> {
+    let (source, chat) = find_claude(home, id, |cwd| folder_outside(cwd, directory))?;
+    copy_chat(home, directory, &source, &chat).map_err(|error| error.to_string())
+}
+
+/// Moves a chat with Claude Code that `list` shows for this directory to the Trash,
+/// and returns what is there now.
+pub fn delete(home: &Path, directory: &Path, id: &str) -> Result<Vec<PathBuf>, String> {
+    let (file, _) = find_claude(home, id, |cwd| folder_in(cwd, directory))?;
+    let mut trashed = vec![move_to_trash(&file)?];
+    // Claude Code keeps long results next to a chat, in a folder with its name.
+    let results = file.with_extension("");
+    if results.is_dir() {
+        trashed.push(move_to_trash(&results)?);
+    }
+    Ok(trashed)
+}
+
+/// `accept` is the one of `claude_chats`.
+fn find_claude(
+    home: &Path,
+    id: &str,
+    accept: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<(PathBuf, Chat), String> {
     let name = format!("{id}.jsonl");
-    let (source, chat) = claude_files(home)?
+    claude_files(home)?
         .into_iter()
         .filter(|path| path.ends_with(&name))
         .find_map(|path| {
-            let chat = claude_chat(&path, &|cwd| folder_outside(cwd, directory))?;
+            let chat = claude_chat(&path, &accept)?;
             Some((path, chat))
         })
-        .ok_or("this chat no longer exists")?;
-    copy_chat(home, directory, &source, &chat).map_err(|error| error.to_string())
+        .ok_or_else(|| "this chat no longer exists".to_owned())
 }
 
 fn copy_chat(home: &Path, directory: &Path, source: &Path, chat: &Chat) -> io::Result<()> {
