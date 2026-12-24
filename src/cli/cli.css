@@ -840,6 +840,11 @@ input {
   white-space: nowrap;
 }
 
+.tab-pin {
+  flex: none;
+  font-size: 10px;
+}
+
 .tab:not(.active) .tool-icon {
   opacity: 0.6;
 }

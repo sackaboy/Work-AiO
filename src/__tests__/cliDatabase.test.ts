@@ -395,6 +395,134 @@ describe("Rows of a table", () => {
   });
 });
 
+describe("A pinned tab", () => {
+  const other: Space = { ...space, id: 2, name: "two", path: "~/two" };
+  const titles = () => all(root, "tab").map((tab) => tab.querySelector(".tab-title")!.textContent);
+  const onScreen = () => all(root, "tab").find((tab) => tab.getAttribute("aria-selected") === "true")?.querySelector(".tab-title")!.textContent;
+  const menuOn = (title: string, item: string): void => {
+    rightClick(all(root, "tab").find((tab) => tab.querySelector(".tab-title")!.textContent === title)!);
+    click(byId(root, item));
+  };
+  const project = (index: number) => click(all(root, "project")[index]);
+  const terminal = () => {
+    click(byId(root, "add-tab"));
+    click(byId(root, "new-shell"));
+  };
+
+  /** A terminal and a console in the first project, a terminal in the second; the console is pinned. */
+  async function pinConsole(overrides: Partial<CliApi> = {}) {
+    const started = await start(two(), { listSpaces: async () => [space, other], ...overrides });
+    project(1);
+    terminal();
+    project(0);
+    terminal();
+    await flush();
+    click(all(root, "db-open-console")[0]);
+    await flush();
+    menuOn("Orders · dev", "pin-tab");
+    return started;
+  }
+
+  it("comes first in every project, and stays the same tab", async () => {
+    const { api } = await pinConsole();
+    expect(titles()).toEqual(["Orders · dev", "Terminal"]);
+    expect(onScreen()).toBe("Orders · dev");
+    expect(all(root, "tab-pin")).toHaveLength(1);
+
+    project(1);
+    expect(titles()).toEqual(["Orders · dev", "Terminal"]);
+    // The other project shows what it showed before.
+    expect(onScreen()).toBe("Terminal");
+    const pane = byId(root, "db-console-pane");
+    expect(pane.hidden).toBe(true);
+    click(all(root, "tab")[0]);
+    expect(byId(root, "project-name").textContent).toBe("two");
+    expect(pane.hidden).toBe(false);
+    expect(api.stopDbQuery).not.toHaveBeenCalled();
+    // Opened from the tree here, it is the same one too.
+    await flush();
+    click(all(root, "db-open-console")[0]);
+    await flush();
+    expect(titles()).toEqual(["Orders · dev", "Terminal"]);
+  });
+
+  it("goes back to its project when it is unpinned", async () => {
+    await pinConsole();
+    project(1);
+    click(all(root, "tab")[0]);
+    menuOn("Orders · dev", "unpin-tab");
+    expect(titles()).toEqual(["Terminal"]);
+    expect(onScreen()).toBe("Terminal");
+    project(0);
+    expect(titles()).toEqual(["Orders · dev", "Terminal"]);
+    expect(onScreen()).toBe("Orders · dev");
+    expect(maybe(root, "tab-pin")).toBeNull();
+  });
+
+  it("is gone everywhere when it is closed", async () => {
+    const { api } = await pinConsole();
+    project(1);
+    click(all(root, "tab")[0]);
+    click(all(root, "tab-close")[0]);
+    await flush();
+    expect(api.stopDbQuery).toHaveBeenCalledWith(11, expect.any(String), true);
+    expect(onScreen()).toBe("Terminal");
+    project(0);
+    expect(titles()).toEqual(["Terminal"]);
+    // It was on screen here as well.
+    expect(onScreen()).toBe("Terminal");
+  });
+
+  it("outlives the project it came from", async () => {
+    const spaces = [space, other];
+    await pinConsole({
+      listSpaces: async () => [...spaces],
+      removeSpace: async (id) => void spaces.splice(spaces.findIndex((item) => item.id === id), 1),
+    });
+    click(all(root, "space-edit")[0]);
+    click(byId(root, "space-remove"));
+    click(byId(root, "confirm-ok"));
+    await flush();
+    // No project is chosen now.
+    expect(titles()).toEqual(["Orders · dev"]);
+    click(all(root, "tab")[0]);
+    expect(onScreen()).toBe("Orders · dev");
+    project(0);
+    menuOn("Orders · dev", "unpin-tab");
+    expect(titles()).toEqual(["Orders · dev", "Terminal"]);
+  });
+
+  it("stays in front when another tab is dragged before it", async () => {
+    await pinConsole();
+    terminal();
+    const boxes = Array.from(root.querySelectorAll<HTMLElement>(".tab"));
+    boxes.forEach((box, index) => {
+      box.getBoundingClientRect = () => ({ left: index * 100, right: index * 100 + 100 }) as DOMRect;
+    });
+    const last = boxes[2].dataset.id;
+    const send = (target: EventTarget, name: string, clientX: number, buttons = 1) =>
+      target.dispatchEvent(new MouseEvent(name, { clientX, buttons, bubbles: true }));
+    send(boxes[2], "pointerdown", 250);
+    send(document, "pointermove", 0);
+    send(document, "pointerup", 0, 0);
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(titles()).toEqual(["Orders · dev", "Terminal", "Terminal"]);
+    expect(all(root, "tab")[1].dataset.id).toBe(last);
+  });
+
+  it("is only offered for tabs of a database", async () => {
+    await pinConsole();
+    rightClick(all(root, "tab")[1]);
+    expect(maybe(root, "menu")).toBeNull();
+    click(row("db-connection", "production"));
+    await flush();
+    twice(row("db-table", "orders"));
+    await flush();
+    menuOn("orders · production", "pin-tab");
+    expect(titles()).toEqual(["Orders · dev", "orders · production", "Terminal"]);
+  });
+});
+
 describe("Console", () => {
   it("runs what was written, says what went wrong, and keeps the text", async () => {
     localStorage.setItem("carson-cli.console:11", "SELECT 1; SELECT 2;");

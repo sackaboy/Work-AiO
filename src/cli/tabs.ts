@@ -1,5 +1,5 @@
 import { h } from "../dom";
-import type { Tool } from "./api";
+import type { Target, Tool } from "./api";
 
 /** What a tab holds: a program, a file in the editor, the list of past chats, or something of a database. */
 export type TabKind = Tool | "file" | "history" | "table" | "console";
@@ -21,6 +21,8 @@ export interface TabView {
   id: number;
   tool: TabKind;
   title: string | null;
+  /** Set when it is pinned and shown in every project: the one it goes back to. */
+  home?: Target;
 }
 
 export interface TabsProps {
@@ -85,6 +87,7 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
             },
             toolIcon(tab.tool),
             h("span", { class: "tab-title", text: title }),
+            tab.home ? h("span", { class: "tab-pin", testid: "tab-pin", title: "Pinned in all projects", text: "📌" }) : null,
           ),
           h("button", {
             type: "button",

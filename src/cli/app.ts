@@ -40,6 +40,9 @@ interface Group {
   active: number | null;
 }
 
+/** What the row of tabs shows. */
+type View = Pick<Group, "tabs" | "active">;
+
 const RIGHT_KEY = "carson-cli.changes";
 const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git", databases: "DB" };
 type RightView = keyof typeof RIGHT_VIEWS;
@@ -74,6 +77,10 @@ export function createCliApp(
   const collapsed = new Set<number>();
   /** By project. Terminals keep running while another tab or project is shown. */
   const groups = new Map<string, Group>();
+  /** Tabs of databases that come first in every project, until they are unpinned or closed. */
+  let pinnedTabs: Tab[] = [];
+  /** Stands in while no project is chosen: pinned tabs are shown then too. */
+  const noProject: View = { tabs: [], active: null };
   let tools: Tool[] = ["shell"];
   let lastTab = 0;
   let side: "spaces" | "agents" = "spaces";
@@ -187,11 +194,15 @@ export function createCliApp(
 
   const currentGroup = (): Group | undefined => (selected ? groups.get(keyOf(selected)) : undefined);
   const currentTab = (): Tab | undefined => {
-    const group = currentGroup();
-    return group?.tabs.find((tab) => tab.id === group.active);
+    const view = currentGroup() ?? noProject;
+    return tabsIn(view).find((tab) => tab.id === view.active);
   };
+  const tabsIn = ({ tabs }: View): Tab[] => [...pinnedTabs, ...tabs];
 
-  function findTab(id: number): { group: Group; tab: Tab } | null {
+  /** A pinned tab has no group. */
+  function findTab(id: number): { group: Group | null; tab: Tab } | null {
+    const pinned = pinnedTabs.find((tab) => tab.id === id);
+    if (pinned) return { group: null, tab: pinned };
     for (const group of groups.values()) {
       const tab = group.tabs.find((item) => item.id === id);
       if (tab) return { group, tab };
@@ -291,12 +302,13 @@ export function createCliApp(
 
     const project = findProject(spaces, selected);
     const group = currentGroup();
+    const view = group ?? noProject;
     const tab = currentTab();
     tabBar.replaceChildren(
-      ...(group
+      ...(group || pinnedTabs.length
         ? renderTabs({
-            tabs: group.tabs,
-            active: group.active,
+            tabs: tabsIn(view),
+            active: view.active,
             select: selectTab,
             close: (id) => void closeTab(id),
             add: newTabMenu,
@@ -304,7 +316,10 @@ export function createCliApp(
             drag: drag("x", (order) => {
               // A tab that was opened meanwhile is not among them and stays at the end.
               const place = new Map(order.map((id, index) => [Number(id), index]));
-              group.tabs.sort((a, b) => (place.get(a.id) ?? order.length) - (place.get(b.id) ?? order.length));
+              // Apart from each other, so that pinned tabs stay in front.
+              for (const tabs of [pinnedTabs, view.tabs]) {
+                tabs.sort((a, b) => (place.get(a.id) ?? order.length) - (place.get(b.id) ?? order.length));
+              }
             }),
           })
         : []),
@@ -368,7 +383,8 @@ export function createCliApp(
         ),
       ),
     );
-    for (const other of groups.values()) for (const item of other.tabs) item.pane.element.hidden = item !== tab;
+    const all = [...pinnedTabs, ...Array.from(groups.values()).flatMap(({ tabs }) => tabs)];
+    for (const item of all) item.pane.element.hidden = item !== tab;
   }
 
   async function reload(): Promise<void> {
@@ -518,7 +534,7 @@ export function createCliApp(
     const target = selected;
     if (!target) return null;
     error = null;
-    const open = currentGroup()?.tabs.find((tab) => tab.place === place);
+    const open = tabsIn(currentGroup() ?? noProject).find((tab) => tab.place === place);
     if (open) {
       selectTab(open.id);
       return open;
@@ -636,8 +652,7 @@ export function createCliApp(
       confirmLabel: "Move to Trash",
       confirm: async () => {
         await api.deleteEntry(place);
-        const group = groups.get(keyOf(place));
-        if (group) removeTabs(group, filesIn(place, place.path));
+        removeTabs(filesIn(place, place.path));
         void files.refresh();
         void changes.refresh();
       },
@@ -723,27 +738,59 @@ export function createCliApp(
   }
 
   function selectTab(id: number): void {
-    const group = findTab(id)?.group;
-    if (!group) return;
-    selected = group.target;
-    group.active = id;
+    if (pinnedTabs.some((tab) => tab.id === id)) {
+      // It belongs to every project, so this one stays.
+      (currentGroup() ?? noProject).active = id;
+    } else {
+      const group = findTab(id)?.group;
+      if (!group) return;
+      selected = group.target;
+      group.active = id;
+    }
     render();
     currentTab()?.pane.focus();
     void currentTab()?.pane.refresh?.();
   }
 
-  /** When the tab on screen goes, `next` is shown, or else its neighbour. */
-  function removeTabs(group: Group, tabs: Tab[], next?: Tab): void {
-    const gone = group.tabs.filter((tab) => tabs.includes(tab));
+  /** When the tab that a view shows is about to go, `next` is shown, or else its neighbour. */
+  function giveWay(view: View, gone: Tab[], next?: Tab): void {
+    const tabs = tabsIn(view);
+    const index = tabs.findIndex((tab) => tab.id === view.active);
+    if (index < 0 || !gone.includes(tabs[index])) return;
+    const stays = (tab: Tab): boolean => !gone.includes(tab);
+    const neighbour = tabs.slice(index).find(stays) ?? tabs.slice(0, index).reverse().find(stays);
+    view.active = (next ?? neighbour)?.id ?? null;
+  }
+
+  function removeTabs(tabs: Tab[], next?: Tab): void {
+    // It may be gone already, such as when it is closed twice.
+    const gone = tabs.filter((tab) => findTab(tab.id));
     if (!gone.length) return;
     const stays = (tab: Tab): boolean => !gone.includes(tab);
-    const index = group.tabs.findIndex((tab) => tab.id === group.active);
-    if (gone.some((tab) => tab.id === group.active)) {
-      const neighbour = group.tabs.slice(index).find(stays) ?? group.tabs.slice(0, index).reverse().find(stays);
-      group.active = (next ?? neighbour)?.id ?? null;
-    }
-    group.tabs = group.tabs.filter(stays);
+    // A pinned tab can be on screen in several projects.
+    for (const view of [...groups.values(), noProject]) giveWay(view, gone, next);
+    for (const group of groups.values()) group.tabs = group.tabs.filter(stays);
+    pinnedTabs = pinnedTabs.filter(stays);
     for (const tab of gone) tab.pane.dispose();
+    render();
+    currentTab()?.pane.focus();
+  }
+
+  function pinTab(group: Group, tab: Tab): void {
+    group.tabs = group.tabs.filter((item) => item !== tab);
+    tab.home = group.target;
+    pinnedTabs.push(tab);
+    render();
+  }
+
+  /** Puts a tab back into its project, or into this one when that was removed. */
+  function unpinTab(tab: Tab): void {
+    const home = (tab.home && groups.get(keyOf(tab.home))) ?? currentGroup();
+    if (!home) return removeTabs([tab]);
+    for (const view of [...groups.values(), noProject]) if (view !== home) giveWay(view, [tab]);
+    pinnedTabs = pinnedTabs.filter((item) => item !== tab);
+    delete tab.home;
+    home.tabs.unshift(tab);
     render();
     currentTab()?.pane.focus();
   }
@@ -752,7 +799,7 @@ export function createCliApp(
   async function closeFiles(group: Group, keep?: Tab): Promise<void> {
     const files = group.tabs.filter((tab) => tab.tool === "file" && tab !== keep);
     const unsaved = (await Promise.all(files.map(async (tab) => ((await tab.pane.isBusy()) ? tab : [])))).flat();
-    const close = async (): Promise<void> => removeTabs(group, files, keep);
+    const close = async (): Promise<void> => removeTabs(files, keep);
     if (!unsaved.length) return close();
     openConfirmDialog(host, {
       title: "Discard changes?",
@@ -765,11 +812,12 @@ export function createCliApp(
   async function closeTab(id: number): Promise<void> {
     const found = findTab(id);
     if (!found) return;
-    const { group, tab } = found;
-    const close = async (): Promise<void> => removeTabs(group, [tab]);
+    const { tab } = found;
+    const target = found.group?.target ?? tab.home!;
+    const close = async (): Promise<void> => removeTabs([tab]);
     // When in doubt, ask: closing cannot be undone.
     if (!(await tab.pane.isBusy().catch(() => true))) return close();
-    const project = findProject(spaces, group.target)?.name ?? group.target.project ?? "this project";
+    const project = findProject(spaces, target)?.name ?? target.project ?? "this project";
     const { label } = TOOLS[tab.tool];
     if (tab.tool === "file") {
       openConfirmDialog(host, {
@@ -859,16 +907,22 @@ export function createCliApp(
   function tabMenu(id: number, anchor: HTMLElement, point: { x: number; y: number }): void {
     const found = findTab(id);
     if (!found) return;
-    const { group, tab } = found;
-    const files = group.tabs.filter((item) => item.tool === "file").length;
-    if (!files) return;
-    const items: MenuItem[] = [
-      { label: "Close all code tabs", testid: "close-files", run: () => void closeFiles(group) },
-    ];
-    if (tab.tool === "file" && files > 1) {
+    const { tab } = found;
+    const items: MenuItem[] = [];
+    if (!found.group) items.push({ label: "Unpin tab", testid: "unpin-tab", run: () => unpinTab(tab) });
+    else if (tab.place) {
+      const { group } = found;
+      items.push({ label: "Pin tab in all projects", testid: "pin-tab", run: () => pinTab(group, tab) });
+    }
+    const group = currentGroup();
+    const files = group?.tabs.filter((item) => item.tool === "file").length ?? 0;
+    if (group && files) {
+      items.push({ label: "Close all code tabs", testid: "close-files", run: () => void closeFiles(group) });
+    }
+    if (group && tab.tool === "file" && files > 1) {
       items.push({ label: "Close other code tabs", testid: "close-other-files", run: () => void closeFiles(group, tab) });
     }
-    openMenu(host, anchor, items, point);
+    if (items.length) openMenu(host, anchor, items, point);
   }
 
   const addItems = (): MenuItem[] => [

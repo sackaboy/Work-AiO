@@ -45,6 +45,12 @@
 - Kết quả hiện bên dưới, tối đa 500 dòng, kèm thời gian chạy. Có nút dừng câu lệnh.
 - Nội dung console được giữ lại sau khi mở lại app.
 
+**Pin tab DB**
+- Chuột phải vào tab dữ liệu hoặc console → **Pin tab in all projects**. Tab nằm đầu tiên, có dấu 📌 và hiện ở mọi project.
+- Bấm vào tab đã pin thì vẫn ở project hiện tại. Vẫn là cùng một tab, nên kết quả và câu SQL giữ nguyên.
+- Chỉ mất khi **Unpin tab** (trở về project ban đầu) hoặc đóng. Gỡ project ban đầu khỏi Carson thì tab đã pin vẫn còn.
+- Kéo thả đổi thứ tự được trong nhóm đã pin; tab thường không chen lên trước.
+
 **An toàn**
 - Chặng 1 **chỉ đọc hoàn toàn**, có ba lớp: chỉ nhận một câu lệnh đọc mỗi lần (`SELECT`, `SHOW`, `EXPLAIN`…), phiên được đặt read-only ở server, và luôn rollback sau mỗi câu.
 - Chỉ cửa sổ `cli` gọi được các lệnh DB.
@@ -81,6 +87,8 @@
   - [x] Console: chạy, dừng, gợi ý tên, giữ nội dung
   - [x] Thử với MySQL 8.4, MySQL 5.7, PostgreSQL 17, MariaDB 11 thật, gồm chỉ đọc, tiếng Việt, ngày giờ, số lớn, BLOB
   - [ ] Thử với Oracle và SQL Server thật
+- [x] **Pin tab DB ở mọi project**
+  - [x] Test: đổi project, unpin, đóng, gỡ project, chỉ có ở tab DB
 - [ ] **Chặng 2: sửa dữ liệu**
   - [ ] Ô **Read-only** cho từng connection, mặc định bật
   - [ ] Sửa ô, thêm, xóa dòng, Submit và Revert trong một transaction; bảng không có khóa chính thì chỉ xem
@@ -96,6 +104,7 @@
 
 ## 5. Ý tưởng thêm (không làm nếu chưa yêu cầu)
 
+- Mở lại tab đã pin sau khi khởi động lại app.
 - Chọn phiên bản driver, thêm driver từ file `.jar` riêng.
 - Nhân bản connection sang môi trường khác; tô màu theo môi trường.
 - Nhập kết nối từ `.idea/dataSources.xml` (không có mật khẩu, phải nhập lại).

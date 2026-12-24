@@ -160,6 +160,10 @@ its rows, 500 at a time, with *WHERE*, *ORDER BY*, the DDL (MySQL and MariaDB) a
 of the page as CSV. `❯_` opens a console: `Cmd+Enter` runs the selection or the statement at
 the cursor.
 
+Right-click the tab of a table or a console and choose *Pin tab in all projects*: it then
+comes first in every project until you unpin or close it. Unpinned, it goes back to the
+project it was opened in. Like all tabs, pinned ones are closed when you quit.
+
 Databases can only be read for now. One statement that reads is let through at a time, the
 server is asked to refuse changes, and every statement is rolled back.
 
