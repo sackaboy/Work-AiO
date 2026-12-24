@@ -59,6 +59,8 @@ public class Bridge {
   /** The server is asked to refuse changes. */
   private static boolean readOnly;
 
+  private static final String NOTHING_WRITTEN = "Stopped. Nothing was written.";
+
   private static final String LOST =
       "The connection was closed, and the changes that waited for Commit are gone.";
 
@@ -120,6 +122,11 @@ public class Bridge {
       return connection;
     }
 
+    /** To be asked once `running` is set: either this sees that it was stopped, or `cancel` sees the statement. */
+    private void failWhenStopped() throws SQLException {
+      if (isStopped()) throw new SQLException(Wire.NOT_RUN);
+    }
+
     /** Whatever was not meant to stay is undone, and nothing is kept locked. */
     private void release() {
       used = System.currentTimeMillis();
@@ -171,9 +178,11 @@ public class Bridge {
     /** Answers with the error too, as it matters whether changes still wait. */
     private Object runInConsole(Connection connection, String[] arguments) {
       Map<String, Object> answer = new LinkedHashMap<>();
+      String committed = "";
       try {
         // The page knows of changes that this session has not: it is a new one.
         if (arguments[4].equals("true") && !pending) throw new SQLException(LOST);
+        failWhenStopped();
         switch (arguments[3]) {
           case "commit" -> {
             try {
@@ -193,6 +202,7 @@ public class Bridge {
             if (arguments[3].equals("commits")) {
               // The server does this before it even looks whether the statement can succeed.
               connection.commit();
+              if (pending) committed = "\nThe changes that waited for Commit were committed before that.";
               pending = false;
             }
             boolean change = arguments[3].equals("change");
@@ -212,7 +222,7 @@ public class Bridge {
           }
         }
       } catch (SQLException error) {
-        answer.put("error", Wire.describe(error) + (pending && isOver(connection, error) ? "\n" + undo() : ""));
+        answer.put("error", Wire.describe(error) + (pending && isOver(connection, error) ? "\n" + undo() : "") + committed);
       }
       answer.put("pending", pending);
       return answer;
@@ -304,6 +314,7 @@ public class Bridge {
       }
       int count = Integer.parseInt(input.next());
       for (int index = 0; index < count; index++) {
+        if (isStopped()) throw new SQLException(NOTHING_WRITTEN);
         String label = input.next();
         try {
           changeRow(connection, types, input);
@@ -313,6 +324,7 @@ public class Bridge {
           running = null;
         }
       }
+      if (isStopped()) throw new SQLException(NOTHING_WRITTEN);
       connection.commit();
       return null;
     }
@@ -387,6 +399,7 @@ public class Bridge {
         // This number is how Connector/J is told to read one row at a time.
         statement.setFetchSize(url.startsWith("jdbc:mysql:") ? Integer.MIN_VALUE : Math.min(FETCH_ROWS, limit + 1));
         running = statement;
+        failWhenStopped();
         Map<String, Object> answer = new LinkedHashMap<>();
         List<Object> columns = new ArrayList<>();
         List<Object> rows = new ArrayList<>();

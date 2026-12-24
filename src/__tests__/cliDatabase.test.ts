@@ -430,6 +430,28 @@ describe("Rows of a table", () => {
     expect(logged().at(-1)).toEqual(["SHOW CREATE TABLE orders", "Done"]);
   });
 
+  it("are not read any more after Stop, or after the tab was closed, although the key is still looked for", async () => {
+    for (const end of ["db-stop", "tab-close"]) {
+      document.body.innerHTML = '<div id="cli"></div>';
+      root = document.querySelector<HTMLElement>("#cli")!;
+      let answer: (details: TableDetails) => void = () => {};
+      const readDbTable = vi.fn<CliApi["readDbTable"]>(() => new Promise((resolve) => (answer = resolve)));
+      const { api } = await openOrders({ readDbTable });
+      expect(said()).toBe("Reading…");
+      click(byId(root, end));
+      answer({ columns: [], indexes: [], transactional: true });
+      await flush();
+      expect(api.readDbRows, end).not.toHaveBeenCalled();
+      if (end === "tab-close") continue;
+      expect(said()).toBe("Stopped before it ran.");
+      // The next one runs.
+      click(byId(root, "db-reload"));
+      answer({ columns: [], indexes: [], transactional: true });
+      await flush();
+      expect(api.readDbRows).toHaveBeenCalledOnce();
+    }
+  });
+
   it("keep the last page when a filter is wrong", async () => {
     await openOrders({
       readDbRows: vi.fn(async (_id: DbRef, _session: string, { filter }: TablePage) => {
@@ -583,6 +605,24 @@ describe("Changing rows", () => {
       ["SELECT * FROM orders", "Rows 1–3 of more · 3 ms"],
     ]);
     expect(visible("db-submit")).toBe(false);
+  });
+
+  it("reads nothing any more when the tab was closed while it submitted", async () => {
+    let written: () => void = () => {};
+    const { api } = await openRows({ submitDbChanges: () => new Promise<void>((resolve) => (written = resolve)) });
+    write(0, 1, "a");
+    click(byId(root, "db-submit"));
+    await flush();
+    await submit();
+    click(byId(root, "dialog-cancel"));
+    click(byId(root, "tab-close"));
+    await flush();
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(all(root, "tab")).toHaveLength(0);
+    written();
+    await flush();
+    expect(api.readDbRows).toHaveBeenCalledOnce();
   });
 
   it("keeps the changes when the server refuses them", async () => {
@@ -1108,6 +1148,20 @@ describe("Console", () => {
       ]);
     });
 
+    it("runs nothing that is agreed to after the tab was closed", async () => {
+      const runDbQuery = vi.fn<CliApi["runDbQuery"]>(async () => ({ confirm: "There is no WHERE." }));
+      await openConsole(runDbQuery);
+      click(byId(root, "db-run"));
+      await flush();
+      const agree = byId(root, "confirm-ok");
+      click(byId(root, "tab-close"));
+      await flush();
+      expect(all(root, "tab")).toHaveLength(0);
+      click(agree);
+      await flush();
+      expect(runDbQuery).toHaveBeenCalledOnce();
+    });
+
     it("says when the changes that waited are gone", async () => {
       const runDbQuery = vi
         .fn<CliApi["runDbQuery"]>()
@@ -1212,6 +1266,13 @@ describe("Console", () => {
   it("finds the statement at the cursor", () => {
     const line = EditorState.create({ doc: "GET a\nHGETALL b\nTTL c", selection: { anchor: 9 } });
     expect(statementAt(line, "redis")).toBe("HGETALL b");
+    const below = (doc: string, anchor = doc.length) => statementAt(EditorState.create({ doc, selection: { anchor } }), "redis");
+    expect(below("GET a\nTTL a\n\n")).toBe("TTL a");
+    // There is no way back in Redis, so nothing else runs than what the cursor is at.
+    expect(below("LPUSH a 1\n# DEL a")).toBe("# DEL a");
+    expect(below("LPUSH a 1\n# DEL a\n")).toBe("# DEL a");
+    expect(below("LPUSH a 1\n\nGET a", 10)).toBe("");
+    expect(below("")).toBe("");
     const text = "SELECT ';' FROM a;\n\n-- the second\nSELECT 2\nFROM b;\n";
     const at = (anchor: number, head = anchor) =>
       statementAt(EditorState.create({ doc: text, selection: { anchor, head }, extensions: sql({ dialect: MySQL }) }));
@@ -1305,6 +1366,61 @@ describe("Databases without SQL", () => {
     expect(readDbRows.mock.lastCall![2].filter).toBe("{a: 1}");
     expect(said()).toBe("Rows 1–1 · 2 ms");
     expect(visible("db-add-row")).toBe(false);
+  });
+
+  it("list the databases once more in a console that could not connect at first", async () => {
+    const runDbQuery = vi.fn<CliApi["runDbQuery"]>(async () => ({ ...table(["result"], [["1"]]), pending: false }));
+    const listDbSchemas = vi
+      .fn<CliApi["listDbSchemas"]>()
+      .mockRejectedValueOnce("no route to the server")
+      .mockRejectedValueOnce("still none")
+      .mockResolvedValue({ names: ["0", "3"], current: "3" });
+    localStorage.setItem("carson-cli.console:11", "GET a");
+    await start(as("redis"), { runDbQuery, listDbSchemas });
+    click(all(root, "db-open-console")[0]);
+    await flush();
+    expect(said()).toBe("no route to the server");
+    click(byId(root, "db-run"));
+    await flush();
+    expect(logged().at(-1)).toEqual(["GET a", "still none"]);
+    expect(runDbQuery).not.toHaveBeenCalled();
+    click(byId(root, "db-run"));
+    await flush();
+    expect(runDbQuery.mock.lastCall![2]).toMatchObject({ schema: "3", sql: "GET a" });
+    expect(logged().at(-1)).toEqual(["GET a", "1 row · 2 ms"]);
+    // Known now, they are not asked for again.
+    click(byId(root, "db-run"));
+    await flush();
+    expect(listDbSchemas).toHaveBeenCalledTimes(3);
+  });
+
+  it("run nothing after Stop or after the tab was closed, although the databases are still being listed", async () => {
+    for (const end of ["db-stop", "tab-close"]) {
+      document.body.innerHTML = '<div id="cli"></div>';
+      root = document.querySelector<HTMLElement>("#cli")!;
+      let answer: (schemas: { names: string[]; current: string }) => void = () => {};
+      const runDbQuery = vi.fn<CliApi["runDbQuery"]>();
+      const listDbSchemas = vi
+        .fn<CliApi["listDbSchemas"]>()
+        .mockRejectedValueOnce("no route to the server")
+        .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+      localStorage.setItem("carson-cli.console:11", "DEL users");
+      await start(as("redis"), { runDbQuery, listDbSchemas });
+      click(all(root, "db-open-console")[0]);
+      await flush();
+      click(byId(root, "db-run"));
+      await flush();
+      click(byId(root, end));
+      await flush();
+      // Closing asks first, as something runs.
+      const sure = maybe(root, "confirm-ok");
+      if (sure) click(sure);
+      await flush();
+      answer({ names: ["0"], current: "0" });
+      await flush();
+      expect(runDbQuery, end).not.toHaveBeenCalled();
+      if (end === "db-stop") expect(logged().at(-1)).toEqual(["DEL users", "Stopped before it ran."]);
+    }
   });
 
   it("tell in a console that there is no Commit, and still ask before something dangerous", async () => {

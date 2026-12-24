@@ -71,6 +71,10 @@ export function createDataPane(
   let ddl: string | null = null;
   /** Raised to drop an answer that is not wanted any more. */
   let turn = 0;
+  /** What was asked for up to this turn was stopped. */
+  let stopped = 0;
+  /** The tab was closed. */
+  let disposed = false;
   let loading = false;
   let submitting = false;
 
@@ -104,7 +108,10 @@ export function createDataPane(
   const statement = h("pre", { class: "db-statement", testid: "db-statement", tabindex: "0" });
   const previous = button("db-previous", "Previous page", "◀", () => go(page - 1));
   const next = button("db-next", "Next page", "▶", () => go(page + 1));
-  const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(log.fail));
+  const stop = button("db-stop", "Stop", "■ Stop", () => {
+    stopped = turn;
+    void api.stopDbQuery(id, session, false).catch(log.fail);
+  });
   const reload = button("db-reload", "Read again", "↻", () => (current === "ddl" ? void readDdl() : go(page, true)));
   const csv = button("db-export", "Save this page as CSV", "Export CSV", () => {
     if (rows) exportCsv(api, host, `${tableLabel(table).replace(/[/:\\]/g, "_")}-${connection.environment}`, rows, log.say, log.fail);
@@ -176,14 +183,25 @@ export function createDataPane(
   const pageOf = (wanted: number): TablePage =>
     ({ schema, table, filter: filter.value, order: order.value, key: key ?? [], page: wanted });
 
-  /** Runs `work` and shows it in the log. Its answer is dropped when something newer was asked for meanwhile. */
-  async function load<T>(work: (entry: LogEntry) => Promise<T>, done: (value: T) => string): Promise<void> {
+  /**
+   * Runs `work` and shows it in the log. Its answer is dropped when something newer was asked for meanwhile. It calls
+   * `goOn` before it asks the server, which knows nothing of it until then and so cannot stop it.
+   */
+  async function load<T>(
+    work: (entry: LogEntry, goOn: () => void) => Promise<T>,
+    done: (value: T) => string,
+  ): Promise<void> {
+    if (disposed) return;
     const mine = (turn += 1);
     const entry = log.start("Reading…");
+    const goOn = (): void => {
+      if (mine <= stopped) throw "Stopped before it ran.";
+      if (mine !== turn) throw "Not run, as something newer was asked for";
+    };
     loading = true;
     render();
     try {
-      const value = await work(entry);
+      const value = await work(entry, goOn);
       if (mine !== turn) return entry.done("Not shown, as something newer was asked for");
       entry.done(done(value));
     } catch (thrown) {
@@ -238,10 +256,11 @@ export function createDataPane(
 
   async function read(wanted: number): Promise<void> {
     await load(
-      async (entry) => {
+      async (entry, goOn) => {
         await findKey();
         const asked = pageOf(wanted);
         entry.sql(oneLine(await api.previewDbRead(connection, asked, false)));
+        goOn();
         return api.readDbRows(connection, session, asked);
       },
       (found) => {
@@ -273,8 +292,9 @@ export function createDataPane(
 
   const readDdl = (): Promise<void> =>
     load(
-      async (entry) => {
+      async (entry, goOn) => {
         entry.sql(await api.previewDbRead(connection, pageOf(0), true));
+        goOn();
         return api.readDbDdl(connection, schema, table);
       },
       (text) => {
@@ -378,6 +398,7 @@ export function createDataPane(
     state: () => "idle",
     view,
     dispose() {
+      disposed = true;
       turn += 1;
       void api.stopDbQuery(id, session, true).catch(() => {});
       element.remove();

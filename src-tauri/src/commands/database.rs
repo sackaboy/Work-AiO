@@ -262,11 +262,11 @@ pub fn read_database_rows<R: Runtime>(
         Family::Redis => {
             let number = page.page.to_string();
             let what = [&page.schema, &page.table, &page.filter, &number, &limit];
-            let bridge = databases.connect(&repository, id)?;
+            let bridge = databases.connect_for(&repository, id, &session)?;
             return bridge.call(&session, "rows", &what.map(String::as_str));
         }
     };
-    let bridge = databases.connect(&repository, id)?;
+    let bridge = databases.connect_for(&repository, id, &session)?;
     bridge.call(&session, "query", &[&page.schema, &sql, &limit])
 }
 
@@ -339,13 +339,13 @@ pub fn run_database_query<R: Runtime>(
             }
             let mut arguments = vec![schema.as_str(), &limit];
             arguments.extend(command.arguments.iter().map(String::as_str));
-            let bridge = databases.connect(&repository, id)?;
+            let bridge = databases.connect_for(&repository, id, &session)?;
             return bridge.call(&session, "run", &arguments);
         }
         Family::Mongodb => {
             let (confirmed, read_only) = (confirmed.to_string(), (!writable).to_string());
             let arguments = [&schema, &sql, &limit, &confirmed, &read_only];
-            let bridge = databases.connect(&repository, id)?;
+            let bridge = databases.connect_for(&repository, id, &session)?;
             return bridge.call(&session, "run", &arguments.map(String::as_str));
         }
     }
@@ -358,7 +358,7 @@ pub fn run_database_query<R: Runtime>(
     } else {
         (engine.read_statement(&sql)?, Kind::Read)
     };
-    let bridge = databases.connect(&repository, id)?;
+    let bridge = databases.connect_for(&repository, id, &session)?;
     let pending = pending.to_string();
     bridge.call(
         &session,
@@ -398,7 +398,7 @@ pub fn submit_database_changes<R: Runtime>(
     }
     let arguments = changes.arguments(engine)?;
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
-    let bridge = databases.connect(&repository, id)?;
+    let bridge = databases.connect_for(&repository, id, &session)?;
     bridge.call(&session, "change", &arguments).map(drop)
 }
 

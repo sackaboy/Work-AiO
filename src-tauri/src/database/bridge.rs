@@ -14,6 +14,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread,
+    time::Instant,
 };
 
 use serde_json::Value;
@@ -65,6 +66,8 @@ pub struct Bridge {
     input: Mutex<ChildStdin>,
     waiting: Waiting,
     last_id: AtomicU64,
+    /// When it could take its first request.
+    pub ready: Instant,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -157,11 +160,12 @@ impl Bridge {
             }
         });
 
-        let bridge = Self {
+        let mut bridge = Self {
             child: Mutex::new(child),
             input: Mutex::new(input),
             waiting,
             last_id: AtomicU64::new(0),
+            ready: Instant::now(),
         };
         let kind = if to.uses_catalogs {
             "catalogs"
@@ -178,6 +182,8 @@ impl Bridge {
             arguments.extend([name.as_str(), value.as_str()]);
         }
         bridge.call("", "setup", &arguments)?;
+        // Not before: until here Java was still starting.
+        bridge.ready = Instant::now();
         Ok(bridge)
     }
 

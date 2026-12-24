@@ -14,6 +14,8 @@ final class Wire {
 
   static final int SHORT_LENGTH = 100;
 
+  static final String NOT_RUN = "Stopped before it ran.";
+
   /** Drivers may print to the standard output, which would mix with the answers. */
   private static final java.io.PrintStream OUT =
       new java.io.PrintStream(System.out, false, java.nio.charset.StandardCharsets.UTF_8);
@@ -30,6 +32,20 @@ final class Wire {
     private final java.util.concurrent.ExecutorService worker =
         java.util.concurrent.Executors.newSingleThreadExecutor();
 
+    /** Requests are numbered as they come in. Only the thread that reads them counts. */
+    private long received;
+
+    /** The one that the worker is at. */
+    private volatile long current;
+
+    /** A stop is meant for all that came in before it, also for those that still wait, and for none after it. */
+    private volatile long stopped;
+
+    /** What runs now was stopped. */
+    final boolean isStopped() {
+      return current <= stopped;
+    }
+
     abstract Object perform(String command, String[] arguments) throws Exception;
 
     /** Stops what is running. Unlike the others, this is not called by the worker. */
@@ -39,10 +55,24 @@ final class Wire {
     abstract void end();
 
     private void run(String id, String command, String[] arguments) {
-      worker.execute(() -> respond(id, () -> perform(command, arguments)));
+      long number = ++received;
+      worker.execute(
+          () ->
+              respond(
+                  id,
+                  () -> {
+                    current = number;
+                    if (isStopped()) throw new IllegalStateException(NOT_RUN);
+                    return perform(command, arguments);
+                  }));
+    }
+
+    private void stop() {
+      stopped = received;
     }
 
     private void close() {
+      stop();
       new Thread(
               () -> {
                 try {
@@ -94,12 +124,14 @@ final class Wire {
       // Some drivers open another connection to cancel, which takes a while.
       case "cancel" -> {
         Session session = SESSIONS.get(name);
+        if (session != null) session.stop();
         new Thread(
                 () ->
                     respond(
                         id,
                         () -> {
-                          if (session != null) session.cancel();
+                          // By now it may be at one that came in after this.
+                          if (session != null && session.isStopped()) session.cancel();
                           return null;
                         }))
             .start();

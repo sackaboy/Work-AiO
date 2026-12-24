@@ -645,6 +645,98 @@ fn reads_through_a_driver_and_undoes_what_changes() {
     assert!(query("SELECT 1").unwrap_err().contains("closed"));
 }
 
+#[test]
+fn nothing_runs_that_was_stopped_while_it_still_connected() {
+    let folder = TestFolder::new("early-stop");
+    let (Some(driver), Ok(java)) = (h2(), find_java()) else {
+        return;
+    };
+    let address = Address {
+        family: Family::Sql,
+        url: "jdbc:h2:mem:slow;DB_CLOSE_DELAY=-1;INIT=CREATE ALIAS IF NOT EXISTS WAIT FOR \
+              'java.lang.Thread.sleep(long)'\\;CALL WAIT(1200)"
+            .to_owned(),
+        uses_catalogs: false,
+        read_only: false,
+        properties: vec![("user".to_owned(), "sa".to_owned())],
+    };
+    let begun = Instant::now();
+    let bridge = Bridge::start(&java, &folder.0, &driver, &address).unwrap();
+    // Java takes most of that time, and a stop until then is not for what follows.
+    assert!(bridge.ready.elapsed() < begun.elapsed() / 2);
+    let create = ["", "CREATE TABLE LATE (A INT)", "5", "commits", "false"];
+    thread::scope(|scope| {
+        let run = scope.spawn(|| bridge.call("console", "run", &create).unwrap());
+        thread::sleep(Duration::from_millis(500));
+        bridge.call("console", "cancel", &[]).unwrap();
+        let answer = run.join().unwrap();
+        assert!(
+            answer["error"].as_str().unwrap().contains("Stopped"),
+            "{answer}"
+        );
+    });
+    let read = |sql: &str| {
+        bridge
+            .call("console", "run", &["", sql, "5", "read", "false"])
+            .unwrap()
+    };
+    let error = read("SELECT * FROM LATE");
+    assert!(error["error"].as_str().unwrap().contains("LATE"), "{error}");
+    assert_eq!(read("SELECT 1")["rows"], json!([["1"]]));
+
+    // What still waits for its turn in the tab is stopped too, but not what is asked for after that.
+    thread::scope(|scope| {
+        let long = "SELECT COUNT(*) FROM SYSTEM_RANGE(1, 100000) A, SYSTEM_RANGE(1, 100000) B";
+        let ask = |sql| bridge.call("tab", "query", &["", sql, "5"]);
+        let first = scope.spawn(move || ask(long));
+        thread::sleep(Duration::from_millis(1500));
+        let second = scope.spawn(move || ask("SELECT 2"));
+        thread::sleep(Duration::from_millis(200));
+        bridge.call("tab", "cancel", &[]).unwrap();
+        assert_eq!(ask("SELECT 3").unwrap()["rows"], json!([["3"]]));
+        assert!(first.join().unwrap().is_err());
+        assert!(second.join().unwrap().unwrap_err().contains("Stopped"));
+    });
+
+    // What waits for Commit is told of when a statement that commits by itself fails after that.
+    let run = |sql: &str, kind: &str, pending: &str| {
+        bridge
+            .call("console", "run", &["", sql, "5", kind, pending])
+            .unwrap()
+    };
+    run(
+        "CREATE TABLE KEPT (ID INT PRIMARY KEY, B BIGINT DEFAULT WAIT(300))",
+        "commits",
+        "false",
+    );
+    let insert = run("INSERT INTO KEPT (ID, B) VALUES (1, 1)", "write", "false");
+    assert_eq!(insert["pending"], true, "{insert}");
+    let failed = run("CREATE TABLE KEPT (ID INT)", "commits", "true");
+    assert!(
+        failed["error"].as_str().unwrap().contains("were committed"),
+        "{failed}"
+    );
+    let failed = run("CREATE TABLE KEPT (ID INT)", "commits", "false");
+    assert!(
+        !failed["error"].as_str().unwrap().contains("were committed"),
+        "{failed}"
+    );
+
+    // A submit that is stopped on the way writes nothing, and says so.
+    let rows: Vec<_> = (10..16)
+        .map(|id| json!({ "type": "insert", "label": format!("Row {id}"), "set": [["ID", id.to_string()]] }))
+        .collect();
+    let all = json!({ "schema": "PUBLIC", "table": "KEPT", "changes": rows });
+    thread::scope(|scope| {
+        let submitted = scope.spawn(|| submit(&bridge, Engine::Postgresql, all));
+        thread::sleep(Duration::from_millis(700));
+        bridge.call("tab", "cancel", &[]).unwrap();
+        let error = submitted.join().unwrap().unwrap_err();
+        assert!(!error.contains("before it ran"), "{error}");
+    });
+    assert_eq!(read("SELECT ID FROM KEPT")["rows"], json!([["1"]]));
+}
+
 fn sorted(mut tables: Vec<Value>) -> Vec<Value> {
     tables.sort_by_key(|table| table["name"].to_string());
     tables
@@ -1559,12 +1651,31 @@ fn commands_of_redis_are_split_and_only_reading_ones_run_when_read_only() {
         ["SET", r#"a b\x00\xac\n""#, r"it's \\n"]
     );
     assert_eq!(split("SET \"Đơn 🎉\" \"{\n}\""), ["SET", "Đơn 🎉", r"{\n}"]);
+    // Spaces that come along when text is copied, and the ones that input methods type.
+    for space in ["\u{a0}", "\u{3000}", "\x0b", "\x0c", " \u{2009}\t"] {
+        assert_eq!(split(&format!("GET{space}a{space}")), ["GET", "a"]);
+        assert_eq!(
+            split(&format!("{space}GET \"a{space}b\"{space}\n")).len(),
+            2
+        );
+    }
     // What the page shows as a key finds that key again.
     let key = [0xac, 0xed, 0, 5, b'\\', b'x', 0xc4];
     let shown = redis::escape(&key);
     assert_eq!(shown, r"\xac\xed\x00\x05\\x\xc4");
     assert_eq!(split(&format!("GET \"{shown}\""))[1], shown);
-    for wrong in ["", "# a", "GET a\nGET b", "GET \"a", "GET 'a'b"] {
+    for wrong in [
+        "",
+        "# a",
+        "GET a\nGET b",
+        "GET \"a",
+        "GET 'a'b",
+        // These end a line too, although an editor may show them as one.
+        "DEL a\u{2028}GET b",
+        "DEL a\u{2029}GET b",
+        "DEL a\u{85}GET b",
+        "DEL a\rGET b",
+    ] {
         assert!(redis::command(wrong, true).is_err(), "{wrong}");
     }
 
@@ -1615,6 +1726,9 @@ fn commands_of_redis_are_split_and_only_reading_ones_run_when_read_only() {
         "MONITOR",
         "CLIENT REPLY OFF",
         "AUTH a",
+        "UNSUBSCRIBE a b",
+        "PUNSUBSCRIBE",
+        "SUNSUBSCRIBE a",
     ] {
         assert!(redis::command(never, true).is_err(), "{never}");
     }
@@ -1664,12 +1778,18 @@ fn connect_server(
     name: &str,
     user: &str,
     read_only: bool,
-) -> (TestFolder, Arc<Databases>, Arc<Bridge>) {
+) -> (
+    Arc<Bridge>,
+    TestFolder,
+    Databases,
+    Repository,
+    ConnectionInput,
+) {
     let value = std::env::var("CARSON_TEST_SERVER").expect("engine:port:password");
     let parts: Vec<_> = value.splitn(3, ':').collect();
     let engine = Engine::parse(parts[0]).unwrap();
     let folder = TestFolder::new(&format!("{name}-{}", parts[1]));
-    let databases = Arc::new(Databases::new(folder.0.clone()));
+    let databases = Databases::new(folder.0.clone());
     drivers::install(&databases.driver_folder(), engine, drivers::download).unwrap();
     let repository = Repository::in_memory().unwrap();
     let group = GroupInput {
@@ -1713,14 +1833,14 @@ fn connect_server(
     );
     let id = repository.save_database_connection(&input).unwrap();
     let bridge = databases.connect(&repository, id).unwrap();
-    (folder, databases, bridge)
+    (bridge, folder, databases, repository, input)
 }
 
 /// `CARSON_TEST_SERVER=redis:33608:password`. Only for a server that holds nothing.
 #[test]
 #[ignore = "needs a Redis server"]
 fn browses_redis_by_scanning_and_runs_commands() {
-    let (_folder, _databases, bridge) = connect_server("redis", "", false);
+    let (bridge, _folder, databases, repository, input) = connect_server("redis", "", false);
     let run_in = |database: &str, text: &str| {
         let command = redis::command(text, true).unwrap();
         let mut arguments = vec![database, "500"];
@@ -1868,6 +1988,113 @@ fn browses_redis_by_scanning_and_runs_commands() {
     bridge.call("console", "cancel", &[]).unwrap();
     assert!(blocked.join().unwrap().unwrap_err().contains("Stopped"));
     assert_eq!(run("GET many:1")["rows"], json!([["1"]]));
+    // A stop that comes when nothing runs any more must not lead to another database.
+    for _ in 0..3 {
+        bridge.call("console", "cancel", &[]).unwrap();
+        assert_eq!(run("GET many:1")["rows"], json!([["1"]]));
+    }
+
+    // Stopped while it still connects, a command does not run once that has worked.
+    run("CLIENT PAUSE 1500");
+    let waiting = bridge.clone();
+    let late =
+        thread::spawn(move || waiting.call("late", "run", &["3", "500", "SET", "late", "1"]));
+    thread::sleep(Duration::from_millis(400));
+    bridge.call("late", "cancel", &[]).unwrap();
+    let error = late.join().unwrap().unwrap_err();
+    assert!(error.contains("Stopped before it ran"), "{error}");
+    assert_eq!(run("EXISTS late")["rows"], json!([["0"]]));
+    // Nor is it said that the server may go on with what it never got.
+    run("CLIENT PAUSE 1500");
+    let waiting = bridge.clone();
+    let moved =
+        thread::spawn(move || waiting.call("console", "run", &["5", "500", "SET", "late", "1"]));
+    thread::sleep(Duration::from_millis(400));
+    bridge.call("console", "cancel", &[]).unwrap();
+    let error = moved.join().unwrap().unwrap_err();
+    assert!(error.contains("Stopped before it ran"), "{error}");
+    thread::sleep(Duration::from_millis(1500));
+    // The same while the program itself still starts.
+    let other = ConnectionInput {
+        environment: "other".to_owned(),
+        ..input.clone()
+    };
+    let id = repository.save_database_connection(&other).unwrap();
+    thread::scope(|scope| {
+        for close in [false, true] {
+            let start = || databases.connect_for(&repository, id, "early").map(drop);
+            let first = scope.spawn(start);
+            thread::sleep(Duration::from_millis(75));
+            let second = scope.spawn(start);
+            let other = scope.spawn(|| databases.connect_for(&repository, id, "other").map(drop));
+            thread::sleep(Duration::from_millis(75));
+            databases.stop_session(id, "early", close).unwrap();
+            for start in [first, second] {
+                assert!(start.join().unwrap().unwrap_err().contains("Stopped"));
+            }
+            assert!(other.join().unwrap().is_ok());
+            databases.disconnect(&[id]);
+        }
+        // A stop is not meant for what is asked for after it, even if both wait for the same start.
+        for _ in 0..3 {
+            let ask = || {
+                databases.connect_for(&repository, id, "early")?.call(
+                    "early",
+                    "run",
+                    &["3", "500", "PING"],
+                )
+            };
+            let first = scope.spawn(ask);
+            thread::sleep(Duration::from_millis(100));
+            let stop = scope.spawn(|| databases.stop_session(id, "early", false));
+            thread::sleep(Duration::from_millis(50));
+            let next = scope.spawn(ask);
+            assert!(first.join().unwrap().unwrap_err().contains("before it ran"));
+            stop.join().unwrap().unwrap();
+            assert_eq!(next.join().unwrap().unwrap()["rows"], json!([["PONG"]]));
+            databases.disconnect(&[id]);
+        }
+    });
+
+    // Somebody who may only read, and not even ask whether the server is there.
+    let has_users = databases
+        .test(&repository, input.clone())
+        .is_ok_and(|about| about != "Redis" && !about.as_str().unwrap().starts_with("Redis 5"));
+    if has_users {
+        run_in("0", "SET visible 1").unwrap();
+        run("ACL SETUSER reader on >reader-password ~* +@read");
+        let reader = ConnectionInput {
+            username: "reader".to_owned(),
+            password: Some("reader-password".to_owned()),
+            environment: "reader".to_owned(),
+            ..input.clone()
+        };
+        println!(
+            "reader: {}",
+            databases.test(&repository, reader.clone()).unwrap()
+        );
+        let wrong = ConnectionInput {
+            password: Some("wrong-password".to_owned()),
+            ..reader.clone()
+        };
+        assert!(databases.test(&repository, wrong).is_err());
+        let id = repository.save_database_connection(&reader).unwrap();
+        let reader = databases.connect(&repository, id).unwrap();
+        assert_eq!(
+            reader.call("tree", "schemas", &[]).unwrap()["names"],
+            json!(["0"])
+        );
+        let keys = reader
+            .call("tab", "rows", &["0", "", "", "0", "500"])
+            .unwrap();
+        assert_eq!(keys["rows"][0][0], "visible");
+        assert!(
+            reader
+                .call("console", "run", &["0", "500", "SET", "a", "b"])
+                .is_err()
+        );
+        run("ACL DELUSER reader");
+    }
     run("FLUSHALL");
 }
 
@@ -1875,7 +2102,7 @@ fn browses_redis_by_scanning_and_runs_commands() {
 #[test]
 #[ignore = "needs a MongoDB server"]
 fn reads_mongodb_and_changes_it_only_when_allowed() {
-    let (_folder, _databases, bridge) = connect_server("mongodb", "root", false);
+    let (bridge, _folder, databases, repository, input) = connect_server("mongodb", "root", false);
     let ask = |text: &str, confirmed: &str, read_only: &str| {
         bridge.call(
             "console",
@@ -2081,6 +2308,48 @@ fn reads_mongodb_and_changes_it_only_when_allowed() {
     assert_eq!(detail(&capped, "table", "big", "capped"), "true");
     details::read(&bridge, Engine::Mongodb, "shop", "seen").unwrap();
     assert!(details::read(&bridge, Engine::Mongodb, "shop", "gone").is_err());
+
+    // Somebody who may only read one database.
+    run(
+        "db.adminCommand({createUser: 'reader', pwd: 'reader-password', roles: [{role: 'read', db: 'shop'}]})",
+    );
+    let reader = ConnectionInput {
+        username: "reader".to_owned(),
+        password: Some("reader-password".to_owned()),
+        environment: "reader".to_owned(),
+        ..input.clone()
+    };
+    println!(
+        "reader: {}",
+        databases.test(&repository, reader.clone()).unwrap()
+    );
+    let id = repository.save_database_connection(&reader).unwrap();
+    let reader = databases.connect(&repository, id).unwrap();
+    let schemas = reader.call("tree", "schemas", &[]).unwrap();
+    assert_eq!(schemas, json!({ "names": ["shop"], "current": "shop" }));
+    let tables = reader.call("tree", "tables", &["shop"]).unwrap();
+    assert_eq!(tables.as_array().unwrap().len(), 3);
+    details::read(&reader, Engine::Mongodb, "shop", "orders").unwrap();
+    let ask = |text: &str| reader.call("console", "run", &["shop", text, "500", "true", "false"]);
+    assert_eq!(
+        ask("db.orders.countDocuments({})").unwrap()["rows"],
+        json!([["3"]])
+    );
+    let error = ask("db.orders.insertOne({})").unwrap_err();
+    assert!(error.contains("not authorized"), "{error}");
+    let slow = "db.orders.find({$where: 'function() { sleep(4000); return false; }'})";
+    let running = reader.clone();
+    let stopped =
+        thread::spawn(move || running.call("long", "run", &["shop", slow, "500", "true", "false"]));
+    thread::sleep(Duration::from_millis(500));
+    let started = Instant::now();
+    reader.call("long", "cancel", &[]).unwrap();
+    assert!(stopped.join().unwrap().unwrap_err().contains("Stopped"));
+    assert!(started.elapsed() < Duration::from_secs(3));
+    // A stop that comes when nothing runs does no harm.
+    reader.call("console", "cancel", &[]).unwrap();
+    ask("db.orders.findOne({})").unwrap();
+    run("db.adminCommand({dropUser: 'reader'})");
 
     // Pages, and one that takes long can be stopped.
     let many: Vec<_> = (0..1200).map(|id| format!("{{_id: {id}}}")).collect();

@@ -14,6 +14,7 @@ import java.util.TreeSet;
 import redis.clients.jedis.Connection;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
+import redis.clients.jedis.JedisClientConfig;
 import redis.clients.jedis.SslOptions;
 import redis.clients.jedis.commands.ProtocolCommand;
 import redis.clients.jedis.exceptions.JedisConnectionException;
@@ -65,9 +66,30 @@ public class Redis {
   /** Where a page starts: what to ask the server for, and how many of its answer were shown before. */
   private record Position(String cursor, int skip) {}
 
+  /**
+   * Connects once. The driver would connect again by itself when something is sent after the connection was closed,
+   * but without the password and the chosen database, so that a command would run on another one.
+   */
+  private static class SingleConnection extends Connection {
+    /** Without a value here: it is set while the constructor above this one still runs. */
+    private boolean wasOpened;
+
+    SingleConnection(JedisClientConfig settings) {
+      super(Redis.server, settings);
+    }
+
+    @Override
+    public void connect() {
+      if (wasOpened && !isConnected()) throw new JedisConnectionException("The connection was closed.");
+      super.connect();
+      wasOpened = true;
+    }
+  }
+
   private static class Session extends Wire.Session {
     private volatile Connection connection;
-    private volatile boolean stopped;
+    /** A part of the request itself was sent, and not only what it takes to connect. */
+    private boolean sent;
     private String chosen;
     private long used;
     /** What is listed page by page, and where the pages of it start that are known so far. */
@@ -77,7 +99,7 @@ public class Redis {
 
     @Override
     Object perform(String command, String[] arguments) {
-      stopped = false;
+      sent = false;
       try {
         return switch (command) {
           case "product" -> product();
@@ -95,31 +117,47 @@ public class Redis {
           }
           default -> throw new IllegalArgumentException("unknown command " + command);
         };
-      } catch (JedisConnectionException error) {
+      } catch (JedisDataException | IllegalStateException error) {
+        // The server or this program refused something, after all answers were read.
+        throw error;
+      } catch (RuntimeException | Error error) {
+        // Anything else, such as too little memory, can leave a part of an answer for the next command to read.
         discard();
-        if (stopped) throw new IllegalStateException("Stopped. What the server had begun, it may still finish.");
+        if (isStopped() && error instanceof JedisConnectionException) {
+          throw new IllegalStateException(
+              sent ? "Stopped. What the server had begun, it may still finish." : Wire.NOT_RUN);
+        }
         throw error;
       } finally {
         used = System.currentTimeMillis();
       }
     }
 
-    /** Connects when needed, and changes to a database. */
+    /** Connects when needed, and changes to a database. Whatever happens, the request itself is not sent by that. */
     private void use(String wanted) {
+      try {
+        connect(wanted);
+      } finally {
+        sent = false;
+      }
+    }
+
+    private void connect(String wanted) {
+      if (connection != null && !connection.isConnected()) discard();
       boolean idle = System.currentTimeMillis() - used > IDLE_MS;
       if (connection != null && idle) {
         try {
-          call("PING");
+          ping();
         } catch (JedisConnectionException error) {
           discard();
+          if (isStopped()) throw error;
         }
       }
       if (connection == null) {
         String user = SETTINGS.getOrDefault("user", "");
         String password = SETTINGS.getOrDefault("password", "");
         connection =
-            new Connection(
-                server,
+            new SingleConnection(
                 DefaultJedisClientConfig.builder()
                     // Without HELLO, which servers before 6 do not know.
                     .serverDefaultProtocol()
@@ -138,6 +176,15 @@ public class Redis {
       }
     }
 
+    /** Fails when the server is gone or wants a password. A user may not be allowed to ask, which is an answer too. */
+    private void ping() {
+      try {
+        call("PING");
+      } catch (JedisDataException error) {
+        if (!String.valueOf(error.getMessage()).startsWith("NOPERM")) throw error;
+      }
+    }
+
     private void discard() {
       Connection old = connection;
       connection = null;
@@ -151,7 +198,6 @@ public class Redis {
 
     @Override
     void cancel() throws IOException {
-      stopped = true;
       Connection running = connection;
       if (running != null) running.forceDisconnect();
     }
@@ -162,6 +208,9 @@ public class Redis {
     }
 
     private void send(byte[]... words) {
+      // Such as while it was still connecting.
+      if (isStopped()) throw new JedisConnectionException("Stopped.");
+      sent = true;
       ProtocolCommand name = () -> words[0];
       connection.sendCommand(name, Arrays.copyOfRange(words, 1, words.length));
     }
@@ -203,7 +252,7 @@ public class Redis {
 
     private String product() {
       use(database);
-      call("PING");
+      ping();
       send("INFO", "server");
       String about = receiveOrNull() instanceof byte[] bytes ? show(bytes) : "";
       for (String[] name : new String[][] {{"valkey_version:", "Valkey "}, {"redis_version:", "Redis "}}) {
@@ -217,7 +266,7 @@ public class Redis {
     /** Those that hold something, and the one of the connection. */
     private List<Object> databases() {
       use(database);
-      call("PING");
+      ping();
       Set<Integer> numbers = new TreeSet<>(List.of(0, Integer.parseInt(database)));
       send("INFO", "keyspace");
       if (receiveOrNull() instanceof byte[] bytes) {
@@ -458,12 +507,13 @@ public class Redis {
       try {
         answer = call(Arrays.stream(words).map(Redis::unescape).toArray(byte[][]::new));
       } catch (JedisConnectionException error) {
-        if (stopped) throw error;
+        if (isStopped()) throw error;
         discard();
         throw new IllegalStateException(
             Wire.describe(error) + "\nIt is not known whether the server has run the command.");
+      } finally {
+        if (connection != null && connection.isConnected()) connection.rollbackTimeout();
       }
-      connection.rollbackTimeout();
       List<?> values = answer instanceof List<?> list ? list : Arrays.asList(answer);
       if (answer instanceof byte[] text && REPORTS.contains(name)) values = show(text).strip().lines().toList();
       int width = pair == null || values.size() % 2 != 0 ? 1 : 2;

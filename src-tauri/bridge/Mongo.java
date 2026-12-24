@@ -128,18 +128,21 @@ public class Mongo {
     /** What runs belongs to it on the server, which can then be told to end that. */
     private ClientSession session;
 
-    private boolean stopped;
-
-    private synchronized ClientSession begin() {
-      session = client().startSession(ClientSessionOptions.builder().causallyConsistent(false).build());
-      return session;
+    private ClientSession begin() {
+      ClientSession begun =
+          client().startSession(ClientSessionOptions.builder().causallyConsistent(false).build());
+      synchronized (this) {
+        session = begun;
+        // While it was still connecting. From here on the server can be told.
+        if (isStopped()) throw new IllegalStateException(Wire.NOT_RUN);
+        return session;
+      }
     }
 
     @Override
     Object perform(String command, String[] arguments) {
       synchronized (this) {
         running = Thread.currentThread();
-        stopped = false;
       }
       try {
         return switch (command) {
@@ -176,7 +179,7 @@ public class Mongo {
     }
 
     private synchronized String reasonOf(MongoException error) {
-      if (stopped) return "Stopped. What was changed before that stays.";
+      if (isStopped()) return "Stopped. What was changed before that stays.";
       if (error instanceof MongoSecurityException) {
         return "The server refused the user or the password. The parameter authSource names the database of the user,"
             + " such as authSource=admin.";
@@ -196,7 +199,6 @@ public class Mongo {
       BsonDocument id;
       synchronized (this) {
         if (running == null) return;
-        stopped = true;
         // While it still looks for a server; the server itself does not notice this.
         running.interrupt();
         if (session == null) return;

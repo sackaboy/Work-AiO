@@ -13,6 +13,7 @@ use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::Instant,
 };
 
 use serde_json::Value;
@@ -30,10 +31,20 @@ pub const TREE: &str = "tree";
 /// Locked while it is opened, which takes some time. Others are not held up.
 type Slot = Arc<Mutex<Option<Arc<Bridge>>>>;
 
+#[derive(Default)]
+struct Starting {
+    /// How many requests wait.
+    requests: usize,
+    /// How often the session was stopped meanwhile.
+    stops: usize,
+}
+
 pub struct Databases {
     folder: PathBuf,
     /// By connection.
     open: Mutex<HashMap<i64, Slot>>,
+    /// Sessions that wait for their connection to be opened.
+    starting: Mutex<HashMap<(i64, String), Starting>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -46,6 +57,7 @@ impl Databases {
         Self {
             folder,
             open: Mutex::default(),
+            starting: Mutex::default(),
         }
     }
 
@@ -67,6 +79,35 @@ impl Databases {
         Ok(bridge)
     }
 
+    /// The same for a statement of a session, which fails when that is stopped or
+    /// closed before the program could know of it.
+    pub fn connect_for(
+        &self,
+        repository: &Repository,
+        id: i64,
+        session: &str,
+    ) -> Result<Arc<Bridge>, String> {
+        let key = (id, session.to_owned());
+        let before = {
+            let mut starting = lock(&self.starting);
+            let session = starting.entry(key.clone()).or_default();
+            session.requests += 1;
+            session.stops
+        };
+        let bridge = self.connect(repository, id);
+        let mut starting = lock(&self.starting);
+        let session = starting.entry(key.clone()).or_default();
+        session.requests -= 1;
+        let is_stopped = session.stops != before;
+        if session.requests == 0 {
+            starting.remove(&key);
+        }
+        if is_stopped {
+            return Err("Stopped before it ran.".to_owned());
+        }
+        bridge
+    }
+
     /// Ends everything that runs on these connections, such as after a change of the password.
     pub fn disconnect(&self, ids: &[i64]) {
         for id in ids {
@@ -80,10 +121,18 @@ impl Databases {
     /// Stops what runs in a session, and with `close` ends the session too. A
     /// connection that is not open has none.
     pub fn stop_session(&self, id: i64, session: &str, close: bool) -> Result<(), String> {
+        let asked = Instant::now();
+        if let Some(session) = lock(&self.starting).get_mut(&(id, session.to_owned())) {
+            session.stops += 1;
+        }
         let slot = lock(&self.open).get(&id).cloned();
         let Some(bridge) = slot.and_then(|slot| lock(&slot).clone()) else {
             return Ok(());
         };
+        // It has only started meanwhile, so what it runs was asked for after this.
+        if !close && bridge.ready > asked {
+            return Ok(());
+        }
         let command = if close { "close" } else { "cancel" };
         bridge.call(session, command, &[]).map(drop)
     }

@@ -138,7 +138,7 @@ const READING_FORMS: &[(&str, &[&str])] = &[
     ("SLOWLOG", &["GET", "LEN"]),
 ];
 
-/// They change what later answers mean, or never stop answering.
+/// They change what later answers mean, or answer more than once.
 const NEVER: &[&str] = &[
     "ASKING",
     "AUTH",
@@ -149,12 +149,15 @@ const NEVER: &[&str] = &[
     "MULTI",
     "PSUBSCRIBE",
     "PSYNC",
+    "PUNSUBSCRIBE",
     "QUIT",
     "REPLCONF",
     "RESET",
     "SSUBSCRIBE",
     "SUBSCRIBE",
+    "SUNSUBSCRIBE",
     "SYNC",
+    "UNSUBSCRIBE",
     "UNWATCH",
     "WATCH",
 ];
@@ -262,6 +265,9 @@ pub fn escape(bytes: &[u8]) -> String {
     text
 }
 
+/// The editor shows the last three as one line, but whoever wrote them meant two.
+const LINE_ENDS: [char; 5] = ['\n', '\r', '\u{85}', '\u{2028}', '\u{2029}'];
+
 /// Splits a line like redis-cli does: `"a\x00 b"` with escapes, `'a b'` without.
 /// Lines that start with `#` are comments.
 fn split(text: &str) -> Result<Vec<Vec<u8>>, String> {
@@ -281,10 +287,13 @@ fn split(text: &str) -> Result<Vec<Vec<u8>>, String> {
         if lines > 1 {
             return Err("run one command at a time".to_owned());
         }
-        while !rest.is_empty() && !rest.starts_with(['\n', '\r']) {
+        while !rest.is_empty() && !rest.starts_with(LINE_ENDS) {
             let (word, next) = first(rest)?;
             words.push(word);
-            rest = next.trim_start_matches([' ', '\t']);
+            // The same as what ends a word, or the next one would be empty for ever.
+            rest = next.trim_start_matches(|letter: char| {
+                letter.is_whitespace() && !LINE_ENDS.contains(&letter)
+            });
         }
         rest = rest.trim_start();
     }

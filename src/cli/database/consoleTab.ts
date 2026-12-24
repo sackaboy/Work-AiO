@@ -38,8 +38,12 @@ const DIALECTS: Partial<Record<Engine, SQLDialect>> = {
 export function statementAt(state: EditorState, family: Family = "sql"): string {
   const { from, to, empty, head } = state.selection.main;
   if (!empty) return state.sliceDoc(from, to);
-  // Commands of Redis take a line each.
-  if (family === "redis") return state.doc.lineAt(head).text;
+  if (family === "redis") {
+    // Commands take a line each. There is no way back from them, so only at the very end the last one is meant too.
+    const line = state.doc.lineAt(head);
+    const isLast = !state.sliceDoc(line.from).trim();
+    return isLast ? (state.sliceDoc(0, line.from).trimEnd().split("\n").at(-1) ?? "") : line.text;
+  }
   const tree = ensureSyntaxTree(state, state.doc.length, PARSE_MS);
   const statements = tree?.topNode.getChildren("Statement") ?? [];
   const chosen = statements.filter((statement) => statement.from <= head).at(-1) ?? statements[0];
@@ -67,6 +71,10 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
   const log = createLog();
   let answer: Rows | null = null;
   let running = false;
+  /** What runs was stopped. */
+  let stopped = false;
+  /** The tab was closed. */
+  let disposed = false;
   /** Changes wait for Commit. */
   let pending = false;
 
@@ -76,7 +84,10 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
   const commit = button("db-commit", "Keep the changes", "Commit", () => void execute("COMMIT"));
   const rollback = button("db-rollback", "Undo the changes", "Rollback", () => void execute("ROLLBACK"));
   commit.classList.add("primary");
-  const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(log.fail));
+  const stop = button("db-stop", "Stop", "■ Stop", () => {
+    stopped = true;
+    void api.stopDbQuery(id, session, false).catch(log.fail);
+  });
   const csv = button("db-export", "Save these rows as CSV", "Export CSV", () => {
     if (answer) exportCsv(api, host, `${group.name}-${connection.environment}`, answer, log.say, log.fail);
   });
@@ -140,9 +151,10 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
 
   /** Runs a statement, or else what the user chose. One that the user had to agree to keeps its entry in the log. */
   async function execute(sql = statementAt(view.state, family), asked?: LogEntry): Promise<void> {
-    if (running) return;
+    if (running || disposed) return;
     const entry = asked ?? log.start("");
     running = true;
+    stopped = false;
     answer = null;
     grid.show(null);
     entry.sql(sql);
@@ -150,6 +162,10 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     render();
     const waited = pending;
     try {
+      // They could not be read when the tab was opened. Without SQL there has to be one.
+      if (!hasTransactions && !schema.options.length) await listSchemas();
+      // The server knows nothing of this statement yet, so it cannot stop it.
+      if (stopped) throw "Stopped before it ran.";
       const result = await api.runDbQuery(connection, session, { schema: schema.value, sql, pending, confirmed: asked !== undefined });
       if ("confirm" in result) {
         entry.done("Not run.");
@@ -191,6 +207,15 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     return more ? `The first ${text}` : text;
   }
 
+  async function listSchemas(): Promise<void> {
+    const { names, current } = await api.listDbSchemas(id);
+    schema.replaceChildren(
+      hasTransactions ? h("option", { value: "", text: "No schema" }) : "",
+      ...names.map((name) => h("option", { value: name, text: schemaLabel(family, name) })),
+    );
+    schema.value = current ?? "";
+  }
+
   /** Offers the names of the chosen schema while typing. */
   async function complete(): Promise<void> {
     if (!hasTransactions) return;
@@ -214,12 +239,7 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
       void colour().catch(() => {});
       const entry = log.start("Connecting…");
       try {
-        const { names, current } = await api.listDbSchemas(id);
-        schema.replaceChildren(
-          hasTransactions ? h("option", { value: "", text: "No schema" }) : "",
-          ...names.map((name) => h("option", { value: name, text: schemaLabel(family, name) })),
-        );
-        schema.value = current ?? "";
+        await listSchemas();
         entry.done(
           !canWrite(source)
             ? "Connected, read-only"
@@ -241,6 +261,8 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
       render();
     },
     dispose() {
+      disposed = true;
+      stopped = true;
       void api.stopDbQuery(id, session, true).catch(() => {});
       view.destroy();
       element.remove();
