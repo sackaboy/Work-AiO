@@ -80,6 +80,18 @@ export interface TableDetails {
   transactional: boolean;
 }
 
+/**
+ * What the server tells about one side of a table, such as its columns. The first value of a row is the name of the
+ * item, the second one stands next to it, and the others are its properties. `table` has one row of properties.
+ */
+export interface DetailPart {
+  name: string;
+  labels: string[];
+  rows: Array<Array<string | null>>;
+  /** Why it could not be read. */
+  error: string | null;
+}
+
 export interface Rows {
   columns: Array<{ name: string; type: string }>;
   rows: Array<Array<string | null>>;
@@ -167,7 +179,10 @@ export interface DatabaseApi {
   listDbNames(id: number, schema: string): Promise<Record<string, string[]>>;
   /** `session` belongs to a tab, so that tabs do not wait for each other. */
   readDbRows(connection: DbRef, session: string, page: TablePage): Promise<Rows>;
+  /** The statement that reads the page, or else the DDL of its table. */
+  previewDbRead(connection: DbRef, page: TablePage, ddl: boolean): Promise<string>;
   readDbDdl(connection: DbRef, schema: string, table: string): Promise<string>;
+  readDbDetails(connection: DbRef, schema: string, table: string): Promise<DetailPart[]>;
   /**
    * Runs one statement in a console. `schema` may be empty. `pending` tells that changes wait for Commit,
    * and `confirmed` that the user agreed to a warning.
@@ -207,7 +222,9 @@ export const tauriDatabaseApi: DatabaseApi = {
   readDbTable: (id, schema, table) => invoke("read_database_table", { id, schema, table }),
   listDbNames: (id, schema) => invoke("list_database_names", { id, schema }),
   readDbRows: ({ id, revision }, session, page) => invoke("read_database_rows", { id, revision, session, page }),
+  previewDbRead: ({ id, revision }, page, ddl) => invoke("preview_database_read", { id, revision, page, ddl }),
   readDbDdl: ({ id, revision }, schema, table) => invoke("read_database_ddl", { id, revision, schema, table }),
+  readDbDetails: ({ id, revision }, schema, table) => invoke("read_database_details", { id, revision, schema, table }),
   runDbQuery: ({ id, revision }, session, query) => invoke("run_database_query", { id, revision, session, ...query }),
   previewDbChanges: ({ id, revision }, changes) => invoke("preview_database_changes", { id, revision, changes }),
   submitDbChanges: ({ id, revision }, session, changes) =>

@@ -549,6 +549,39 @@ input {
   white-space: pre-wrap;
 }
 
+/* The bottom of a table, as high as a few statements. */
+.db-log {
+  flex: none;
+  height: 150px;
+  padding: 6px 16px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  font: 12px/1.55 "JetBrains Mono", Menlo, monospace;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.db-log pre,
+.db-log p {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.db-log p {
+  margin-bottom: 6px;
+}
+
+.db-log p,
+.db-log time {
+  color: var(--muted);
+}
+
+.db-log p.error {
+  color: var(--danger);
+}
+
 .db-toolbar select,
 .db-form select,
 .db-form textarea,
@@ -670,6 +703,126 @@ input {
 
 .dialog:has(.db-review) {
   width: min(820px, calc(100vw - 32px));
+}
+
+.dialog:has(.db-details) {
+  width: min(980px, calc(100vw - 32px));
+}
+
+.db-details {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: min(680px, calc(100vh - 180px));
+}
+
+.db-details-main {
+  display: flex;
+  flex: 3;
+  gap: 12px;
+  min-height: 0;
+}
+
+.db-details-tree,
+.db-details-values,
+.db-details-ddl pre {
+  margin: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.db-details-tree {
+  flex: 2;
+  min-width: 0;
+  padding: 6px;
+}
+
+.db-details-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.db-details-item:hover {
+  background: var(--panel);
+}
+
+.db-details-item[aria-current] {
+  background: var(--raised);
+}
+
+.db-details-tree details .db-details-item {
+  padding-left: 26px;
+}
+
+.db-details-tree summary,
+.db-details-none {
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--muted);
+}
+
+.db-details-tree summary .db-more {
+  margin-left: 8px;
+}
+
+.db-details-none {
+  padding-left: 22px;
+}
+
+.db-details-values {
+  display: grid;
+  flex: 3;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-content: start;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 12px 14px;
+}
+
+.db-details-values dt,
+.db-details-values .none {
+  color: var(--muted);
+}
+
+.db-details-values dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.db-details-values dd,
+.db-details-ddl pre {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.db-details-ddl {
+  display: flex;
+  flex: 2;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.db-details-ddl h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.db-details-ddl pre {
+  flex: 1;
+  padding: 10px 12px;
+  font: 12px/1.6 "JetBrains Mono", Menlo, monospace;
 }
 
 .db-hint {

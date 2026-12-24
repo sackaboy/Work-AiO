@@ -122,6 +122,11 @@
   - [x] Tên DB, môi trường, server và quyền ghi hiện ở góc phải phía trên, dưới hàng tab
   - [x] Commit chỉ bấm được khi có thay đổi thật, đo bằng bộ đếm của phiên (MySQL, MariaDB) hoặc số transaction (PostgreSQL)
   - [x] Phát hiện thay đổi ở phần bị cắt khi xóa dòng; kiểm tra JSON trước khi gửi
+- [x] **Xem chi tiết bảng (chỉ xem, không sửa cấu trúc)**
+  - [x] Chuột phải vào bảng hoặc view → *View details*: cây columns, keys, foreign keys, indexes, checks, triggers, grants; thuộc tính bên phải; DDL bên dưới
+  - [x] Đọc từ `information_schema` (MySQL, MariaDB) và `pg_catalog` (PostgreSQL) trong `database/details.rs`; Oracle và SQL Server chỉ có cột và index
+- [x] **Nhật ký SQL ở cuối tab bảng**
+  - [x] Mỗi lần đọc trang, đọc DDL hoặc Submit là một mục: giờ, câu SQL, kết quả hoặc lỗi; giữ 200 mục gần nhất trong tab
 - [ ] **Chặng 3: Redis**
   - [ ] Duyệt key bằng `SCAN` (không dùng `KEYS`), xem giá trị theo kiểu, TTL
   - [ ] Console chạy lệnh Redis, chỉ cho lệnh đọc khi Read-only

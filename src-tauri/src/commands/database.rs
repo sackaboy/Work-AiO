@@ -8,6 +8,7 @@ use super::cli::{Repo, require_cli};
 use crate::database::{
     Databases, TREE,
     changes::TableChanges,
+    details::{self, Part},
     drivers::{self, DriverView},
     engine::{Engine, Kind, PAGE, TablePage},
     store::{ConnectionInput, GroupInput, GroupView},
@@ -217,6 +218,25 @@ pub fn list_database_names<R: Runtime>(
     bridge.call(TREE, "names", &[&schema])
 }
 
+/// The statement that reads a page of a table, or its DDL, for the log of the tab.
+#[tauri::command(async)]
+pub fn preview_database_read<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    id: i64,
+    revision: i64,
+    page: TablePage,
+    ddl: bool,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let (engine, _) = access(&repository, id, revision)?;
+    if ddl {
+        engine.ddl_sql(&page.schema, &page.table)
+    } else {
+        engine.read_statement(&engine.page_sql(&page))
+    }
+}
+
 /// `session` belongs to a tab, so that tabs do not wait for each other.
 #[tauri::command(async)]
 pub fn read_database_rows<R: Runtime>(
@@ -256,6 +276,23 @@ pub fn read_database_ddl<R: Runtime>(
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| "the server did not answer with a statement".to_owned())
+}
+
+/// Everything about a table, to look at.
+#[tauri::command(async)]
+pub fn read_database_details<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    revision: i64,
+    schema: String,
+    table: String,
+) -> Result<Vec<Part>, String> {
+    require_cli(&window)?;
+    let (engine, _) = access(&repository, id, revision)?;
+    let bridge = databases.connect(&repository, id)?;
+    details::read(&bridge, engine, &schema, &table)
 }
 
 /// Runs one statement in a console. `schema` may be empty. On a connection that may

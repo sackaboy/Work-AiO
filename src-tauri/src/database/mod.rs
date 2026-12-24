@@ -3,6 +3,7 @@
 
 pub mod bridge;
 pub mod changes;
+pub mod details;
 pub mod drivers;
 pub mod engine;
 pub mod store;

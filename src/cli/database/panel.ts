@@ -17,6 +17,7 @@ import {
   type Schemas,
   type TableDetails,
 } from "./api";
+import { openDetailsDialog } from "./details";
 import { openConnectionDialog, openDriversDialog, openGroupDialog } from "./dialogs";
 
 const FOLDED_KEY = "carson-cli.databases";
@@ -425,6 +426,11 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
           anchor,
           [
             { label: "Show rows", testid: "db-rows", run: () => openTable("rows") },
+            {
+              label: "View details",
+              testid: "db-details",
+              run: () => openDetailsDialog(host, api, source, schema, table.name, table.view),
+            },
             ...(driver.has_ddl ? [{ label: "Show DDL", testid: "db-ddl", run: () => openTable("ddl") }] : []),
             {
               label: "Copy name",

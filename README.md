@@ -163,6 +163,13 @@ its rows, 500 at a time, with *WHERE*, *ORDER BY*, the DDL (MySQL and MariaDB) a
 of the page as CSV. `❯_` opens a console: `Cmd+Enter` runs the selection or the statement at
 the cursor.
 
+The bottom of a table lists the statements that ran for it, with their time and what came of
+them, also when they failed. Values that you submit are written out in them.
+
+Right-click a table and choose *View details* for its comment, engine and size, and for its
+columns, keys, foreign keys, indexes, checks, triggers and grants. Click one of them for its
+properties. Oracle and SQL Server show only columns and indexes.
+
 At the top right, below the tabs, both name the server, whether data can be changed, and the
 database with its environment, which is red when changes are possible.
 

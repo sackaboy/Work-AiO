@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliApi, Space } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import type { ConnectionInput, DbConnection, DbGroup, DbRef, Driver, Rows, TableChanges, TableDetails, TablePage } from "../cli/database/api";
+import type { ConnectionInput, DbConnection, DbGroup, DbRef, DetailPart, Driver, Rows, TableChanges, TableDetails, TablePage } from "../cli/database/api";
 import { statementAt } from "../cli/database/consoleTab";
 import { createDraft, rowKey } from "../cli/database/draft";
 import { keepLineEnds, toCsv } from "../cli/database/grid";
@@ -98,6 +98,23 @@ async function start<Overrides extends Partial<CliApi> = object>(groups: DbGroup
     listDbNames: async () => ({ orders: ["id", "note"] }),
     readDbRows: vi.fn(async (_id: DbRef, _session: string, _page: TablePage) => page([["1", null]], true)),
     readDbDdl: vi.fn(async () => "CREATE TABLE orders"),
+    previewDbRead: vi.fn(async (_id: DbRef, { table, filter }: TablePage, ddl: boolean) =>
+      ddl ? `SHOW CREATE TABLE ${table}` : `SELECT * FROM ${table}${filter && `\nWHERE (${filter}\n)`}`,
+    ),
+    readDbDetails: vi.fn(async (): Promise<DetailPart[]> => [
+      { name: "table", labels: ["Name", "Comment"], rows: [["orders", "배너 관리"]], error: null },
+      {
+        name: "columns",
+        labels: ["Name", "About", "Type", "Default", "Primary key"],
+        rows: [
+          ["id", "bigint", "bigint", null, "yes"],
+          ["note", "text = 'x'", "text", "x", "no"],
+        ],
+        error: null,
+      },
+      { name: "triggers", labels: ["Name", "About"], rows: [], error: null },
+      { name: "grants", labels: [], rows: [], error: "not allowed" },
+    ]),
     runDbQuery: vi.fn(async () => ({ ...page([["7", "x"]]), pending: false })),
     stopDbQuery: vi.fn(async () => {}),
     ...overrides,
@@ -108,6 +125,14 @@ async function start<Overrides extends Partial<CliApi> = object>(groups: DbGroup
   return { api, drivers };
 }
 
+/** The last line at the bottom of a tab. */
+const said = (): string => all(root, "db-status").at(-1)!.textContent!;
+/** The statements in the log without their time, each with its result. */
+const logged = (): string[][] =>
+  Array.from(byId(root, "db-log").children, (entry) => [
+    entry.querySelector("pre")!.textContent!.replace(/^\d\d:\d\d:\d\d /, ""),
+    entry.querySelector("p")!.textContent!,
+  ]);
 const names = (testid: string): string[] =>
   all(root, testid).map((row) => row.querySelector(".db-name")!.textContent!);
 const row = (testid: string, name: string): HTMLElement =>
@@ -336,7 +361,7 @@ describe("Rows of a table", () => {
     expect(byId(root, "tab").textContent).toContain("orders · production");
     expect(byId(root, "db-place").textContent).toBe("Orders · production");
     expect(byId(root, "db-grid").querySelector("td.null")!.textContent).toBe("NULL");
-    expect(byId(root, "db-status").textContent).toBe("Rows 1–1 of more · 3 ms · read-only");
+    expect(said()).toBe("Rows 1–1 of more · 3 ms · read-only");
     // It is no agent.
     expect(maybe(root, "agents-count")).toBeNull();
 
@@ -369,6 +394,36 @@ describe("Rows of a table", () => {
     expect(asked(api).filter).toBe("id > 5");
   });
 
+  it("list what was run at the bottom, with what came of it", async () => {
+    let answer: (rows: Rows) => void = () => {};
+    const readDbRows = vi
+      .fn<CliApi["readDbRows"]>()
+      .mockResolvedValueOnce(page([["1", "a"]]))
+      .mockRejectedValueOnce("You have an error in your SQL syntax")
+      .mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    await openOrders({ readDbRows });
+    const filter = byId<HTMLInputElement>(root, "db-filter");
+    for (const wanted of ["oops", "id > 1 -- new"]) {
+      type(filter, wanted);
+      filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+      await flush();
+    }
+    const all3 = [
+      ["SELECT * FROM orders", "Rows 1–1 · 3 ms · read-only"],
+      ["SELECT * FROM orders WHERE (oops )", "You have an error in your SQL syntax"],
+      ["SELECT * FROM orders\nWHERE (id > 1 -- new\n)", "Reading…"],
+    ];
+    expect(logged()).toEqual(all3);
+    answer(page([]));
+    await flush();
+    all3[2][1] = "No rows · 3 ms · read-only";
+    expect(logged()).toEqual(all3);
+
+    click(byId(root, "db-view"));
+    await flush();
+    expect(logged().at(-1)).toEqual(["SHOW CREATE TABLE orders", "Done"]);
+  });
+
   it("keep the last page when a filter is wrong", async () => {
     await openOrders({
       readDbRows: vi.fn(async (_id: DbRef, _session: string, { filter }: TablePage) => {
@@ -380,7 +435,7 @@ describe("Rows of a table", () => {
     type(filter, "oops");
     filter.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await flush();
-    expect(byId(root, "db-status").textContent).toContain("SQL syntax");
+    expect(said()).toContain("SQL syntax");
     expect(byId(root, "db-grid").querySelectorAll("tbody tr")).toHaveLength(1);
   });
 
@@ -423,7 +478,7 @@ describe("Rows of a table", () => {
     expect(saveCsv).toHaveBeenCalledOnce();
     rightClick(byId(root, "db-grid").querySelectorAll("td")[1]);
     click(byId(root, "copy-value"));
-    expect(byId(root, "db-status").textContent).toContain("only the part");
+    expect(said()).toContain("only the part");
     vi.unstubAllGlobals();
   });
 
@@ -517,7 +572,10 @@ describe("Changing rows", () => {
     ]);
     // Read again, as the server may have changed more.
     expect(api.readDbRows).toHaveBeenCalledTimes(2);
-    expect(byId(root, "db-status").textContent).toContain("4 changes written");
+    expect(logged().slice(-2)).toEqual([
+      ["delete\nupdate\nupdate\ninsert", "4 changes written"],
+      ["SELECT * FROM orders", "Rows 1–3 of more · 3 ms"],
+    ]);
     expect(visible("db-submit")).toBe(false);
   });
 
@@ -529,7 +587,7 @@ describe("Changing rows", () => {
     await submit();
     expect(byId(root, "dialog-error").textContent).toContain("somebody changed");
     click(byId(root, "dialog-cancel"));
-    expect(byId(root, "db-status").textContent).toContain("somebody changed");
+    expect(said()).toContain("somebody changed");
     expect(texts()[0]).toEqual(["1", "a"]);
     expect(byId<HTMLButtonElement>(root, "db-submit").disabled).toBe(false);
   });
@@ -576,7 +634,7 @@ describe("Changing rows", () => {
     await openRows();
     cells(2)[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(maybe(root, "cell-input")).toBeNull();
-    expect(byId(root, "db-status").textContent).toContain("Only a part of this value");
+    expect(said()).toContain("Only a part of this value");
     menu(2, 1, "set-null");
     expect(visible("db-submit")).toBe(false);
   });
@@ -584,7 +642,7 @@ describe("Changing rows", () => {
   it("is not possible without a key or on a read-only connection", async () => {
     const noKey = { columns: [{ name: "id", type: "BIGINT", nullable: false, key: false, remarks: null }], indexes: [], transactional: true };
     await openRows({ readDbTable: async () => noKey });
-    expect(byId(root, "db-status").textContent).toContain("neither a primary key nor a unique index");
+    expect(said()).toContain("neither a primary key nor a unique index");
     expect(visible("db-add-row")).toBe(false);
     cells(0)[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
     expect(maybe(root, "cell-input")).toBeNull();
@@ -592,7 +650,7 @@ describe("Changing rows", () => {
     document.body.innerHTML = '<div id="cli"></div>';
     root = document.querySelector<HTMLElement>("#cli")!;
     await openRows({}, two());
-    expect(byId(root, "db-status").textContent).toContain("read-only");
+    expect(said()).toContain("read-only");
     expect(visible("db-add-row")).toBe(false);
     rightClick(cells(0)[1]);
     expect(maybe(root, "delete-row")).toBeNull();
@@ -663,7 +721,7 @@ describe("Changing rows", () => {
     write(0, 1, "{a: 1}");
     click(byId(root, "db-submit"));
     await flush();
-    expect(byId(root, "db-status").textContent).toContain("Row 1: “note” is not valid JSON");
+    expect(said()).toContain("Row 1: “note” is not valid JSON");
     expect(previewDbChanges).not.toHaveBeenCalled();
     write(0, 1, '{"a": "\\" đ"}');
     click(byId(root, "db-submit"));
@@ -678,7 +736,7 @@ describe("Changing rows", () => {
       transactional: false,
     }));
     await openRows({ readDbTable });
-    expect(byId(root, "db-status").textContent).toContain("no transactions");
+    expect(said()).toContain("no transactions");
     expect(visible("db-add-row")).toBe(false);
     readDbTable.mockResolvedValue({ ...(await readDbTable(1, "", "")), transactional: true });
     click(byId(root, "db-reload"));
@@ -955,10 +1013,10 @@ describe("Console", () => {
     click(byId(root, "db-run"));
     await flush();
     expect(runDbQuery.mock.calls[0][2]).toEqual({ schema: "shop", sql: "SELECT 1;", pending: false, confirmed: false });
-    expect(byId(root, "db-status").textContent).toBe("this connection is read-only");
+    expect(said()).toBe("this connection is read-only");
     click(byId(root, "db-run"));
     await flush();
-    expect(byId(root, "db-status").textContent).toBe("The first 1 row · 3 ms");
+    expect(said()).toBe("The first 1 row · 3 ms");
 
     click(all(root, "db-open-console")[0]);
     expect(all(root, "tab")).toHaveLength(1);
@@ -966,7 +1024,6 @@ describe("Console", () => {
 
   describe("that may change data", () => {
     const none = { columns: [], rows: [], cut: [], more: false, ms: 1 };
-    const status = () => byId(root, "db-status").textContent;
     async function openConsole(runDbQuery: CliApi["runDbQuery"]) {
       localStorage.setItem("carson-cli.console:11", "DELETE FROM orders");
       const started = await start(writable(), { runDbQuery });
@@ -980,7 +1037,7 @@ describe("Console", () => {
         sql === "DELETE FROM orders" ? { ...none, updated: 2, pending: true } : ({ pending: false } as never),
       );
       await openConsole(runDbQuery);
-      expect(status()).toBe("Connected. Changes wait for Commit.");
+      expect(said()).toBe("Connected. Changes wait for Commit.");
       const usable = () =>
         ["db-commit", "db-rollback"].map((testid) => {
           const button = byId<HTMLButtonElement>(root, testid);
@@ -992,12 +1049,12 @@ describe("Console", () => {
       runDbQuery.mockResolvedValueOnce({ ...none, updated: 0, pending: false });
       click(byId(root, "db-run"));
       await flush();
-      expect(status()).toBe("0 rows changed · 1 ms");
+      expect(said()).toBe("0 rows changed · 1 ms");
       expect(usable()).toEqual([false, false]);
 
       click(byId(root, "db-run"));
       await flush();
-      expect(status()).toBe("2 rows changed · 1 ms · Not committed yet");
+      expect(said()).toBe("2 rows changed · 1 ms · Not committed yet");
       expect(usable()).toEqual([true, true]);
       click(byId(root, "tab-close"));
       await flush();
@@ -1007,14 +1064,14 @@ describe("Console", () => {
       click(byId(root, "db-commit"));
       await flush();
       expect(runDbQuery.mock.lastCall![2]).toMatchObject({ sql: "COMMIT", pending: true });
-      expect(status()).toBe("Committed");
+      expect(said()).toBe("Committed");
       expect(usable()).toEqual([false, false]);
       click(byId(root, "db-run"));
       await flush();
       runDbQuery.mockResolvedValueOnce({ pending: false, note: "Some tables couldn't be rolled back" } as never);
       click(byId(root, "db-rollback"));
       await flush();
-      expect(status()).toBe("Rolled back · Some tables couldn't be rolled back");
+      expect(said()).toBe("Rolled back · Some tables couldn't be rolled back");
       click(byId(root, "tab-close"));
       await flush();
       expect(all(root, "tab")).toHaveLength(0);
@@ -1029,7 +1086,7 @@ describe("Console", () => {
       await flush();
       expect(byId(root, "dialog").textContent).toContain("Run this on Orders · dev?");
       click(byId(root, "dialog-cancel"));
-      expect(status()).toBe("Not run.");
+      expect(said()).toBe("Not run.");
       expect(runDbQuery).toHaveBeenCalledOnce();
 
       click(byId(root, "db-run"));
@@ -1037,7 +1094,7 @@ describe("Console", () => {
       click(byId(root, "confirm-ok"));
       await flush();
       expect(runDbQuery.mock.lastCall![2]).toMatchObject({ sql: "DELETE FROM orders", confirmed: true });
-      expect(status()).toContain("9 rows changed");
+      expect(said()).toContain("9 rows changed");
     });
 
     it("says when the changes that waited are gone", async () => {
@@ -1050,11 +1107,11 @@ describe("Console", () => {
       for (const expected of ["1 row changed · 1 ms · Not committed yet", "duplicate key · Not committed yet"]) {
         click(byId(root, "db-run"));
         await flush();
-        expect(status()).toBe(expected);
+        expect(said()).toBe(expected);
       }
       click(byId(root, "db-commit"));
       await flush();
-      expect(status()).toBe("the changes that waited for Commit are gone");
+      expect(said()).toBe("the changes that waited for Commit are gone");
       expect(byId<HTMLButtonElement>(root, "db-commit").disabled).toBe(true);
     });
   });
@@ -1070,7 +1127,7 @@ describe("Console", () => {
     expect(api.stopDbQuery).toHaveBeenCalledWith(11, expect.any(String), false);
     fail("Statement cancelled");
     await flush();
-    expect(byId(root, "db-status").textContent).toBe("Statement cancelled");
+    expect(said()).toBe("Statement cancelled");
     expect(byId<HTMLButtonElement>(root, "db-run").disabled).toBe(false);
   });
 
@@ -1095,6 +1152,41 @@ describe("Console", () => {
     click(all(root, "tab")[0]);
     expect(byId(root, "project-name").textContent).toBe("two");
     expect(source()[2]).toBe("Orders · production");
+  });
+
+  async function openDetails(overrides?: Partial<CliApi>) {
+    const { api } = await start([group(1, "Orders", connection(11, "dev"))], overrides);
+    click(row("db-connection", "dev"));
+    await flush();
+    rightClick(row("db-table", "orders"));
+    click(byId(root, "db-details"));
+    return api;
+  }
+
+  it("shows everything about a table, and the properties of what is chosen", async () => {
+    const api = await openDetails();
+    expect(byId(root, "dialog").textContent).toContain("Reading…");
+    await flush();
+    expect(api.readDbDetails).toHaveBeenCalledWith(expect.objectContaining({ id: 11, revision: 1 }), "shop", "orders");
+    expect(byId(root, "dialog").getAttribute("aria-label")).toBe("orders · Orders · dev");
+    expect(byId(root, "db-details-ddl").textContent).toBe("CREATE TABLE orders");
+    const shown = () => Array.from(byId(root, "db-details-values").children, (item) => item.textContent);
+    expect(shown()).toEqual(["Name", "orders", "Comment", "배너 관리"]);
+
+    const items = all(root, "db-details-item");
+    expect(items.map((item) => item.textContent)).toEqual(["ordersshop", "idbigint", "notetext = 'x'"]);
+    click(items[1]);
+    expect(shown()).toEqual(["Name", "id", "Type", "bigint", "Default", "—", "Primary key", "yes"]);
+    expect(items.map((item) => item.getAttribute("aria-current"))).toEqual([null, "true", null]);
+    expect(byId(root, "db-details-tree").textContent).toContain("grants: not allowed");
+    await submit();
+    expect(maybe(root, "dialog")).toBeNull();
+  });
+
+  it("tells why the details of a table cannot be read", async () => {
+    await openDetails({ readDbDetails: () => Promise.reject("there is no table orders any more") });
+    await flush();
+    expect(byId(root, "dialog").textContent).toContain("there is no table orders any more");
   });
 
   it("finds the statement at the cursor", () => {

@@ -12,6 +12,7 @@ use work_noti::{
         Databases,
         bridge::{Address, Bridge, find_java},
         changes::TableChanges,
+        details::{self, Part},
         drivers,
         engine::{Engine, Kind, TablePage},
         store::{ConnectionInput, GroupInput},
@@ -629,6 +630,11 @@ fn reads_through_a_driver_and_undoes_what_changes() {
     let index = index.into_iter().find(|index| index["name"] == "BY_NOTE");
     assert_eq!(index.unwrap()["columns"], json!(["NOTE", "ID"]));
     assert_eq!(tree("names", &["PUBLIC"])["đơnxhàng"], json!(["OTHER"]));
+    // Servers whose own tables were never tried tell what their driver does.
+    let parts = details::read(&bridge, Engine::Oracle, "PUBLIC", "đơn_hàng").unwrap();
+    assert_eq!(detail(&parts, "table", "đơn_hàng", "Schema"), "PUBLIC");
+    assert_eq!(detail(&parts, "columns", "ID", "Primary key"), "yes");
+    assert_eq!(detail(&parts, "indexes", "BY_NOTE", "Columns"), "NOTE, ID");
 
     let error = query("SELECT * FROM nowhere").unwrap_err();
     assert!(error.contains("NOWHERE"), "{error}");
@@ -667,6 +673,18 @@ fn a_long_query_can_be_stopped_and_holds_up_no_other_tab() {
         .call("long", "query", &["", "SELECT 1", "5"])
         .unwrap();
     bridge.call("long", "close", &[]).unwrap();
+}
+
+/// A property of an item in the details of a table.
+fn detail(parts: &[Part], part: &str, item: &str, label: &str) -> String {
+    let part = parts.iter().find(|found| found.name == part).unwrap();
+    assert_eq!(part.error, None, "{}", part.name);
+    let row = part.rows.iter().find(|row| row[0].as_deref() == Some(item));
+    let row = row.unwrap_or_else(|| panic!("{item} is not in {part:?}"));
+    let index = part.labels.iter().position(|found| found == label);
+    row[index.unwrap_or_else(|| panic!("{label} is not in {part:?}"))]
+        .clone()
+        .unwrap_or_else(|| "NULL".to_owned())
 }
 
 /// Submits changes like the page does.
@@ -1126,6 +1144,102 @@ fn changes_rows_of_a_server() {
     }
     let details = bridge.call("tree", "table", &["shop", "edits"]).unwrap();
     assert_eq!(details["transactional"], true);
+
+    // Everything about a table with an odd name.
+    let quoted = engine.table("shop", "chi tiết's");
+    let remark = |text: &str| {
+        if is_postgresql {
+            String::new()
+        } else {
+            format!("COMMENT '{text}'")
+        }
+    };
+    run(
+        &format!(
+            "CREATE TABLE {quoted} (id INT NOT NULL {}, part INT NOT NULL DEFAULT 7, edit_id {},
+             code VARCHAR(9) DEFAULT '', PRIMARY KEY (id, part), CONSTRAINT one_code UNIQUE (code),
+             CONSTRAINT to_edit FOREIGN KEY (edit_id) REFERENCES shop.edits (id) ON DELETE CASCADE,
+             CONSTRAINT positive CHECK (part > 0)) {}",
+            remark("배너 id"),
+            pick("BIGINT", "BIGINT UNSIGNED"),
+            remark("관리 테이블"),
+        ),
+        false,
+    );
+    if is_postgresql {
+        for sql in [
+            format!("COMMENT ON TABLE {quoted} IS '관리 테이블'"),
+            format!("COMMENT ON COLUMN {quoted}.id IS '배너 id'"),
+            "CREATE OR REPLACE FUNCTION shop.keep() RETURNS TRIGGER LANGUAGE plpgsql AS
+             $$ BEGIN RETURN NEW; END $$"
+                .to_owned(),
+            format!(
+                "CREATE TRIGGER look BEFORE INSERT ON {quoted} FOR EACH ROW EXECUTE FUNCTION shop.keep()"
+            ),
+            format!("CREATE INDEX by_part ON {quoted} (part DESC, code)"),
+            format!("GRANT SELECT ON {quoted} TO PUBLIC"),
+        ] {
+            run(&sql, true);
+        }
+        run("COMMIT", true);
+    } else {
+        for sql in [
+            format!(
+                "CREATE TRIGGER shop.look BEFORE INSERT ON {quoted} FOR EACH ROW SET NEW.code = 'x'"
+            ),
+            format!("CREATE INDEX by_part ON {quoted} (part, code(3))"),
+        ] {
+            run(&sql, false);
+        }
+    }
+    let read_details = |table: &str| details::read(&bridge, engine, "shop", table);
+    let parts = read_details("chi tiết's");
+    let gone = read_details("nowhere").unwrap_err();
+    run(&format!("DROP TABLE {quoted}"), false);
+    if is_postgresql {
+        run("COMMIT", true);
+    }
+    assert!(gone.contains("nowhere"), "{gone}");
+    let parts = parts.unwrap();
+    println!("{parts:#?}");
+    assert!(parts.iter().all(|part| part.error.is_none()));
+    let about = |part: &str, item: &str, label: &str| detail(&parts, part, item, label);
+    assert_eq!(about("table", "chi tiết's", "Comment"), "관리 테이블");
+    assert_eq!(about("columns", "id", "Comment"), "배너 id");
+    assert_eq!(about("columns", "id", "Primary key"), "yes");
+    assert_eq!(about("columns", "code", "Primary key"), "no");
+    assert_eq!(about("columns", "part", "Default"), "7");
+    assert_eq!(about("columns", "part", "Nullable"), "no");
+    assert_eq!(
+        about("columns", "code", "Default"),
+        pick("''::character varying", "''")
+    );
+    assert_eq!(about("indexes", "one_code", "Unique"), "yes");
+    assert_eq!(
+        about("indexes", "by_part", "Columns"),
+        pick("part, code", "part, code(3)")
+    );
+    let foreign = about("foreign keys", "to_edit", pick("Definition", "On delete"));
+    assert!(foreign.to_lowercase().contains("cascade"), "{foreign}");
+    if is_postgresql {
+        assert_eq!(
+            about("keys", "chi tiết's_pkey", "Definition"),
+            "PRIMARY KEY (id, part)"
+        );
+        assert_eq!(about("triggers", "look", "Function"), "keep()");
+        assert_eq!(about("grants", "PUBLIC", "Privileges"), "select");
+        about("checks", "positive", "Definition");
+    } else {
+        assert_eq!(about("table", "chi tiết's", "Engine"), "InnoDB");
+        assert_eq!(about("keys", "PRIMARY", "Columns"), "id, part");
+        assert_eq!(about("foreign keys", "to_edit", "To table"), "shop.edits");
+        assert_eq!(about("triggers", "look", "Event"), "insert");
+        // MySQL 5.7 accepts checks but drops them.
+        let version = bridge.call("tree", "product", &[]).unwrap();
+        if !version.as_str().unwrap().contains(" 5.7") {
+            about("checks", "positive", "Expression");
+        }
+    }
 
     // Two that wait for each other: the server undoes one of them, and that is said.
     let other = bridge.clone();

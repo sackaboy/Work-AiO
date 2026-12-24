@@ -96,8 +96,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             database::list_database_tables,
             database::read_database_table,
             database::list_database_names,
+            database::preview_database_read,
             database::read_database_rows,
             database::read_database_ddl,
+            database::read_database_details,
             database::run_database_query,
             database::preview_database_changes,
             database::submit_database_changes,
@@ -211,11 +213,19 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ),
         ("list_database_names", json!({ "id": 1, "schema": "a" })),
         (
+            "preview_database_read",
+            json!({ "id": 1, "revision": 1, "page": { "schema": "a", "table": "b", "filter": "", "order": "", "page": 0 }, "ddl": false }),
+        ),
+        (
             "read_database_rows",
             json!({ "id": 1, "revision": 1, "session": "a", "page": { "schema": "a", "table": "b", "filter": "", "order": "", "page": 0 } }),
         ),
         (
             "read_database_ddl",
+            json!({ "id": 1, "revision": 1, "schema": "a", "table": "b" }),
+        ),
+        (
+            "read_database_details",
             json!({ "id": 1, "revision": 1, "schema": "a", "table": "b" }),
         ),
         (

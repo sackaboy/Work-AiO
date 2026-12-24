@@ -3,12 +3,24 @@ import { openConfirmDialog } from "../../bookmarkDialogs";
 import { openDialog } from "../../dialog";
 import { h } from "../../dom";
 import type { TerminalPane } from "../terminal";
-import { canWrite, type DatabaseApi, type DbSource, newSession, type Rows, type TableChanges } from "./api";
+import {
+  canWrite,
+  type DatabaseApi,
+  type DbSource,
+  newSession,
+  type Rows,
+  type TableChanges,
+  type TablePage,
+} from "./api";
 import { createDraft, type Draft, rowKey } from "./draft";
 import { createGrid, exportCsv } from "./grid";
+import { createLog, type LogEntry } from "./log";
 
 /** Rows on a page; the same as in engine.rs. */
 const PAGE = 500;
+
+/** Only a comment needs the line breaks: without them it would hide what follows. */
+const oneLine = (sql: string): string => (/--|#/.test(sql) ? sql : sql.replace(/\s*\n/g, " "));
 
 export interface DataPane extends TerminalPane {
   view(next: "rows" | "ddl"): void;
@@ -16,7 +28,7 @@ export interface DataPane extends TerminalPane {
 
 /**
  * The rows of a table, page by page, and the statement that creates it. When the connection allows it and the table
- * has a key, rows can be changed. Nothing is written before Submit.
+ * has a key, rows can be changed. Nothing is written before Submit. What was run is listed at the bottom.
  */
 export function createDataPane(
   api: DatabaseApi,
@@ -60,17 +72,17 @@ export function createDataPane(
   const button = (testid: string, label: string, text: string, click: () => void): HTMLButtonElement =>
     h("button", { type: "button", class: "button small", testid, title: label, "aria-label": label, text, on: { click } });
 
+  const log = createLog();
   const filter = input("db-filter", "WHERE", "id > 100 AND status = 'NEW'");
   const order = input("db-order", "ORDER BY", "id DESC");
-  const grid = createGrid(host, { sort, changed: () => render(), refused: fail });
+  const grid = createGrid(host, { sort, changed: () => render(), refused: log.fail });
   const statement = h("pre", { class: "db-statement", testid: "db-statement", tabindex: "0" });
-  const status = h("p", { class: "db-status", role: "status", testid: "db-status" });
   const previous = button("db-previous", "Previous page", "◀", () => go(page - 1));
   const next = button("db-next", "Next page", "▶", () => go(page + 1));
-  const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(fail));
+  const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(log.fail));
   const reload = button("db-reload", "Read again", "↻", () => (current === "ddl" ? void readDdl() : go(page, true)));
   const csv = button("db-export", "Save this page as CSV", "Export CSV", () => {
-    if (rows) exportCsv(api, host, `${table}-${connection.environment}`, rows, say, fail);
+    if (rows) exportCsv(api, host, `${table}-${connection.environment}`, rows, log.say, log.fail);
   });
   const toggle = button("db-view", "Show the statement that creates the table", "DDL", () =>
     view(current === "ddl" ? "rows" : "ddl"),
@@ -111,20 +123,10 @@ export function createDataPane(
     clauses,
     grid.element,
     statement,
-    status,
+    log.element,
   );
 
   const changeCount = (): number => draft?.changes().length ?? 0;
-
-  function fail(thrown: unknown): void {
-    status.classList.add("error");
-    status.textContent = errorMessage(thrown);
-  }
-
-  function say(text: string): void {
-    status.classList.remove("error");
-    status.textContent = text;
-  }
 
   function render(): void {
     const isDdl = current === "ddl";
@@ -146,19 +148,22 @@ export function createDataPane(
     for (const item of [add, revert, submit]) item.disabled = loading || submitting;
   }
 
-  /** Runs `work` unless something newer was asked for before it answered. */
-  async function load<T>(work: () => Promise<T>, done: (value: T) => string): Promise<void> {
+  const pageOf = (wanted: number): TablePage =>
+    ({ schema, table, filter: filter.value, order: order.value, key: key ?? [], page: wanted });
+
+  /** Runs `work` and shows it in the log. Its answer is dropped when something newer was asked for meanwhile. */
+  async function load<T>(work: (entry: LogEntry) => Promise<T>, done: (value: T) => string): Promise<void> {
     const mine = (turn += 1);
+    const entry = log.start("Reading…");
     loading = true;
-    say("Reading…");
     render();
     try {
-      const value = await work();
-      if (mine !== turn) return;
-      say(done(value));
+      const value = await work(entry);
+      if (mine !== turn) return entry.done("Not shown, as something newer was asked for");
+      entry.done(done(value));
     } catch (thrown) {
+      entry.fail(thrown);
       if (mine !== turn) return;
-      fail(thrown);
     }
     loading = false;
     render();
@@ -202,12 +207,13 @@ export function createDataPane(
     }
   }
 
-  async function read(wanted: number, before = ""): Promise<void> {
+  async function read(wanted: number): Promise<void> {
     await load(
-      async () => {
+      async (entry) => {
         await findKey();
-        const [where, by] = [filter.value, order.value];
-        return api.readDbRows(connection, session, { schema, table, filter: where, order: by, key: key ?? [], page: wanted });
+        const asked = pageOf(wanted);
+        entry.sql(oneLine(await api.previewDbRead(connection, asked, false)));
+        return api.readDbRows(connection, session, asked);
       },
       (found) => {
         rows = found;
@@ -216,7 +222,7 @@ export function createDataPane(
         const start = page * PAGE;
         const { length } = found.rows;
         const range = length ? `Rows ${start + 1}–${start + length}${found.more ? " of more" : ""}` : "No rows";
-        return [before, range, `${found.ms} ms`, viewOnly].filter(Boolean).join(" · ");
+        return [range, `${found.ms} ms`, viewOnly].filter(Boolean).join(" · ");
       },
     );
   }
@@ -230,10 +236,13 @@ export function createDataPane(
 
   const readDdl = (): Promise<void> =>
     load(
-      () => api.readDbDdl(connection, schema, table),
+      async (entry) => {
+        entry.sql(await api.previewDbRead(connection, pageOf(0), true));
+        return api.readDbDdl(connection, schema, table);
+      },
       (text) => {
         ddl = text;
-        return "";
+        return "Done";
       },
     );
 
@@ -259,12 +268,12 @@ export function createDataPane(
     const count = changes.changes.length;
     if (!count || submitting) return;
     const wrong = wrongJson(changes);
-    if (wrong) return fail(wrong);
+    if (wrong) return log.fail(wrong);
     let text: string;
     try {
       text = await api.previewDbChanges(connection, changes);
     } catch (thrown) {
-      return fail(thrown);
+      return log.fail(thrown);
     }
     const what = `${count} ${count === 1 ? "change" : "changes"}`;
     openDialog(host, {
@@ -280,17 +289,20 @@ export function createDataPane(
       async onSubmit() {
         submitting = true;
         render();
+        const entry = log.start("Writing…");
+        entry.sql(text);
         try {
           await api.submitDbChanges(connection, session, changes);
+          entry.done(`${what} written`);
         } catch (thrown) {
           // Also here, for when the dialog was closed meanwhile.
-          fail(thrown);
+          entry.fail(thrown);
           throw thrown;
         } finally {
           submitting = false;
           render();
         }
-        void read(page, `${what} written`);
+        void read(page);
         return null;
       },
     });
@@ -308,7 +320,6 @@ export function createDataPane(
 
   function view(wanted: "rows" | "ddl"): void {
     current = wanted;
-    say("");
     if (wanted === "ddl" && ddl === null) void readDdl();
     else if (wanted === "rows" && rows === null) void read(0);
     else render();
