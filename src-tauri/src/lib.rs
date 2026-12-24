@@ -165,6 +165,8 @@ pub fn run() {
             commands::database::read_database_rows,
             commands::database::read_database_ddl,
             commands::database::run_database_query,
+            commands::database::preview_database_changes,
+            commands::database::submit_database_changes,
             commands::database::stop_database_query,
             commands::database::save_csv
         ])

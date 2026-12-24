@@ -2,6 +2,7 @@
 //! connection for each environment, and what is read through them.
 
 pub mod bridge;
+pub mod changes;
 pub mod drivers;
 pub mod engine;
 pub mod store;
@@ -109,6 +110,7 @@ impl Databases {
         let address = Address {
             url,
             uses_catalogs: engine.uses_catalogs(),
+            read_only: connection.read_only || !engine.can_write(),
             properties,
         };
         Bridge::start(

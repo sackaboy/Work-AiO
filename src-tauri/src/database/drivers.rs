@@ -81,6 +81,8 @@ pub struct DriverView {
     pub port: u16,
     pub quotes: [char; 2],
     pub has_ddl: bool,
+    /// Data can be changed, not only read.
+    pub can_write: bool,
     pub version: &'static str,
     pub vendor: &'static str,
     /// Where it is downloaded from.
@@ -100,6 +102,7 @@ pub fn list(folder: &Path) -> Vec<DriverView> {
                 port: engine.port(),
                 quotes: engine.quotes(),
                 has_ddl: engine.has_ddl(),
+                can_write: engine.can_write(),
                 version: driver.version,
                 vendor: driver.vendor,
                 url: format!("{MAVEN}/{}", driver.path),

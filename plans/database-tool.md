@@ -51,8 +51,21 @@
 - Chỉ mất khi **Unpin tab** (trở về project ban đầu) hoặc đóng. Gỡ project ban đầu khỏi Carson thì tab đã pin vẫn còn.
 - Kéo thả đổi thứ tự được trong nhóm đã pin; tab thường không chen lên trước.
 
+**Sửa dữ liệu (chặng 2: MySQL, MariaDB, PostgreSQL)**
+- Mỗi connection có ô **Read-only**, mặc định bật. Tắt đi mới sửa được, và nhãn môi trường chuyển sang màu đỏ. Oracle và SQL Server vẫn chỉ đọc.
+- Trong tab dữ liệu: bấm đúp để sửa ô, đặt `NULL`, thêm dòng, xóa dòng. Thay đổi được tô màu và chỉ nằm trong tab.
+- **Submit** cho xem trước câu SQL rồi ghi tất cả trong một transaction; một dòng lỗi thì không ghi gì. **Revert** để bỏ. Đóng tab, đổi filter, sắp xếp hay sang trang khi còn sửa dở thì app hỏi trước.
+- Chỉ ghi cột đã sửa, tìm dòng theo khóa: khóa chính, hoặc unique index có mọi cột `NOT NULL`. **Không có cả hai thì chỉ xem.**
+- Trước khi ghi, app khóa dòng và so với giá trị đang hiện. Người khác đã đổi thì báo xung đột, không ghi đè. Mỗi thay đổi phải trúng đúng 1 dòng, nếu không thì rollback.
+- Ô chỉ hiện một phần (text quá dài, BLOB) thì không sửa được.
+
+**Console có transaction (chặng 2)**
+- Thay đổi nằm trong một transaction qua nhiều câu lệnh, cho đến khi bấm **Commit** hoặc **Rollback**. Đóng tab khi chưa commit thì app hỏi.
+- `UPDATE`/`DELETE` không có `WHERE`, `DROP`, `TRUNCATE` phải xác nhận. MySQL và MariaDB tự commit với lệnh DDL, app báo trước điều này nếu còn thay đổi chưa commit.
+- Mất kết nối khi chưa commit thì app báo rõ, không lặng lẽ nối lại.
+
 **An toàn**
-- Chặng 1 **chỉ đọc hoàn toàn**, có ba lớp: chỉ nhận một câu lệnh đọc mỗi lần (`SELECT`, `SHOW`, `EXPLAIN`…), phiên được đặt read-only ở server, và luôn rollback sau mỗi câu.
+- Connection Read-only có ba lớp: chỉ nhận một câu lệnh đọc mỗi lần (`SELECT`, `SHOW`, `EXPLAIN`…), phiên được đặt read-only ở server, và luôn rollback sau mỗi câu.
 - Chỉ cửa sổ `cli` gọi được các lệnh DB.
 - Mật khẩu lưu ở bảng riêng trong SQLite của app, giống token Jira hiện tại, không gửi lại giao diện, không nằm trên dòng lệnh. Mật khẩu này **không được mã hóa** trên đĩa.
 
@@ -64,13 +77,13 @@
 
 **Rust và Java**
 - `src-tauri/bridge/Bridge.java` (mới): nạp driver, đọc cấu trúc, chạy và dừng câu lệnh.
-- `src-tauri/migrations/009_databases.sql` (mới), `src-tauri/src/repository.rs`: bảng group, connection, mật khẩu.
-- `src-tauri/src/database/` (mới): `engine.rs` (từng loại DB, tạo câu SQL, chặn lệnh ghi), `drivers.rs` (tải và kiểm tra driver), `store.rs` (lưu group và connection), `bridge.rs` (nói chuyện với Java), `mod.rs`.
+- `src-tauri/migrations/009_databases.sql`, `010_database_changes.sql` (mới), `src-tauri/src/repository.rs`: bảng group, connection, mật khẩu, quyền ghi.
+- `src-tauri/src/database/` (mới): `engine.rs` (từng loại DB, tạo câu SQL, chặn lệnh ghi), `drivers.rs` (tải và kiểm tra driver), `changes.rs` (thay đổi trên bảng), `store.rs` (lưu group và connection), `bridge.rs` (nói chuyện với Java), `mod.rs`.
 - `src-tauri/src/commands/database.rs` (mới), `src-tauri/src/commands/mod.rs`, `src-tauri/src/lib.rs`: các lệnh cho giao diện, dừng Java khi thoát.
 - `src-tauri/tests/database_test.rs` (mới), `src-tauri/tests/cli_window_test.rs`: test.
 
 **Frontend**
-- `src/cli/database/` (mới): `api.ts`, `panel.ts` (cây), `dialogs.ts` (group, connection, driver), `grid.ts`, `dataTab.ts`, `consoleTab.ts`.
+- `src/cli/database/` (mới): `api.ts`, `panel.ts` (cây), `dialogs.ts` (group, connection, driver), `grid.ts`, `draft.ts` (thay đổi chưa ghi), `dataTab.ts`, `consoleTab.ts`.
 - `src/cli/api.ts`, `src/cli/app.ts`, `src/cli/tabs.ts`: nút **DB** và hai loại tab mới.
 - `src/cli/cli.css`: kiểu cho cây, lưới và console.
 - `package.json`: khai báo trực tiếp `@codemirror/lang-sql` (đã có sẵn qua `@codemirror/language-data`).
@@ -89,10 +102,13 @@
   - [ ] Thử với Oracle và SQL Server thật
 - [x] **Pin tab DB ở mọi project**
   - [x] Test: đổi project, unpin, đóng, gỡ project, chỉ có ở tab DB
-- [ ] **Chặng 2: sửa dữ liệu**
-  - [ ] Ô **Read-only** cho từng connection, mặc định bật
-  - [ ] Sửa ô, thêm, xóa dòng, Submit và Revert trong một transaction; bảng không có khóa chính thì chỉ xem
-  - [ ] Xác nhận câu lệnh nguy hiểm: `UPDATE`/`DELETE` không có `WHERE`, `DROP`, `TRUNCATE`
+- [x] **Chặng 2: sửa dữ liệu (MySQL, MariaDB, PostgreSQL)**
+  - [x] Ô **Read-only** cho từng connection, mặc định bật
+  - [x] Sửa ô, thêm, xóa dòng, xem trước SQL, Submit và Revert
+  - [x] Tìm dòng theo khóa, báo xung đột, chỉ xem khi không có khóa
+  - [x] Console: transaction qua nhiều câu lệnh, Commit và Rollback
+  - [x] Xác nhận câu lệnh nguy hiểm
+  - [x] Thử với MySQL 8.4, MySQL 5.7, PostgreSQL 17, MariaDB 11 thật
 - [ ] **Chặng 3: Redis**
   - [ ] Duyệt key bằng `SCAN` (không dùng `KEYS`), xem giá trị theo kiểu, TTL
   - [ ] Console chạy lệnh Redis, chỉ cho lệnh đọc khi Read-only

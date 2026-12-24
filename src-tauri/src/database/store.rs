@@ -28,6 +28,7 @@ pub struct ConnectionView {
     pub username: String,
     pub database: String,
     pub parameters: String,
+    pub read_only: bool,
     pub has_password: bool,
 }
 
@@ -54,6 +55,7 @@ pub struct ConnectionInput {
     pub password: Option<String>,
     pub database: String,
     pub parameters: String,
+    pub read_only: bool,
 }
 
 fn text(error: rusqlite::Error) -> String {
@@ -168,7 +170,8 @@ impl Repository {
             Some(id) => transaction
                 .execute(
                     "UPDATE database_connections SET environment = ?1, host = ?2, port = ?3,
-                     username = ?4, database = ?5, parameters = ?6 WHERE id = ?7 AND group_id = ?8",
+                     username = ?4, database = ?5, parameters = ?6, read_only = ?7
+                     WHERE id = ?8 AND group_id = ?9",
                     params![
                         environment,
                         host,
@@ -176,6 +179,7 @@ impl Repository {
                         username,
                         database,
                         parameters,
+                        input.read_only,
                         id,
                         input.group_id
                     ],
@@ -184,9 +188,9 @@ impl Repository {
             None => transaction
                 .execute(
                     "INSERT INTO database_connections
-                     (environment, host, port, username, database, parameters, group_id, position)
-                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, COALESCE(MAX(position) + 1, 0)
-                     FROM database_connections WHERE group_id = ?7",
+                     (environment, host, port, username, database, parameters, read_only, group_id, position)
+                     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, COALESCE(MAX(position) + 1, 0)
+                     FROM database_connections WHERE group_id = ?8",
                     params![
                         environment,
                         host,
@@ -194,6 +198,7 @@ impl Repository {
                         username,
                         database,
                         parameters,
+                        input.read_only,
                         input.group_id
                     ],
                 )
@@ -239,8 +244,8 @@ impl Repository {
     pub fn database_connection(&self, id: i64) -> Result<ConnectionInput, String> {
         self.lock()?
             .query_row(
-                "SELECT group_id, environment, host, port, username, password, database, parameters
-                 FROM database_connections
+                "SELECT group_id, environment, host, port, username, password, database, parameters,
+                 read_only FROM database_connections
                  LEFT JOIN database_passwords ON connection_id = database_connections.id
                  WHERE database_connections.id = ?1",
                 [id],
@@ -255,6 +260,7 @@ impl Repository {
                         password: row.get(5)?,
                         database: row.get(6)?,
                         parameters: row.get(7)?,
+                        read_only: row.get(8)?,
                     })
                 },
             )
@@ -282,7 +288,7 @@ impl Repository {
 fn connections_of(connection: &Connection, group: i64) -> Result<Vec<ConnectionView>, String> {
     let mut statement = connection
         .prepare(
-            "SELECT id, environment, host, port, username, database, parameters,
+            "SELECT id, environment, host, port, username, database, parameters, read_only,
              EXISTS (SELECT 1 FROM database_passwords WHERE connection_id = id)
              FROM database_connections WHERE group_id = ?1 ORDER BY position, id",
         )
@@ -297,7 +303,8 @@ fn connections_of(connection: &Connection, group: i64) -> Result<Vec<ConnectionV
                 username: row.get(4)?,
                 database: row.get(5)?,
                 parameters: row.get(6)?,
-                has_password: row.get(7)?,
+                read_only: row.get(7)?,
+                has_password: row.get(8)?,
             })
         })
         .and_then(Iterator::collect)

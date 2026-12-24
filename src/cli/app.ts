@@ -837,6 +837,18 @@ export function createCliApp(
       });
       return;
     }
+    if (tab.place) {
+      const isTable = tab.tool === "table";
+      openConfirmDialog(host, {
+        title: isTable ? "Discard changes?" : "Close console?",
+        message: isTable
+          ? `Changes to ${tab.title} are not submitted. Closing the tab discards them.`
+          : `${tab.title} still runs a statement, or has changes that wait for Commit. Closing the tab stops it and rolls them back.`,
+        confirmLabel: isTable ? "Discard changes" : "Close and roll back",
+        confirm: close,
+      });
+      return;
+    }
     const name = tab.title ? ` “${tab.title}”` : "";
     openConfirmDialog(host, {
       title: `End ${label} session?`,

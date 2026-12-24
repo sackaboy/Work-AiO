@@ -98,6 +98,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             database::read_database_rows,
             database::read_database_ddl,
             database::run_database_query,
+            database::preview_database_changes,
+            database::submit_database_changes,
             database::stop_database_query,
             database::save_csv
         ])
@@ -187,13 +189,13 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ("reorder_database_groups", json!({ "order": [1] })),
         (
             "save_database_connection",
-            json!({ "input": { "group_id": 1, "environment": "dev", "host": "a", "port": 1, "username": "", "database": "", "parameters": "" } }),
+            json!({ "input": { "group_id": 1, "environment": "dev", "host": "a", "port": 1, "username": "", "database": "", "parameters": "", "read_only": true } }),
         ),
         ("remove_database_connection", json!({ "id": 1 })),
         ("reorder_database_connections", json!({ "order": [1] })),
         (
             "test_database_connection",
-            json!({ "input": { "group_id": 1, "environment": "dev", "host": "a", "port": 1, "username": "", "database": "", "parameters": "" } }),
+            json!({ "input": { "group_id": 1, "environment": "dev", "host": "a", "port": 1, "username": "", "database": "", "parameters": "", "read_only": true } }),
         ),
         ("disconnect_database", json!({ "id": 1 })),
         ("list_database_schemas", json!({ "id": 1 })),
@@ -213,7 +215,15 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ),
         (
             "run_database_query",
-            json!({ "id": 1, "session": "a", "schema": "", "sql": "SELECT 1" }),
+            json!({ "id": 1, "session": "a", "schema": "", "sql": "SELECT 1", "pending": false, "confirmed": false }),
+        ),
+        (
+            "preview_database_changes",
+            json!({ "id": 1, "changes": { "schema": "a", "table": "b", "changes": [] } }),
+        ),
+        (
+            "submit_database_changes",
+            json!({ "id": 1, "session": "a", "changes": { "schema": "a", "table": "b", "changes": [] } }),
         ),
         (
             "stop_database_query",

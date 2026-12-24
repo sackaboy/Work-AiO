@@ -164,8 +164,22 @@ Right-click the tab of a table or a console and choose *Pin tab in all projects*
 comes first in every project until you unpin or close it. Unpinned, it goes back to the
 project it was opened in. Like all tabs, pinned ones are closed when you quit.
 
-Databases can only be read for now. One statement that reads is let through at a time, the
-server is asked to refuse changes, and every statement is rolled back.
+**Read-only** is on for every new connection: one statement that reads is let through at a
+time, the server is asked to refuse changes, and every statement is rolled back. Untick it in
+*Edit…* to change data in MySQL, MariaDB or PostgreSQL; the name of the environment turns red
+then. Oracle and SQL Server can only be read.
+
+- **Rows** – double-click a cell to edit it, right-click for *Set to NULL* and *Delete row*,
+  `＋ Row` adds one. *Submit* shows the statements and then writes all changes, or none when one
+  fails; *Revert* drops them. A row is found by its primary key, or else by a unique index
+  without NULL; a table that has neither can only be viewed. When somebody else changed a value
+  meanwhile, nothing is written. Values that are only shown in part cannot be edited.
+- **Console** – changes stay in a transaction until *Commit* or *Rollback*. `UPDATE` and
+  `DELETE` without `WHERE`, `DROP` and `TRUNCATE` ask first. MySQL and MariaDB commit statements
+  such as `ALTER TABLE` by themselves. What a `SELECT` changes, through a function for one, is
+  undone unless changes already wait.
+
+Changes that are not submitted or committed are lost when you quit.
 
 Passwords are kept in the app's own database, which only your account can read; they are
 **not encrypted**. Each open connection runs its driver in a Java process of its own.

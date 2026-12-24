@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliApi, Space } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import type { ConnectionInput, DbConnection, DbGroup, Driver, Rows, TablePage } from "../cli/database/api";
+import type { ConnectionInput, DbConnection, DbGroup, Driver, Rows, TableChanges, TableDetails, TablePage } from "../cli/database/api";
 import { statementAt } from "../cli/database/consoleTab";
+import { createDraft, rowKey } from "../cli/database/draft";
 import { toCsv } from "../cli/database/grid";
 import { h } from "../dom";
 import { all, byId, click, flush, maybe, type } from "./helpers";
@@ -16,6 +17,8 @@ let root: HTMLElement;
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem("carson-cli.changes", "databases");
+  // The editor measures its text, and the page has no layout here.
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   document.body.innerHTML = '<div id="cli"></div>';
   root = document.querySelector<HTMLElement>("#cli")!;
 });
@@ -36,6 +39,7 @@ const driver = (engine: Driver["engine"], name: string, installed: boolean): Dri
   port: engine === "mysql" ? 3306 : 5432,
   quotes: engine === "mysql" ? ["`", "`"] : ['"', '"'],
   has_ddl: engine === "mysql",
+  can_write: engine === "mysql",
   version: "1.0",
   vendor: "Maker",
   url: `https://repo1.maven.org/maven2/${engine}.jar`,
@@ -50,6 +54,7 @@ const connection = (id: number, environment: string): DbConnection => ({
   username: "carson",
   database: "shop",
   parameters: "",
+  read_only: true,
   has_password: true,
 });
 const group = (id: number, name: string, ...connections: DbConnection[]): DbGroup => ({
@@ -66,6 +71,7 @@ const page = (rows: Rows["rows"], more = false): Rows => ({
     { name: "note", type: "VARCHAR" },
   ],
   rows,
+  cut: [],
   more,
   ms: 3,
 });
@@ -90,7 +96,7 @@ async function start<Overrides extends Partial<CliApi> = object>(groups: DbGroup
     listDbNames: async () => ({ orders: ["id", "note"] }),
     readDbRows: vi.fn(async (_id: number, _session: string, _page: TablePage) => page([["1", null]], true)),
     readDbDdl: vi.fn(async () => "CREATE TABLE orders"),
-    runDbQuery: vi.fn(async () => page([["7", "x"]])),
+    runDbQuery: vi.fn(async () => ({ ...page([["7", "x"]]), pending: false })),
     stopDbQuery: vi.fn(async () => {}),
     ...overrides,
   };
@@ -187,7 +193,14 @@ describe("DB groups", () => {
     click(byId(root, "db-edit"));
     expect(byId<HTMLInputElement>(root, "db-password").placeholder).toBe("Unchanged");
     await submit();
-    expect(saved[1]).toMatchObject({ id: 12, environment: "production", password: null });
+    expect(saved[1]).toMatchObject({ id: 12, environment: "production", password: null, read_only: true });
+
+    // Changes are only allowed on purpose.
+    rightClick(row("db-connection", "production"));
+    click(byId(root, "db-edit"));
+    click(byId(root, "db-read-only"));
+    await submit();
+    expect(saved[2].read_only).toBe(false);
   });
 
   it("asks before it removes a group", async () => {
@@ -321,7 +334,7 @@ describe("Rows of a table", () => {
     expect(byId(root, "tab").textContent).toContain("orders · production");
     expect(byId(root, "db-place").textContent).toBe("Orders · production");
     expect(byId(root, "db-grid").querySelector("td.null")!.textContent).toBe("NULL");
-    expect(byId(root, "db-status").textContent).toBe("Rows 1–1 of more · 3 ms");
+    expect(byId(root, "db-status").textContent).toBe("Rows 1–1 of more · 3 ms · read-only");
     // It is no agent.
     expect(maybe(root, "agents-count")).toBeNull();
 
@@ -392,6 +405,187 @@ describe("Rows of a table", () => {
 
   it("become CSV that keeps commas, quotes and lines", () => {
     expect(toCsv(page([['a,"b"', "x\ny"], [null, "đ"]]))).toBe('\uFEFFid,note\r\n"a,""b""","x\ny"\r\n,đ\r\n');
+  });
+});
+
+/** The same as `two`, but the connections may change data. */
+const writable = (): DbGroup[] =>
+  two().map((item) => ({ ...item, connections: item.connections.map((each) => ({ ...each, read_only: false })) }));
+
+describe("Changing rows", () => {
+  const cells = (row: number) => Array.from(byId(root, "db-grid").querySelectorAll("tbody tr")[row].querySelectorAll("td"));
+  const texts = () =>
+    Array.from(byId(root, "db-grid").querySelectorAll("tbody tr"), (item) =>
+      Array.from(item.querySelectorAll("td"), (cell) => cell.textContent),
+    );
+  const field = () => byId<HTMLTextAreaElement>(root, "cell-input");
+  const key = (name: string) =>
+    void field().dispatchEvent(new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }));
+  const write = (row: number, column: number, text: string, end = "Enter"): void => {
+    cells(row)[column].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    field().value = text;
+    key(end);
+  };
+  const menu = (row: number, column: number, item: string): void => {
+    rightClick(cells(row)[column]);
+    click(byId(root, item));
+  };
+  const visible = (id: string) => !byId(root, id).hidden;
+
+  async function openRows(overrides: Partial<CliApi> = {}, groups = writable()) {
+    const submitted: TableChanges[] = [];
+    const started = await start(groups, {
+      readDbRows: vi.fn(async () => ({ ...page([["1", null], ["2", "b"], ["3", "long…"]], true), cut: [[2, 1]] as Rows["cut"] })),
+      previewDbChanges: async (_id: number, { changes }: TableChanges) => changes.map((change) => change.type).join("\n"),
+      submitDbChanges: async (_id: number, _session: string, changes: TableChanges) => void submitted.push(changes),
+      ...overrides,
+    });
+    click(row("db-connection", "production"));
+    await flush();
+    twice(row("db-table", "orders"));
+    await flush();
+    return { ...started, submitted };
+  }
+
+  it("collects changes, shows the statements, and writes only what is different", async () => {
+    const { api, submitted } = await openRows();
+    expect(byId(root, "db-place").className).toContain("writable");
+    expect(visible("db-submit")).toBe(false);
+
+    write(0, 1, "sửa");
+    expect(cells(0)[1].className).toContain("changed");
+    menu(1, 1, "set-null");
+    menu(2, 0, "delete-row");
+    click(byId(root, "db-add-row"));
+    field().value = "9";
+    key("Tab");
+    // Untouched, the note of the new row is left to the server.
+    key("Enter");
+    expect(texts()).toEqual([["1", "sửa"], ["2", "NULL"], ["3", "long…"], ["9", "default"]]);
+    expect(byId(root, "db-submit").textContent).toBe("Submit 4");
+
+    click(byId(root, "db-submit"));
+    await flush();
+    expect(byId(root, "db-preview").textContent).toBe("delete\nupdate\nupdate\ninsert");
+    expect(byId(root, "dialog").textContent).toContain("Orders · production");
+    expect(submitted).toEqual([]);
+    await submit();
+
+    expect(submitted).toEqual([
+      {
+        schema: "shop",
+        table: "orders",
+        changes: [
+          { type: "delete", label: "Row 3", key: [["id", "3"]], old: [["id", "3"], ["note", "long…"]] },
+          { type: "update", label: "Row 1", key: [["id", "1"]], old: [["note", null]], set: [["note", "sửa"]] },
+          { type: "update", label: "Row 2", key: [["id", "2"]], old: [["note", "b"]], set: [["note", null]] },
+          { type: "insert", label: "Row 4", set: [["id", "9"]] },
+        ],
+      },
+    ]);
+    // Read again, as the server may have changed more.
+    expect(api.readDbRows).toHaveBeenCalledTimes(2);
+    expect(byId(root, "db-status").textContent).toContain("4 changes written");
+    expect(visible("db-submit")).toBe(false);
+  });
+
+  it("keeps the changes when the server refuses them", async () => {
+    await openRows({ submitDbChanges: () => Promise.reject("Row 1: somebody changed “note” to x meanwhile") });
+    write(0, 1, "a");
+    click(byId(root, "db-submit"));
+    await flush();
+    await submit();
+    expect(byId(root, "dialog-error").textContent).toContain("somebody changed");
+    click(byId(root, "dialog-cancel"));
+    expect(byId(root, "db-status").textContent).toContain("somebody changed");
+    expect(texts()[0]).toEqual(["1", "a"]);
+    expect(byId<HTMLButtonElement>(root, "db-submit").disabled).toBe(false);
+  });
+
+  it("forgets a change that is taken back", async () => {
+    await openRows();
+    write(1, 1, "x");
+    write(1, 1, "b");
+    write(0, 1, "x", "Escape");
+    menu(1, 0, "delete-row");
+    menu(1, 0, "delete-row");
+    expect(visible("db-submit")).toBe(false);
+    write(0, 1, "x");
+    click(byId(root, "db-revert"));
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(texts()[0]).toEqual(["1", "NULL"]);
+  });
+
+  it("asks before changes are lost", async () => {
+    const { api } = await openRows();
+    write(0, 1, "x");
+    for (const button of ["db-next", "db-reload"]) {
+      click(byId(root, button));
+      expect(byId(root, "confirm-message").textContent).toContain("1 change is not submitted");
+      click(byId(root, "dialog-cancel"));
+    }
+    click(all(root, "db-sort")[0]);
+    click(byId(root, "dialog-cancel"));
+    expect(byId<HTMLInputElement>(root, "db-order").value).toBe("");
+    expect(api.readDbRows).toHaveBeenCalledOnce();
+    // Looking at the DDL loses nothing.
+    click(byId(root, "db-view"));
+    await flush();
+    click(byId(root, "db-view"));
+    expect(texts()[0]).toEqual(["1", "x"]);
+    click(byId(root, "tab-close"));
+    await flush();
+    expect(byId(root, "confirm-message").textContent).toContain("Changes to orders · production are not submitted");
+    expect(all(root, "tab")).toHaveLength(1);
+  });
+
+  it("does not touch a value of which only a part is shown", async () => {
+    await openRows();
+    cells(2)[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(maybe(root, "cell-input")).toBeNull();
+    expect(byId(root, "db-status").textContent).toContain("Only a part of this value");
+    menu(2, 1, "set-null");
+    expect(visible("db-submit")).toBe(false);
+  });
+
+  it("is not possible without a key or on a read-only connection", async () => {
+    const noKey = { columns: [{ name: "id", type: "BIGINT", nullable: false, key: false, remarks: null }], indexes: [] };
+    await openRows({ readDbTable: async () => noKey });
+    expect(byId(root, "db-status").textContent).toContain("neither a primary key nor a unique index");
+    expect(visible("db-add-row")).toBe(false);
+    cells(0)[1].dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    expect(maybe(root, "cell-input")).toBeNull();
+
+    document.body.innerHTML = '<div id="cli"></div>';
+    root = document.querySelector<HTMLElement>("#cli")!;
+    await openRows({}, two());
+    expect(byId(root, "db-status").textContent).toContain("read-only");
+    expect(visible("db-add-row")).toBe(false);
+    rightClick(cells(0)[1]);
+    expect(maybe(root, "delete-row")).toBeNull();
+  });
+
+  it("finds rows by the primary key, or else by a unique index without NULL", () => {
+    const column = (name: string, nullable: boolean, isKey = false) => ({ name, type: "INT", nullable, key: isKey, remarks: null });
+    const table = (columns: TableDetails["columns"], ...indexes: Array<[boolean, string[]]>): TableDetails => ({
+      columns,
+      indexes: indexes.map(([unique, names], index) => ({ name: `i${index}`, unique, columns: names })),
+    });
+    expect(rowKey(table([column("a", false, true), column("b", false, true)], [true, ["c"]]))).toEqual(["a", "b"]);
+    const plainColumns = [column("a", false), column("b", true), column("c", false)];
+    expect(rowKey(table(plainColumns, [true, ["b"]], [false, ["a"]], [true, ["a", "c"]]))).toEqual(["a", "c"]);
+    expect(rowKey(table(plainColumns, [true, ["a", "b"]], [false, ["a"]]))).toBeNull();
+    // An index on an expression names no column.
+    expect(rowKey(table(plainColumns, [true, ["lower(a)"]]))).toBeNull();
+  });
+
+  it("finds a row by the key it had, also when that is changed", () => {
+    const draft = createDraft(page([["1", "a"]]), ["id"]);
+    draft.set(0, 0, "2");
+    expect(draft.changes()).toEqual([
+      { type: "update", label: "Row 1", key: [["id", "1"]], old: [["id", "1"]], set: [["id", "2"]] },
+    ]);
   });
 });
 
@@ -528,8 +722,8 @@ describe("Console", () => {
     localStorage.setItem("carson-cli.console:11", "SELECT 1; SELECT 2;");
     const runDbQuery = vi
       .fn<CliApi["runDbQuery"]>()
-      .mockRejectedValueOnce("connections only read for now")
-      .mockResolvedValue(page([["7", "x"]], true));
+      .mockRejectedValueOnce("this connection is read-only")
+      .mockResolvedValue({ ...page([["7", "x"]], true), pending: false });
     await start(two(), { runDbQuery });
     click(all(root, "db-open-console")[0]);
     await flush();
@@ -538,19 +732,100 @@ describe("Console", () => {
 
     click(byId(root, "db-run"));
     await flush();
-    expect(runDbQuery.mock.calls[0].slice(2)).toEqual(["shop", "SELECT 1;"]);
-    expect(byId(root, "db-status").textContent).toBe("connections only read for now");
+    expect(runDbQuery.mock.calls[0][2]).toEqual({ schema: "shop", sql: "SELECT 1;", pending: false, confirmed: false });
+    expect(byId(root, "db-status").textContent).toBe("this connection is read-only");
     click(byId(root, "db-run"));
     await flush();
-    expect(byId(root, "db-status").textContent).toBe("The first 1 rows · 3 ms");
+    expect(byId(root, "db-status").textContent).toBe("The first 1 row · 3 ms");
 
     click(all(root, "db-open-console")[0]);
     expect(all(root, "tab")).toHaveLength(1);
   });
 
+  describe("that may change data", () => {
+    const none = { columns: [], rows: [], cut: [], more: false, ms: 1 };
+    const status = () => byId(root, "db-status").textContent;
+    async function openConsole(runDbQuery: CliApi["runDbQuery"]) {
+      localStorage.setItem("carson-cli.console:11", "DELETE FROM orders");
+      const started = await start(writable(), { runDbQuery });
+      click(all(root, "db-open-console")[0]);
+      await flush();
+      return started;
+    }
+
+    it("keeps changes open until Commit or Rollback, and asks before it closes", async () => {
+      const runDbQuery = vi.fn<CliApi["runDbQuery"]>(async (_id, _session, { sql }) =>
+        sql === "DELETE FROM orders" ? { ...none, updated: 2, pending: true } : ({ pending: false } as never),
+      );
+      await openConsole(runDbQuery);
+      expect(status()).toBe("Connected. Changes wait for Commit.");
+      expect(byId(root, "db-commit").hidden).toBe(true);
+
+      click(byId(root, "db-run"));
+      await flush();
+      expect(status()).toBe("2 rows changed · 1 ms · Not committed yet");
+      click(byId(root, "tab-close"));
+      await flush();
+      expect(byId(root, "confirm-message").textContent).toContain("rolls them back");
+      click(byId(root, "dialog-cancel"));
+
+      click(byId(root, "db-commit"));
+      await flush();
+      expect(runDbQuery.mock.lastCall![2]).toMatchObject({ sql: "COMMIT", pending: true });
+      expect(status()).toBe("Committed");
+      expect(byId(root, "db-commit").hidden).toBe(true);
+      click(byId(root, "db-run"));
+      await flush();
+      click(byId(root, "db-rollback"));
+      await flush();
+      expect(status()).toBe("Rolled back");
+      click(byId(root, "tab-close"));
+      await flush();
+      expect(all(root, "tab")).toHaveLength(0);
+    });
+
+    it("runs a dangerous statement only after a second yes", async () => {
+      const runDbQuery = vi.fn<CliApi["runDbQuery"]>(async (_id, _session, { confirmed }) =>
+        confirmed ? { ...none, updated: 9, pending: true } : { confirm: "There is no WHERE, so this changes every row." },
+      );
+      await openConsole(runDbQuery);
+      click(byId(root, "db-run"));
+      await flush();
+      expect(byId(root, "dialog").textContent).toContain("Run this on Orders · dev?");
+      click(byId(root, "dialog-cancel"));
+      expect(status()).toBe("Not run.");
+      expect(runDbQuery).toHaveBeenCalledOnce();
+
+      click(byId(root, "db-run"));
+      await flush();
+      click(byId(root, "confirm-ok"));
+      await flush();
+      expect(runDbQuery.mock.lastCall![2]).toMatchObject({ sql: "DELETE FROM orders", confirmed: true });
+      expect(status()).toContain("9 rows changed");
+    });
+
+    it("says when the changes that waited are gone", async () => {
+      const runDbQuery = vi
+        .fn<CliApi["runDbQuery"]>()
+        .mockResolvedValueOnce({ ...none, updated: 1, pending: true })
+        .mockResolvedValueOnce({ error: "duplicate key", pending: true })
+        .mockResolvedValue({ error: "the changes that waited for Commit are gone", pending: false });
+      await openConsole(runDbQuery);
+      for (const expected of ["1 row changed · 1 ms · Not committed yet", "duplicate key · Not committed yet"]) {
+        click(byId(root, "db-run"));
+        await flush();
+        expect(status()).toBe(expected);
+      }
+      click(byId(root, "db-commit"));
+      await flush();
+      expect(status()).toBe("the changes that waited for Commit are gone");
+      expect(byId(root, "db-commit").hidden).toBe(true);
+    });
+  });
+
   it("can stop a statement that takes long", async () => {
     let fail: (reason: string) => void = () => {};
-    const { api } = await start(two(), { runDbQuery: () => new Promise<Rows>((_, reject) => (fail = reject)) });
+    const { api } = await start(two(), { runDbQuery: () => new Promise<never>((_, reject) => (fail = reject)) });
     click(all(root, "db-open-console")[0]);
     await flush();
     expect(byId(root, "db-stop").hidden).toBe(true);

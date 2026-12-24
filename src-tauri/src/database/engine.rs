@@ -10,6 +10,12 @@ const READS: [&str; 8] = [
     "SELECT", "WITH", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "VALUES", "TABLE",
 ];
 
+/// Statements that MySQL commits by itself.
+const COMMITS_AT_ONCE: [&str; 15] = [
+    "CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME", "GRANT", "REVOKE", "ANALYZE", "OPTIMIZE",
+    "REPAIR", "CHECK", "LOCK", "UNLOCK", "FLUSH", "INSTALL",
+];
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Engine {
@@ -71,7 +77,7 @@ impl Engine {
         }
     }
 
-    fn quote(self, name: &str) -> String {
+    pub fn quote(self, name: &str) -> String {
         let [open, close] = self.quotes();
         let name = name.replace(close, &format!("{close}{close}"));
         format!("{open}{name}{close}")
@@ -125,6 +131,8 @@ impl Engine {
                 &[
                     ("allowMultiQueries", "false"),
                     ("readOnlyPropagatesToServer", "true"),
+                    // Otherwise a row that already is as wanted counts as not found.
+                    ("useAffectedRows", "false"),
                 ],
             ),
             Self::Mariadb => (
@@ -133,11 +141,15 @@ impl Engine {
                     ("tinyInt1isBit", "false"),
                     ("yearIsDateType", "false"),
                 ],
-                &[("allowMultiQueries", "false")],
+                &[("allowMultiQueries", "false"), ("useAffectedRows", "false")],
             ),
             Self::Postgresql => (
                 &[("connectTimeout", "10"), ("ApplicationName", "Carson")],
-                &[("readOnlyMode", "transaction")],
+                // The server finds out what a value is from its column.
+                &[
+                    ("readOnlyMode", "transaction"),
+                    ("stringtype", "unspecified"),
+                ],
             ),
             Self::Oracle => (&[("oracle.net.CONNECT_TIMEOUT", "10000")], &[]),
             Self::Sqlserver => (
@@ -162,11 +174,7 @@ impl Engine {
 
     /// One page of a table, and one row more that tells whether another page follows.
     pub fn page_sql(self, table: &TablePage) -> String {
-        let mut sql = format!(
-            "SELECT * FROM {}.{}",
-            self.quote(&table.schema),
-            self.quote(&table.table)
-        );
+        let mut sql = format!("SELECT * FROM {}", self.table(&table.schema, &table.table));
         // On lines of their own, so that a comment at the end hides nothing.
         let filter = table.filter.trim();
         if !filter.is_empty() {
@@ -193,20 +201,126 @@ impl Engine {
         if !self.has_ddl() {
             return Err(format!("{} has no statement for this", self.label()));
         }
-        Ok(format!(
-            "SHOW CREATE TABLE {}.{}",
-            self.quote(schema),
-            self.quote(table)
-        ))
+        Ok(format!("SHOW CREATE TABLE {}", self.table(schema, table)))
     }
 
     pub fn has_ddl(self) -> bool {
         matches!(self, Self::Mysql | Self::Mariadb)
     }
 
+    /// The user may be allowed to change data. The others were never tried with a
+    /// real server.
+    pub fn can_write(self) -> bool {
+        matches!(self, Self::Mysql | Self::Mariadb | Self::Postgresql)
+    }
+
+    pub fn table(self, schema: &str, table: &str) -> String {
+        format!("{}.{}", self.quote(schema), self.quote(table))
+    }
+
+    /// What follows `INSERT INTO` a table for a row of default values.
+    pub fn empty_row(self) -> &'static str {
+        if self.uses_catalogs() {
+            "() VALUES ()"
+        } else {
+            "DEFAULT VALUES"
+        }
+    }
+
+    /// A value as the user reads it in a statement.
+    pub fn literal(self, value: Option<&str>) -> String {
+        let Some(value) = value else {
+            return "NULL".to_owned();
+        };
+        let value = value.replace('\'', "''");
+        if self.uses_catalogs() {
+            format!("'{}'", value.replace('\\', "\\\\"))
+        } else {
+            format!("'{value}'")
+        }
+    }
+
     /// The one statement in `sql`, when it only reads. The server is asked to
     /// refuse changes too, but not every kind does.
     pub fn read_statement(self, sql: &str) -> Result<String, String> {
+        let (sql, code) = self.single(sql)?;
+        if !READS.contains(&first_word(&code).as_str()) {
+            return Err(format!(
+                "this connection is read-only: a statement starts with {}",
+                READS.join(", ")
+            ));
+        }
+        Ok(sql)
+    }
+
+    /// The one statement in `sql` for a connection that may change data.
+    /// `pending` tells whether changes wait to be committed.
+    pub fn statement(self, sql: &str, pending: bool) -> Result<Statement, String> {
+        let (sql, code) = self.single(sql)?;
+        let words: Vec<String> = code
+            .split(|letter: char| !(letter.is_alphanumeric() || letter == '_'))
+            .filter(|word| !word.is_empty())
+            .map(str::to_uppercase)
+            .collect();
+        let has = |word: &str| words.iter().any(|item| item == word);
+        let first = first_word(&code);
+        let second = words.get(1).map_or("", String::as_str);
+        let kind = match first.as_str() {
+            "COMMIT" => Kind::Commit,
+            // Back to a savepoint the transaction goes on.
+            "ROLLBACK" if !has("TO") => Kind::Rollback,
+            "BEGIN" | "START" => {
+                return Err("a transaction starts by itself with the first change".to_owned());
+            }
+            "SET" if has("AUTOCOMMIT") => {
+                return Err("changes are committed with Commit, or COMMIT".to_owned());
+            }
+            "SET" | "USE" | "RESET" => Kind::Session,
+            // Such as `WITH … DELETE`, `EXPLAIN ANALYZE UPDATE` or `SELECT … INTO`.
+            word if READS.contains(&word)
+                && !["INSERT", "UPDATE", "DELETE", "MERGE", "INTO"]
+                    .into_iter()
+                    .any(has) =>
+            {
+                Kind::Read
+            }
+            word if self.uses_catalogs()
+                && COMMITS_AT_ONCE.contains(&word)
+                && second != "TEMPORARY" =>
+            {
+                Kind::Commits
+            }
+            _ => Kind::Write,
+        };
+        let label = self.label();
+        let danger = match first.as_str() {
+            "DROP" | "TRUNCATE" if kind == Kind::Commits => {
+                Some(format!("{first} deletes at once: {label} cannot undo it."))
+            }
+            "DROP" | "TRUNCATE" => Some(format!("{first} deletes everything in it.")),
+            // Elsewhere the words mean something else, as in `ON DELETE CASCADE`.
+            "UPDATE" | "DELETE" | "WITH" | "EXPLAIN"
+                if (has("UPDATE") || has("DELETE")) && !has("WHERE") =>
+            {
+                Some("There is no WHERE, so this changes every row.".to_owned())
+            }
+            _ => None,
+        };
+        let commits = (pending && kind == Kind::Commits).then(|| {
+            format!(
+                "{label} commits {first} at once, together with the changes that wait for Commit."
+            )
+        });
+        let warnings: Vec<_> = danger.into_iter().chain(commits).collect();
+        Ok(Statement {
+            sql,
+            kind,
+            warning: (!warnings.is_empty()).then(|| warnings.join(" ")),
+        })
+    }
+
+    /// The statement without what follows it, and the same with only code in it.
+    fn single(self, sql: &str) -> Result<(String, String), String> {
         let code = self.mask(sql);
         let end = code.find(';').unwrap_or(code.len());
         if !code[end..]
@@ -215,21 +329,10 @@ impl Engine {
         {
             return Err("run one statement at a time".to_owned());
         }
-        let first: String = code[..end]
-            .trim_start_matches(|letter: char| letter.is_whitespace() || letter == '(')
-            .chars()
-            .take_while(char::is_ascii_alphabetic)
-            .collect();
-        if first.is_empty() && code[..end].trim().is_empty() {
+        if code[..end].trim().is_empty() {
             return Err("there is no statement to run".to_owned());
         }
-        if !READS.contains(&first.to_ascii_uppercase().as_str()) {
-            return Err(format!(
-                "connections only read for now: a statement starts with {}",
-                READS.join(", ")
-            ));
-        }
-        Ok(sql[..end].trim().to_owned())
+        Ok((sql[..end].trim().to_owned(), code[..end].to_owned()))
     }
 
     /// `sql` with spaces in place of comments and of everything in quotes. Each
@@ -249,6 +352,22 @@ impl Engine {
                         end += if escaped { 2 } else { 1 };
                     }
                     end + 1
+                }
+                b'$' if self == Self::Postgresql => {
+                    // `$$ … $$` or `$tag$ … $tag$`.
+                    let tag = rest[1..].iter().position(|byte| *byte == b'$');
+                    let tag = tag.map(|length| &rest[..length + 2]).filter(|tag| {
+                        let name = &tag[1..tag.len() - 1];
+                        !name.first().is_some_and(u8::is_ascii_digit)
+                            && name
+                                .iter()
+                                .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
+                    });
+                    let Some(tag) = tag else {
+                        at += 1;
+                        continue;
+                    };
+                    find(bytes, at + tag.len(), tag).map_or(bytes.len(), |end| end + tag.len())
                 }
                 // MySQL runs what is in `/*! … */`.
                 b'/' if rest.starts_with(b"/*") && !rest.starts_with(b"/*!") => {
@@ -275,6 +394,50 @@ fn find(bytes: &[u8], from: usize, wanted: &[u8]) -> Option<usize> {
     rest.windows(wanted.len())
         .position(|window| window == wanted)
         .map(|position| from + position)
+}
+
+/// The first word of a statement, in capitals.
+fn first_word(code: &str) -> String {
+    code.trim_start_matches(|letter: char| letter.is_whitespace() || letter == '(')
+        .chars()
+        .take_while(char::is_ascii_alphabetic)
+        .collect::<String>()
+        .to_ascii_uppercase()
+}
+
+/// What a statement does to the transaction of a console.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Read,
+    /// Changes settings of the session, not data.
+    Session,
+    /// Waits to be committed.
+    Write,
+    /// The server commits it by itself, and everything before it.
+    Commits,
+    Commit,
+    Rollback,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Session => "session",
+            Self::Write => "write",
+            Self::Commits => "commits",
+            Self::Commit => "commit",
+            Self::Rollback => "rollback",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Statement {
+    pub sql: String,
+    pub kind: Kind,
+    /// Why the user should think twice.
+    pub warning: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

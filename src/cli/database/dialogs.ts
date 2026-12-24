@@ -165,6 +165,12 @@ export function openConnectionDialog(
   const parameters = input("db-parameters", connection?.parameters ?? "", {
     placeholder: group.engine === "sqlserver" ? "trustServerCertificate=true" : "name=value&name=value",
   });
+  const readOnly = h("input", {
+    type: "checkbox",
+    testid: "db-read-only",
+    checked: !driver.can_write || (connection?.read_only ?? true),
+    disabled: !driver.can_write,
+  });
   const status = h("p", { class: "db-test", role: "status", testid: "db-test-status" });
   const test = h("button", {
     type: "button",
@@ -184,6 +190,7 @@ export function openConnectionDialog(
     password: password.value || !connection?.has_password ? password.value : null,
     database: database.value,
     parameters: parameters.value,
+    read_only: readOnly.checked,
   });
   const portProblem = (): string | null =>
     port.validity.valid && port.value ? null : "Enter a port between 1 and 65535";
@@ -215,6 +222,10 @@ export function openConnectionDialog(
       field("Password", password),
       field(group.engine === "oracle" ? "Service name" : "Database (optional)", database),
       field("Driver parameters (optional)", parameters),
+      h("label", { class: "check" }, readOnly, "Read-only"),
+      driver.can_write
+        ? null
+        : h("p", { class: "db-hint", text: `Carson can only read ${driver.name} so far.` }),
       h("div", { class: "db-test-row" }, test, status),
     ),
     submitLabel: "Save",

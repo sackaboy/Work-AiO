@@ -1,16 +1,18 @@
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tauri::{Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 
 use super::cli::{Repo, require_cli};
 use crate::database::{
     Databases, TREE,
+    changes::TableChanges,
     drivers::{self, DriverView},
-    engine::{Engine, PAGE, TablePage},
+    engine::{Engine, Kind, PAGE, TablePage},
     store::{ConnectionInput, GroupInput, GroupView},
 };
+use crate::repository::Repository;
 
 type Open<'a> = State<'a, Arc<Databases>>;
 
@@ -226,7 +228,7 @@ pub fn read_database_rows<R: Runtime>(
     page: TablePage,
 ) -> Result<Value, String> {
     require_cli(&window)?;
-    let engine = repository.database_engine(repository.database_connection(id)?.group_id)?;
+    let (engine, _) = access(&repository, id)?;
     let sql = engine.read_statement(&engine.page_sql(&page))?;
     let bridge = databases.connect(&repository, id)?;
     bridge.call(&session, "query", &[&page.schema, &sql, &PAGE.to_string()])
@@ -243,7 +245,7 @@ pub fn read_database_ddl<R: Runtime>(
     table: String,
 ) -> Result<String, String> {
     require_cli(&window)?;
-    let engine = repository.database_engine(repository.database_connection(id)?.group_id)?;
+    let (engine, _) = access(&repository, id)?;
     let sql = engine.ddl_sql(&schema, &table)?;
     let bridge = databases.connect(&repository, id)?;
     let answer = bridge.call(TREE, "query", &[&schema, &sql, "1"])?;
@@ -254,8 +256,11 @@ pub fn read_database_ddl<R: Runtime>(
         .ok_or_else(|| "the server did not answer with a statement".to_owned())
 }
 
-/// Runs one statement that only reads. `schema` may be empty.
+/// Runs one statement in a console. `schema` may be empty. On a connection that may
+/// change data, the changes wait for Commit; `pending` tells that some already do.
+/// The answer is `{"confirm": why}` when the user should agree first.
 #[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
 pub fn run_database_query<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
@@ -264,12 +269,68 @@ pub fn run_database_query<R: Runtime>(
     session: String,
     schema: String,
     sql: String,
+    pending: bool,
+    confirmed: bool,
 ) -> Result<Value, String> {
     require_cli(&window)?;
-    let engine = repository.database_engine(repository.database_connection(id)?.group_id)?;
-    let sql = engine.read_statement(&sql)?;
+    let (engine, writable) = access(&repository, id)?;
+    let (sql, kind) = if writable {
+        let statement = engine.statement(&sql, pending)?;
+        if let (Some(warning), false) = (&statement.warning, confirmed) {
+            return Ok(json!({ "confirm": warning }));
+        }
+        (statement.sql, statement.kind)
+    } else {
+        (engine.read_statement(&sql)?, Kind::Read)
+    };
     let bridge = databases.connect(&repository, id)?;
-    bridge.call(&session, "query", &[&schema, &sql, &PAGE.to_string()])
+    let limit = PAGE.to_string();
+    let pending = pending.to_string();
+    bridge.call(
+        &session,
+        "run",
+        &[&schema, &sql, &limit, kind.as_str(), &pending],
+    )
+}
+
+/// The statements that would make the changes, for the user to read.
+#[tauri::command]
+pub fn preview_database_changes<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    id: i64,
+    changes: TableChanges,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    changes.preview(access(&repository, id)?.0)
+}
+
+/// Makes all changes to the rows of a table, or none of them.
+#[tauri::command(async)]
+pub fn submit_database_changes<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    databases: Open<'_>,
+    id: i64,
+    session: String,
+    changes: TableChanges,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let (engine, writable) = access(&repository, id)?;
+    if !writable {
+        return Err("this connection is read-only".to_owned());
+    }
+    let arguments = changes.arguments(engine)?;
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    let bridge = databases.connect(&repository, id)?;
+    bridge.call(&session, "change", &arguments).map(drop)
+}
+
+/// The kind of database behind a connection, and whether it may change data.
+fn access(repository: &Repository, id: i64) -> Result<(Engine, bool), String> {
+    let connection = repository.database_connection(id)?;
+    let engine = repository.database_engine(connection.group_id)?;
+    Ok((engine, engine.can_write() && !connection.read_only))
 }
 
 /// Stops what runs in a session, or also ends the session when its tab is closed.

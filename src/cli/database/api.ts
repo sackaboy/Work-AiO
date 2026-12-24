@@ -14,6 +14,8 @@ export interface Driver {
   quotes: [string, string];
   /** Can show the statement that creates a table. */
   has_ddl: boolean;
+  /** Data can be changed, not only read. */
+  can_write: boolean;
   version: string;
   vendor: string;
   /** Where it is downloaded from. */
@@ -31,6 +33,7 @@ export interface DbConnection {
   username: string;
   database: string;
   parameters: string;
+  read_only: boolean;
   has_password: boolean;
 }
 
@@ -76,9 +79,40 @@ export interface TableDetails {
 export interface Rows {
   columns: Array<{ name: string; type: string }>;
   rows: Array<Array<string | null>>;
+  /** Cells that show only a part of the value, as numbers of row and column. */
+  cut: Array<[row: number, column: number]>;
   /** The server has more rows than these. */
   more: boolean;
   ms: number;
+}
+
+/** The answer to a statement of a console. */
+export interface Answer extends Rows {
+  /** Rows that the statement changed. */
+  updated?: number;
+  /** Changes wait for Commit. */
+  pending: boolean;
+}
+
+export type QueryResult =
+  | Answer
+  /** Nothing ran yet: the user should agree first. */
+  | { confirm: string }
+  | { error: string; pending: boolean };
+
+/** A column and its value, where null is NULL. */
+export type NamedValue = [column: string, value: string | null];
+
+/** `key` finds the row. `old` is what the page showed; when it is different by now, nothing is written. */
+export type Change =
+  | { type: "update"; label: string; key: NamedValue[]; old: NamedValue[]; set: NamedValue[] }
+  | { type: "insert"; label: string; set: NamedValue[] }
+  | { type: "delete"; label: string; key: NamedValue[]; old: NamedValue[] };
+
+export interface TableChanges {
+  schema: string;
+  table: string;
+  changes: Change[];
 }
 
 export interface TablePage {
@@ -92,7 +126,7 @@ export interface TablePage {
   page: number;
 }
 
-/** What the DB panel and its tabs ask of the backend. `id` is a connection. Everything only reads the database. */
+/** What the DB panel and its tabs ask of the backend. `id` is a connection. Only a console and `submitDbChanges` can change a database, and only when the connection is not read-only. */
 export interface DatabaseApi {
   listDrivers(): Promise<Driver[]>;
   /** Downloads the driver from its maker. */
@@ -122,8 +156,19 @@ export interface DatabaseApi {
   /** `session` belongs to a tab, so that tabs do not wait for each other. */
   readDbRows(id: number, session: string, page: TablePage): Promise<Rows>;
   readDbDdl(id: number, schema: string, table: string): Promise<string>;
-  /** Runs one statement. `schema` may be empty. */
-  runDbQuery(id: number, session: string, schema: string, sql: string): Promise<Rows>;
+  /**
+   * Runs one statement in a console. `schema` may be empty. `pending` tells that changes wait for Commit,
+   * and `confirmed` that the user agreed to a warning.
+   */
+  runDbQuery(
+    id: number,
+    session: string,
+    query: { schema: string; sql: string; pending: boolean; confirmed: boolean },
+  ): Promise<QueryResult>;
+  /** The statements that would make the changes. */
+  previewDbChanges(id: number, changes: TableChanges): Promise<string>;
+  /** Makes all changes, or none. */
+  submitDbChanges(id: number, session: string, changes: TableChanges): Promise<void>;
   /** Stops what runs in the session. `close` also ends the session. */
   stopDbQuery(id: number, session: string, close: boolean): Promise<void>;
   /** Asks the user where to save it; resolves to false when they cancel. */
@@ -151,7 +196,9 @@ export const tauriDatabaseApi: DatabaseApi = {
   listDbNames: (id, schema) => invoke("list_database_names", { id, schema }),
   readDbRows: (id, session, page) => invoke("read_database_rows", { id, session, page }),
   readDbDdl: (id, schema, table) => invoke("read_database_ddl", { id, schema, table }),
-  runDbQuery: (id, session, schema, sql) => invoke("run_database_query", { id, session, schema, sql }),
+  runDbQuery: (id, session, query) => invoke("run_database_query", { id, session, ...query }),
+  previewDbChanges: (id, changes) => invoke("preview_database_changes", { id, changes }),
+  submitDbChanges: (id, session, changes) => invoke("submit_database_changes", { id, session, changes }),
   stopDbQuery: (id, session, close) => invoke("stop_database_query", { id, session, close }),
   saveCsv: (name, text) => invoke("save_csv", { name, text }),
 };
@@ -162,6 +209,9 @@ export interface DbSource {
   group: DbGroup;
   driver: Driver;
 }
+
+export const canWrite = ({ connection, driver }: Pick<DbSource, "connection" | "driver">): boolean =>
+  driver.can_write && !connection.read_only;
 
 let lastSession = 0;
 

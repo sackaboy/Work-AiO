@@ -6,10 +6,11 @@ import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 
 import { errorMessage } from "../../api";
+import { openConfirmDialog } from "../../bookmarkDialogs";
 import { h } from "../../dom";
 import { look } from "../editor";
 import type { TerminalPane } from "../terminal";
-import { type DatabaseApi, type DbSource, type Engine, newSession, type Rows } from "./api";
+import { canWrite, type DatabaseApi, type DbSource, type Engine, newSession, type Rows } from "./api";
 import { createGrid, toCsv } from "./grid";
 
 const TEXT_KEY = "carson-cli.console:";
@@ -33,22 +34,27 @@ export function statementAt(state: EditorState): string {
   return chosen ? state.sliceDoc(chosen.from, chosen.to) : state.sliceDoc();
 }
 
-/** SQL to write and run on one environment, with the answer below. The text is kept. */
-export function createConsolePane(
-  api: DatabaseApi,
-  host: HTMLElement,
-  { connection, group, driver }: DbSource,
-): TerminalPane {
+/**
+ * SQL to write and run on one environment, with the answer below. The text is kept. Changes stay in a transaction
+ * until Commit or Rollback.
+ */
+export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: DbSource): TerminalPane {
+  const { connection, group, driver } = source;
   const session = newSession();
   const { id } = connection;
   const textKey = TEXT_KEY + id;
   const language = new Compartment();
   let answer: Rows | null = null;
   let running = false;
+  /** Changes wait for Commit. */
+  let pending = false;
 
   const button = (testid: string, label: string, text: string, click: () => void): HTMLButtonElement =>
     h("button", { type: "button", class: "button small", testid, title: label, text, on: { click } });
   const run = button("db-run", "Run the selection or the statement at the cursor (⌘↵)", "▶ Run", () => void execute());
+  const commit = button("db-commit", "Keep the changes", "Commit", () => void execute("COMMIT"));
+  const rollback = button("db-rollback", "Undo the changes", "Rollback", () => void execute("ROLLBACK"));
+  commit.classList.add("primary");
   const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(fail));
   const csv = button("db-export", "Save these rows as CSV", "Export CSV", () => void save());
   const schema = h("select", {
@@ -59,6 +65,7 @@ export function createConsolePane(
   });
   const status = h("p", { class: "db-status", role: "status", testid: "db-status" });
   const grid = createGrid(host);
+  const place = `${group.name} · ${connection.environment}`;
   const body = h("div", { class: "editor-body db-editor" });
   const element = h(
     "div",
@@ -66,9 +73,11 @@ export function createConsolePane(
     h(
       "div",
       { class: "db-toolbar" },
-      h("strong", { class: "db-place", testid: "db-place", text: `${group.name} · ${connection.environment}` }),
+      h("strong", { class: `db-place${canWrite(source) ? " writable" : ""}`, testid: "db-place", text: place }),
       schema,
       h("span", { class: "db-path" }),
+      rollback,
+      commit,
       stop,
       run,
       csv,
@@ -107,9 +116,14 @@ export function createConsolePane(
     run.disabled = running;
     stop.hidden = !running;
     csv.hidden = !answer?.rows.length;
+    for (const item of [commit, rollback]) {
+      item.hidden = !pending;
+      item.disabled = running;
+    }
   }
 
-  async function execute(): Promise<void> {
+  /** Runs a statement, or else what the user chose. */
+  async function execute(sql = statementAt(view.state), confirmed = false): Promise<void> {
     if (running) return;
     running = true;
     answer = null;
@@ -117,17 +131,47 @@ export function createConsolePane(
     status.classList.remove("error");
     status.textContent = "Running…";
     render();
+    const waited = pending;
     try {
-      answer = await api.runDbQuery(id, session, schema.value, statementAt(view.state));
-      grid.show(answer);
-      const { length } = answer.rows;
-      const count = answer.more ? `The first ${length} rows` : `${length} ${length === 1 ? "row" : "rows"}`;
-      status.textContent = `${count} · ${answer.ms} ms`;
+      const result = await api.runDbQuery(id, session, { schema: schema.value, sql, pending, confirmed });
+      if ("confirm" in result) {
+        status.textContent = "Not run.";
+        openConfirmDialog(host, {
+          title: `Run this on ${place}?`,
+          message: result.confirm,
+          confirmLabel: "Run",
+          confirm: async () => void execute(sql, true),
+        });
+      } else {
+        pending = result.pending;
+        if ("error" in result) fail(result.error);
+        else {
+          if (result.columns) {
+            answer = result;
+            if (answer.columns.length) grid.show(answer);
+          }
+          status.textContent = [
+            waited && !pending && !result.columns ? (/^rollback/i.test(sql.trim()) ? "Rolled back" : "Committed") : null,
+            result.columns ? countOf(result) : null,
+            result.columns ? `${result.ms} ms` : null,
+          ]
+            .filter(Boolean)
+            .join(" · ") || "Done";
+        }
+        if (pending) status.textContent += `${status.textContent ? " · " : ""}Not committed yet`;
+      }
     } catch (thrown) {
       fail(thrown);
     }
     running = false;
     render();
+  }
+
+  function countOf({ rows, more, updated }: Rows & { updated?: number }): string {
+    const count = updated ?? rows.length;
+    const text = `${count} ${count === 1 ? "row" : "rows"}`;
+    if (updated !== undefined) return `${text} changed`;
+    return more ? `The first ${text}` : text;
   }
 
   async function save(): Promise<void> {
@@ -159,14 +203,14 @@ export function createConsolePane(
           ...names.map((name) => h("option", { value: name, text: name })),
         );
         schema.value = current ?? "";
-        if (!running) status.textContent = "Connected, read only";
+        if (!running) status.textContent = canWrite(source) ? "Connected. Changes wait for Commit." : "Connected, read-only";
         await complete();
       } catch (thrown) {
         fail(thrown);
       }
     },
     focus: () => view.focus(),
-    isBusy: async () => running,
+    isBusy: async () => running || pending,
     state: () => "idle",
     dispose() {
       void api.stopDbQuery(id, session, true).catch(() => {});

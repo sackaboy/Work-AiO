@@ -478,6 +478,7 @@ input {
 .db-toolbar {
   display: flex;
   flex: none;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 4px 12px 8px 16px;
@@ -492,6 +493,12 @@ input {
   background: #4a4030;
   color: #ffd166;
   font-weight: 600;
+}
+
+/* Changes are possible here. */
+.db-place.writable {
+  background: #4a2831;
+  color: var(--danger);
 }
 
 .db-path {
@@ -595,6 +602,56 @@ input {
 .db-grid td.null {
   color: #6b6f7d;
   font-style: italic;
+}
+
+.db-grid td.changed,
+.db-grid td.added {
+  background: #2f3f2c;
+}
+
+.db-grid td.removed {
+  background: #4a2831;
+  text-decoration: line-through;
+}
+
+.db-grid td.editing {
+  max-width: none;
+  padding: 0;
+  overflow: visible;
+}
+
+.db-grid textarea {
+  display: block;
+  width: 100%;
+  min-width: 220px;
+  padding: 3px 10px;
+  border: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  resize: none;
+}
+
+.db-review pre {
+  max-height: 45vh;
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--bg);
+  font: 12px/1.6 "JetBrains Mono", Menlo, monospace;
+}
+
+.dialog:has(.db-review) {
+  width: min(820px, calc(100vw - 32px));
+}
+
+.db-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .db-grid td.selected {

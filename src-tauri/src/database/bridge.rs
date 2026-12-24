@@ -31,6 +31,8 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, Sender<Answer>>>>>;
 pub struct Address {
     pub url: String,
     pub uses_catalogs: bool,
+    /// The server is asked to refuse changes.
+    pub read_only: bool,
     /// Settings of the driver, with the user and the password.
     pub properties: Vec<(String, String)>,
 }
@@ -137,7 +139,12 @@ impl Bridge {
         } else {
             "schemas"
         };
-        let mut arguments = vec![to.url.as_str(), kind];
+        let access = if to.read_only {
+            "read-only"
+        } else {
+            "writable"
+        };
+        let mut arguments = vec![to.url.as_str(), kind, access];
         for (name, value) in &to.properties {
             arguments.extend([name.as_str(), value.as_str()]);
         }
