@@ -1,5 +1,6 @@
 import { MariaSQL, MSSQL, MySQL, PLSQL, PostgreSQL, sql, type SQLDialect } from "@codemirror/lang-sql";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, LanguageDescription } from "@codemirror/language";
+import { languages } from "@codemirror/language-data";
 import { Compartment, EditorState, type Extension, Prec } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
@@ -9,14 +10,23 @@ import { openConfirmDialog } from "../../bookmarkDialogs";
 import { h } from "../../dom";
 import { look } from "../editor";
 import type { TerminalPane } from "../terminal";
-import { canWrite, type DatabaseApi, type DbSource, type Engine, newSession, type Rows } from "./api";
+import {
+  canWrite,
+  type DatabaseApi,
+  type DbSource,
+  type Engine,
+  type Family,
+  newSession,
+  type Rows,
+  schemaLabel,
+} from "./api";
 import { createGrid, exportCsv } from "./grid";
 import { createLog, type LogEntry } from "./log";
 
 const TEXT_KEY = "carson-cli.console:";
 const PARSE_MS = 500;
 
-const DIALECTS: Record<Engine, SQLDialect> = {
+const DIALECTS: Partial<Record<Engine, SQLDialect>> = {
   mysql: MySQL,
   mariadb: MariaSQL,
   postgresql: PostgreSQL,
@@ -25,9 +35,11 @@ const DIALECTS: Record<Engine, SQLDialect> = {
 };
 
 /** What to run: the selection, or else the statement in which the cursor is or after which it stands. */
-export function statementAt(state: EditorState): string {
+export function statementAt(state: EditorState, family: Family = "sql"): string {
   const { from, to, empty, head } = state.selection.main;
   if (!empty) return state.sliceDoc(from, to);
+  // Commands of Redis take a line each.
+  if (family === "redis") return state.doc.lineAt(head).text;
   const tree = ensureSyntaxTree(state, state.doc.length, PARSE_MS);
   const statements = tree?.topNode.getChildren("Statement") ?? [];
   const chosen = statements.filter((statement) => statement.from <= head).at(-1) ?? statements[0];
@@ -47,6 +59,9 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
   const { connection, group, driver } = source;
   const session = newSession();
   const { id } = connection;
+  const { family } = driver;
+  /** Elsewhere a change is made at once. */
+  const hasTransactions = family === "sql";
   const textKey = TEXT_KEY + id;
   const language = new Compartment();
   const log = createLog();
@@ -94,7 +109,7 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
   );
 
   const languageOf = (names: Record<string, string[]> = {}): Extension =>
-    sql({ dialect: DIALECTS[driver.engine], schema: names, upperCaseKeywords: true });
+    hasTransactions ? sql({ dialect: DIALECTS[driver.engine], schema: names, upperCaseKeywords: true }) : [];
   const view = new EditorView({
     parent: body,
     state: EditorState.create({
@@ -118,13 +133,13 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     stop.hidden = !running;
     csv.hidden = !answer?.rows.length;
     for (const item of [commit, rollback]) {
-      item.hidden = !canWrite(source);
+      item.hidden = !hasTransactions || !canWrite(source);
       item.disabled = running || !pending;
     }
   }
 
   /** Runs a statement, or else what the user chose. One that the user had to agree to keeps its entry in the log. */
-  async function execute(sql = statementAt(view.state), asked?: LogEntry): Promise<void> {
+  async function execute(sql = statementAt(view.state, family), asked?: LogEntry): Promise<void> {
     if (running) return;
     const entry = asked ?? log.start("");
     running = true;
@@ -178,9 +193,17 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
 
   /** Offers the names of the chosen schema while typing. */
   async function complete(): Promise<void> {
+    if (!hasTransactions) return;
     const wanted = schema.value;
     const names = wanted ? await api.listDbNames(id, wanted).catch(() => ({})) : {};
     if (wanted === schema.value) view.dispatch({ effects: language.reconfigure(languageOf(names)) });
+  }
+
+  /** Statements of MongoDB look like JavaScript. */
+  async function colour(): Promise<void> {
+    if (family !== "mongodb") return;
+    const support = await LanguageDescription.matchLanguageName(languages, "javascript")?.load();
+    if (support) view.dispatch({ effects: language.reconfigure(support) });
   }
 
   render();
@@ -188,15 +211,22 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
     element,
     async start() {
       view.focus();
+      void colour().catch(() => {});
       const entry = log.start("Connecting…");
       try {
         const { names, current } = await api.listDbSchemas(id);
         schema.replaceChildren(
-          h("option", { value: "", text: "No schema" }),
-          ...names.map((name) => h("option", { value: name, text: name })),
+          hasTransactions ? h("option", { value: "", text: "No schema" }) : "",
+          ...names.map((name) => h("option", { value: name, text: schemaLabel(family, name) })),
         );
         schema.value = current ?? "";
-        entry.done(canWrite(source) ? "Connected. Changes wait for Commit." : "Connected, read-only");
+        entry.done(
+          !canWrite(source)
+            ? "Connected, read-only"
+            : hasTransactions
+              ? "Connected. Changes wait for Commit."
+              : "Connected. Changes are made at once: there is no Commit, and no way back.",
+        );
         await complete();
       } catch (thrown) {
         entry.fail(thrown);

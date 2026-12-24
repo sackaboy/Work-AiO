@@ -4,11 +4,14 @@ import { openDialog } from "../../dialog";
 import { h } from "../../dom";
 import type { TerminalPane } from "../terminal";
 import {
-  canWrite,
+  canEditRows,
   type DatabaseApi,
   type DbSource,
+  type Family,
   newSession,
   type Rows,
+  schemaLabel,
+  tableLabel,
   type TableChanges,
   type TablePage,
 } from "./api";
@@ -20,7 +23,20 @@ import { createLog, type LogEntry } from "./log";
 const PAGE = 500;
 
 /** Only a comment needs the line breaks: without them it would hide what follows. */
-const oneLine = (sql: string): string => (/--|#/.test(sql) ? sql : sql.replace(/\s*\n/g, " "));
+const oneLine = (sql: string): string => (/--|#|\/\//.test(sql) ? sql : sql.replace(/\s*\n/g, " "));
+
+/** What the two fields above the rows are called, with an example. The keys of Redis have no order. */
+const CLAUSES: Record<Family, Array<[label: string, example: string]>> = {
+  sql: [
+    ["WHERE", "id > 100 AND status = 'NEW'"],
+    ["ORDER BY", "id DESC"],
+  ],
+  mongodb: [
+    ["FIND", '{status: "NEW", total: {$gt: 100}}'],
+    ["SORT", "{_id: -1}"],
+  ],
+  redis: [["MATCH", "user:*"]],
+};
 
 export interface DataPane extends TerminalPane {
   view(next: "rows" | "ddl"): void;
@@ -37,8 +53,11 @@ export function createDataPane(
   schema: string,
   table: string,
   first: "rows" | "ddl",
+  openTable: (table: string) => void,
 ): DataPane {
   const { connection, group, driver } = source;
+  const { family } = driver;
+  const place = `${schemaLabel(family, schema)}.${tableLabel(table)}`;
   const session = newSession();
   const { id } = connection;
   let current = first;
@@ -73,16 +92,22 @@ export function createDataPane(
     h("button", { type: "button", class: "button small", testid, title: label, "aria-label": label, text, on: { click } });
 
   const log = createLog();
-  const filter = input("db-filter", "WHERE", "id > 100 AND status = 'NEW'");
-  const order = input("db-order", "ORDER BY", "id DESC");
-  const grid = createGrid(host, { sort, changed: () => render(), refused: log.fail });
+  const [where, by = ["", ""]] = CLAUSES[family];
+  const filter = input("db-filter", ...where);
+  const order = input("db-order", ...by);
+  const grid = createGrid(host, {
+    sort: family === "redis" ? undefined : sort,
+    changed: () => render(),
+    refused: log.fail,
+    open: family === "redis" && !table ? openTable : undefined,
+  });
   const statement = h("pre", { class: "db-statement", testid: "db-statement", tabindex: "0" });
   const previous = button("db-previous", "Previous page", "◀", () => go(page - 1));
   const next = button("db-next", "Next page", "▶", () => go(page + 1));
   const stop = button("db-stop", "Stop", "■ Stop", () => void api.stopDbQuery(id, session, false).catch(log.fail));
   const reload = button("db-reload", "Read again", "↻", () => (current === "ddl" ? void readDdl() : go(page, true)));
   const csv = button("db-export", "Save this page as CSV", "Export CSV", () => {
-    if (rows) exportCsv(api, host, `${table}-${connection.environment}`, rows, log.say, log.fail);
+    if (rows) exportCsv(api, host, `${tableLabel(table).replace(/[/:\\]/g, "_")}-${connection.environment}`, rows, log.say, log.fail);
   });
   const toggle = button("db-view", "Show the statement that creates the table", "DDL", () =>
     view(current === "ddl" ? "rows" : "ddl"),
@@ -100,8 +125,8 @@ export function createDataPane(
   const clauses = h(
     "div",
     { class: "db-clauses" },
-    h("label", {}, "WHERE", filter),
-    h("label", {}, "ORDER BY", order),
+    h("label", {}, where[0], filter),
+    by[0] ? h("label", {}, by[0], order) : null,
   );
   const element = h(
     "div",
@@ -109,7 +134,7 @@ export function createDataPane(
     h(
       "div",
       { class: "db-toolbar" },
-      h("span", { class: "db-path", text: `${schema}.${table}` }),
+      h("span", { class: "db-path", text: place, title: place }),
       add,
       revert,
       submit,
@@ -184,7 +209,7 @@ export function createDataPane(
   /** Shows the page as it was read. */
   function showPage(): void {
     const names = rows?.columns.map((column) => column.name) ?? [];
-    draft = rows && !viewOnly && key?.every((name) => names.includes(name)) ? createDraft(rows, key) : null;
+    draft = rows && key && !viewOnly && key.every((name) => names.includes(name)) ? createDraft(rows, key) : null;
     grid.show(rows, draft);
     render();
   }
@@ -192,10 +217,14 @@ export function createDataPane(
   /** Finds out how a row is told from others. Rows are shown even when that fails. */
   async function findKey(): Promise<void> {
     if (key !== undefined) return;
+    if (family !== "sql") {
+      key = null;
+      return;
+    }
     try {
       const details = await api.readDbTable(id, schema, table);
       key = rowKey(details);
-      viewOnly = !canWrite(source)
+      viewOnly = !canEditRows(source)
         ? "read-only"
         : !key
           ? "view only: the table has neither a primary key nor a unique index without NULL"
@@ -203,7 +232,7 @@ export function createDataPane(
             ? ""
             : "view only: the table has no transactions, so a part of the changes could stay when one fails";
     } catch (thrown) {
-      viewOnly = canWrite(source) ? `view only: ${errorMessage(thrown)}` : "read-only";
+      viewOnly = canEditRows(source) ? `view only: ${errorMessage(thrown)}` : "read-only";
     }
   }
 
@@ -221,8 +250,16 @@ export function createDataPane(
         showPage();
         const start = page * PAGE;
         const { length } = found.rows;
-        const range = length ? `Rows ${start + 1}–${start + length}${found.more ? " of more" : ""}` : "No rows";
-        return [range, `${found.ms} ms`, viewOnly].filter(Boolean).join(" · ");
+        const ofMore = found.more ? " of more" : "";
+        const range = !length
+          ? found.more
+            ? "Nothing found so far: ▶ goes on"
+            : "No rows"
+          : // Redis tells as many as it finds in a while, so a page can be short.
+            family === "redis"
+            ? `${length} ${length === 1 ? "row" : "rows"}${ofMore}${page ? ` on page ${page + 1}` : ""}`
+            : `Rows ${start + 1}–${start + length}${ofMore}`;
+        return [range, `${found.ms} ms`, found.note, viewOnly].filter(Boolean).join(" · ");
       },
     );
   }
@@ -311,6 +348,11 @@ export function createDataPane(
   /** A click on a heading sorts by it, the next one the other way round, and the third not at all. */
   function sort(column: string): void {
     unlessChanged(() => {
+      if (family === "mongodb") {
+        const [up, down] = [1, -1].map((way) => JSON.stringify({ [column]: way }));
+        order.value = order.value === up ? down : order.value === down ? "" : up;
+        return void read(0);
+      }
       const [before, after] = driver.quotes;
       const name = before + column.replaceAll(after, after + after) + after;
       order.value = order.value === name ? `${name} DESC` : order.value === `${name} DESC` ? "" : name;

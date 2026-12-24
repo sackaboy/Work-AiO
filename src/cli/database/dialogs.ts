@@ -163,7 +163,10 @@ export function openConnectionDialog(
   });
   const database = input("db-database", connection?.database ?? "");
   const parameters = input("db-parameters", connection?.parameters ?? "", {
-    placeholder: group.engine === "sqlserver" ? "trustServerCertificate=true" : "name=value&name=value",
+    placeholder:
+      { sqlserver: "trustServerCertificate=true", mongodb: "authSource=admin&replicaSet=rs0", redis: "ssl=true" }[
+        group.engine as string
+      ] ?? "name=value&name=value",
   });
   const readOnly = h("input", {
     type: "checkbox",
@@ -220,7 +223,14 @@ export function openConnectionDialog(
       h("div", { class: "db-server" }, field("Host", server), field("Port", port)),
       field("User", username),
       field("Password", password),
-      field(group.engine === "oracle" ? "Service name" : "Database (optional)", database),
+      field(
+        group.engine === "oracle"
+          ? "Service name"
+          : group.engine === "redis"
+            ? "Number of the database (optional)"
+            : "Database (optional)",
+        database,
+      ),
       field("Driver parameters (optional)", parameters),
       h("label", { class: "check" }, readOnly, "Read-only"),
       driver.can_write

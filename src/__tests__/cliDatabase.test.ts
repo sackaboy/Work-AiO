@@ -39,7 +39,8 @@ const driver = (engine: Driver["engine"], name: string, installed: boolean): Dri
   port: engine === "mysql" ? 3306 : 5432,
   quotes: engine === "mysql" ? ["`", "`"] : ['"', '"'],
   has_ddl: engine === "mysql",
-  can_write: engine === "mysql",
+  can_write: ["mysql", "redis", "mongodb"].includes(engine),
+  family: engine === "redis" || engine === "mongodb" ? engine : "sql",
   version: "1.0",
   vendor: "Maker",
   url: `https://repo1.maven.org/maven2/${engine}.jar`,
@@ -78,7 +79,12 @@ const page = (rows: Rows["rows"], more = false): Rows => ({
 });
 
 async function start<Overrides extends Partial<CliApi> = object>(groups: DbGroup[], overrides?: Overrides) {
-  const drivers = [driver("mysql", "MySQL", true), driver("postgresql", "PostgreSQL", false)];
+  const drivers = [
+    driver("mysql", "MySQL", true),
+    driver("postgresql", "PostgreSQL", false),
+    driver("redis", "Redis", true),
+    driver("mongodb", "MongoDB", true),
+  ];
   const api = {
     listTools: async () => ["shell"],
     listSpaces: async () => [space],
@@ -290,7 +296,7 @@ describe("Drivers", () => {
     click(byId(root, "db-drivers"));
 
     const rows = all(root, "driver");
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(4);
     expect(rows[1].textContent).toContain("repo1.maven.org/maven2/postgresql.jar");
     const button = byId(rows[1], "driver-button");
     click(button);
@@ -1204,6 +1210,8 @@ describe("Console", () => {
   });
 
   it("finds the statement at the cursor", () => {
+    const line = EditorState.create({ doc: "GET a\nHGETALL b\nTTL c", selection: { anchor: 9 } });
+    expect(statementAt(line, "redis")).toBe("HGETALL b");
     const text = "SELECT ';' FROM a;\n\n-- the second\nSELECT 2\nFROM b;\n";
     const at = (anchor: number, head = anchor) =>
       statementAt(EditorState.create({ doc: text, selection: { anchor, head }, extensions: sql({ dialect: MySQL }) }));
@@ -1211,5 +1219,110 @@ describe("Console", () => {
     expect(at(text.indexOf("FROM b"))).toBe("SELECT 2\nFROM b;");
     expect(at(text.length)).toBe("SELECT 2\nFROM b;");
     expect(at(0, 6)).toBe("SELECT");
+  });
+});
+
+describe("Databases without SQL", () => {
+  const as = (engine: Driver["engine"]): DbGroup[] => writable().map((item) => ({ ...item, engine }));
+  const table = (columns: string[], rows: Rows["rows"], more: Partial<Rows> = {}): Rows => ({
+    columns: columns.map((name) => ({ name, type: "text" })),
+    rows,
+    cut: [],
+    more: false,
+    ms: 2,
+    ...more,
+  });
+  const press = (testid: string, text: string): void => {
+    const field = byId<HTMLInputElement>(root, testid);
+    type(field, text);
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  };
+  const visible = (testid: string) => maybe(root, testid)?.hidden === false;
+
+  it("list the keys of Redis in a tab, and open one in a tab of its own", async () => {
+    const readDbRows = vi.fn<CliApi["readDbRows"]>(async (_id, _session, { table: key, page }) =>
+      key
+        ? table(["field", "value"], [["a", "1"]], { note: "hash · never expires" })
+        : table(["key", "type"], page ? [] : [["user:\\x00", "hash"], ["b", "string"]], { more: true }),
+    );
+    const { api } = await start(as("redis"), {
+      listDbSchemas: vi.fn(async () => ({ names: ["0", "3"], current: "0" })),
+      listDbTables: vi.fn(async () => [{ name: "", view: false }]),
+      previewDbRead: async (_id: DbRef, { table: key }: TablePage) => (key ? `TYPE "${key}"` : "SCAN 0 COUNT 1000"),
+      readDbRows,
+    });
+    click(row("db-connection", "dev"));
+    await flush();
+    expect(names("db-schema")).toEqual(["db0", "db3"]);
+    expect(names("db-table")).toEqual(["All keys"]);
+    rightClick(row("db-table", "All keys"));
+    expect(maybe(root, "db-details")).toBeNull();
+    click(byId(root, "db-rows"));
+    await flush();
+    expect(logged()).toEqual([["SCAN 0 COUNT 1000", "2 rows of more · 2 ms"]]);
+    expect(maybe(root, "db-order")).toBeNull();
+    expect(maybe(root, "db-sort")).toBeNull();
+    // Keys are not edited in the list, although the connection may change data.
+    expect(visible("db-add-row")).toBe(false);
+    expect(api.readDbTable).not.toHaveBeenCalled();
+    press("db-filter", "user:*");
+    await flush();
+    expect(readDbRows.mock.lastCall![2]).toMatchObject({ schema: "0", table: "", filter: "user:*", page: 0 });
+    click(byId(root, "db-next"));
+    await flush();
+    expect(said()).toBe("Nothing found so far: ▶ goes on · 2 ms");
+    click(byId(root, "db-previous"));
+    await flush();
+
+    byId(root, "db-grid").querySelector("td")!.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+    await flush();
+    expect(readDbRows.mock.lastCall![2]).toMatchObject({ schema: "0", table: "user:\\x00", page: 0 });
+    expect(all(root, "tab").map((tab) => tab.querySelector(".tab-title")!.textContent)).toEqual([
+      "All keys · dev",
+      "user:\\x00 · dev",
+    ]);
+    const log = all(root, "db-status").at(-1)!;
+    expect(log.textContent).toBe("1 row · 2 ms · hash · never expires");
+  });
+
+  it("filter and sort MongoDB with documents", async () => {
+    const readDbRows = vi.fn<CliApi["readDbRows"]>(async () => table(["_id", "a.b"], [["1", ""]]));
+    await start(as("mongodb"), { readDbRows });
+    click(row("db-connection", "dev"));
+    await flush();
+    twice(row("db-table", "orders"));
+    await flush();
+    expect(byId(root, "db-data").textContent).toContain("FIND");
+    press("db-filter", "{a: 1}");
+    await flush();
+    const orders: string[] = [];
+    for (let times = 0; times < 3; times += 1) {
+      click(all(root, "db-sort")[1]);
+      await flush();
+      orders.push(readDbRows.mock.lastCall![2].order);
+    }
+    expect(orders).toEqual(['{"a.b":1}', '{"a.b":-1}', ""]);
+    expect(readDbRows.mock.lastCall![2].filter).toBe("{a: 1}");
+    expect(said()).toBe("Rows 1–1 · 2 ms");
+    expect(visible("db-add-row")).toBe(false);
+  });
+
+  it("tell in a console that there is no Commit, and still ask before something dangerous", async () => {
+    const runDbQuery = vi.fn<CliApi["runDbQuery"]>(async (_id, _session, { confirmed }) =>
+      confirmed ? { ...table([], []), updated: 4, pending: false } : { confirm: "There is no filter." },
+    );
+    localStorage.setItem("carson-cli.console:11", "db.orders.deleteMany({})");
+    await start(as("mongodb"), { runDbQuery });
+    click(all(root, "db-open-console")[0]);
+    await flush();
+    expect(said()).toContain("there is no Commit");
+    expect(visible("db-commit") || visible("db-rollback")).toBe(false);
+    expect(byId<HTMLSelectElement>(root, "db-console-schema").options[0].textContent).toBe("shop");
+    click(byId(root, "db-run"));
+    await flush();
+    expect(byId(root, "dialog").textContent).toContain("There is no filter.");
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(logged().at(-1)).toEqual(["db.orders.deleteMany({})", "4 rows changed · 2 ms"]);
   });
 });

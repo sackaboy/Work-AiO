@@ -1,6 +1,6 @@
 //! Everything the server tells about one table, to look at.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{TREE, bridge::Bridge, engine::Engine};
@@ -10,7 +10,7 @@ const MOST_ROWS: &str = "5000";
 /// Such as the columns or the triggers. The first value of a row is the name of the
 /// item, the second one is shown next to it, and the others are its properties. The
 /// part `table` has a single row, of properties only.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 pub struct Part {
     pub name: String,
     pub labels: Vec<String>,
@@ -32,6 +32,11 @@ pub fn read(
         }
         Engine::Postgresql => postgresql(&literal(schema), &literal(table)),
         Engine::Oracle | Engine::Sqlserver => return from_driver(bridge, schema, table),
+        Engine::Mongodb => {
+            let parts = bridge.call(TREE, "details", &[schema, table])?;
+            return serde_json::from_value(parts).map_err(|error| error.to_string());
+        }
+        Engine::Redis => return Err("a key has no details".to_owned()),
     };
     let mut parts = Vec::new();
     for (name, sql) in queries {

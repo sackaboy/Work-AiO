@@ -62,16 +62,37 @@ pub enum Engine {
     Postgresql,
     Oracle,
     Sqlserver,
+    Redis,
+    Mongodb,
+}
+
+/// What kind of statements an engine understands.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Family {
+    Sql,
+    Redis,
+    Mongodb,
 }
 
 impl Engine {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Mysql,
         Self::Mariadb,
         Self::Postgresql,
         Self::Oracle,
         Self::Sqlserver,
+        Self::Redis,
+        Self::Mongodb,
     ];
+
+    pub fn family(self) -> Family {
+        match self {
+            Self::Redis => Family::Redis,
+            Self::Mongodb => Family::Mongodb,
+            _ => Family::Sql,
+        }
+    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -80,6 +101,8 @@ impl Engine {
             Self::Postgresql => "postgresql",
             Self::Oracle => "oracle",
             Self::Sqlserver => "sqlserver",
+            Self::Redis => "redis",
+            Self::Mongodb => "mongodb",
         }
     }
 
@@ -94,6 +117,8 @@ impl Engine {
             Self::Postgresql => "PostgreSQL",
             Self::Oracle => "Oracle",
             Self::Sqlserver => "SQL Server",
+            Self::Redis => "Redis",
+            Self::Mongodb => "MongoDB",
         }
     }
 
@@ -103,6 +128,8 @@ impl Engine {
             Self::Postgresql => 5432,
             Self::Oracle => 1521,
             Self::Sqlserver => 1433,
+            Self::Redis => 6379,
+            Self::Mongodb => 27017,
         }
     }
 
@@ -110,7 +137,7 @@ impl Engine {
     pub fn quotes(self) -> [char; 2] {
         match self {
             Self::Mysql | Self::Mariadb => ['`', '`'],
-            Self::Postgresql | Self::Oracle => ['"', '"'],
+            Self::Postgresql | Self::Oracle | Self::Redis | Self::Mongodb => ['"', '"'],
             Self::Sqlserver => ['[', ']'],
         }
     }
@@ -152,6 +179,11 @@ impl Engine {
             Self::Oracle => format!("jdbc:oracle:thin:@//{host}:{port}/{database}"),
             Self::Sqlserver if database.is_empty() => format!("jdbc:sqlserver://{host}:{port}"),
             Self::Sqlserver => format!("jdbc:sqlserver://{host}:{port};databaseName={database}"),
+            Self::Redis if !database.bytes().all(|digit| digit.is_ascii_digit()) => {
+                return Err("a database of Redis is a number".to_owned());
+            }
+            // `Redis.java` and `Mongo.java` add the rest.
+            Self::Redis | Self::Mongodb => format!("{host}:{port}/{database}"),
         })
     }
 
@@ -197,6 +229,7 @@ impl Engine {
                 &[("loginTimeout", "10"), ("applicationName", "Carson")],
                 &[],
             ),
+            Self::Redis | Self::Mongodb => (&[], &[]),
         };
         let owned = |(name, value): &(&str, &str)| ((*name).to_owned(), (*value).to_owned());
         let mut properties: Vec<_> = ours.iter().map(owned).collect();
@@ -207,7 +240,11 @@ impl Engine {
             let (name, value) = part
                 .split_once('=')
                 .ok_or_else(|| format!("write “{part}” as name=value"))?;
-            properties.push((name.trim().to_owned(), value.trim().to_owned()));
+            let (name, value) = (name.trim(), value.trim());
+            if self == Self::Redis && (name != "ssl" || !["true", "false"].contains(&value)) {
+                return Err("Redis only knows the parameter ssl=true".to_owned());
+            }
+            properties.push((name.to_owned(), value.to_owned()));
         }
         properties.extend(fixed.iter().map(owned));
         Ok(properties)
@@ -215,6 +252,9 @@ impl Engine {
 
     /// One page of a table, and one row more that tells whether another page follows.
     pub fn page_sql(self, table: &TablePage) -> String {
+        if self == Self::Mongodb {
+            return mongo_page(table);
+        }
         let mut sql = format!("SELECT * FROM {}", self.table(&table.schema, &table.table));
         // On lines of their own, so that a comment at the end hides nothing.
         let filter = table.filter.trim();
@@ -258,7 +298,7 @@ impl Engine {
     /// The user may be allowed to change data. The others were never tried with a
     /// real server.
     pub fn can_write(self) -> bool {
-        matches!(self, Self::Mysql | Self::Mariadb | Self::Postgresql)
+        !matches!(self, Self::Oracle | Self::Sqlserver)
     }
 
     pub fn table(self, schema: &str, table: &str) -> String {
@@ -567,6 +607,22 @@ pub enum Kind {
     Commits,
     Commit,
     Rollback,
+}
+
+/// The same for a collection. The line breaks keep a comment from hiding what follows.
+fn mongo_page(table: &TablePage) -> String {
+    let or = |text: &str, other: &str| match text.trim() {
+        "" => other.to_owned(),
+        text => format!("{text}\n"),
+    };
+    format!(
+        "db.getCollection({}).find({}).sort({}).skip({}).limit({})",
+        serde_json::Value::from(table.table.as_str()),
+        or(&table.filter, "{}"),
+        or(&table.order, "{_id: 1}"),
+        table.page * PAGE,
+        PAGE + 1
+    )
 }
 
 impl Kind {

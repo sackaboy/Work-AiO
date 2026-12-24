@@ -1,7 +1,4 @@
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.io.PrintStream;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -18,7 +15,6 @@ import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.Iterator;
@@ -29,25 +25,13 @@ import java.util.Objects;
 import java.util.Properties;
 import java.util.ServiceLoader;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Runs the JDBC driver on the class path for Carson.
  *
- * <p>Each line of input is a request: an id, a session, a command and its arguments, separated by
- * tabs, all but the id in Base64. Each line of output is an answer in JSON. A session is a
- * connection of its own, so a long query in one tab does not hold up another.
+ * <p>A session is a connection of its own, so a long query in one tab does not hold up another.
  */
 public class Bridge {
-  /** Longer text is cut: a page of such cells would not fit on a screen anyway. */
-  private static final int CELL_LENGTH = 10_000;
-
-  /** Together the cells of an answer hold about this much text; after that each is cut short. */
-  private static final int ANSWER_LENGTH = 16_000_000;
-
-  private static final int SHORT_LENGTH = 100;
   /** Rows fetched at a time, so that the driver does not hold all of a page with large values. */
   private static final int FETCH_ROWS = 20;
 
@@ -68,10 +52,6 @@ public class Bridge {
     "VIEW", "MATERIALIZED VIEW", "SYSTEM VIEW",
   };
 
-  /** Drivers may print to the standard output, which would mix with the answers. */
-  private static final PrintStream OUT = new PrintStream(System.out, false, StandardCharsets.UTF_8);
-
-  private static final Map<String, Session> SESSIONS = new ConcurrentHashMap<>();
   private static final Properties PROPERTIES = new Properties();
   private static String url;
   /** Databases are catalogs, as in MySQL, rather than schemas. */
@@ -83,97 +63,32 @@ public class Bridge {
       "The connection was closed, and the changes that waited for Commit are gone.";
 
   public static void main(String[] arguments) throws IOException {
-    System.setOut(System.err);
-    BufferedReader input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
-    for (String line = input.readLine(); line != null; line = input.readLine()) {
-      String[] parts = line.split("\t", -1);
-      String[] fields = Arrays.stream(parts).skip(1).map(Bridge::decode).toArray(String[]::new);
-      receive(parts[0], fields[0], fields[1], Arrays.copyOfRange(fields, 2, fields.length));
-    }
-    // Carson has quit. Nothing here needs saving, and a query must not hold this up.
-    Runtime.getRuntime().halt(0);
+    Wire.serve(Bridge::setUp, Session::new);
   }
 
-  private static String decode(String field) {
-    return new String(Base64.getDecoder().decode(field), StandardCharsets.UTF_8);
-  }
-
-  private static void receive(String id, String name, String command, String[] arguments) {
-    switch (command) {
-      case "setup" -> {
-        url = arguments[0];
-        catalogs = arguments[1].equals("catalogs");
-        readOnly = arguments[2].equals("read-only");
-        for (int index = 3; index < arguments.length; index += 2) {
-          PROPERTIES.setProperty(arguments[index], arguments[index + 1]);
-        }
-        answer(id, null);
-      }
-      // Some drivers open another connection to cancel, which takes a while.
-      case "cancel" -> {
-        Session session = SESSIONS.get(name);
-        new Thread(() -> respond(id, () -> session == null ? null : session.cancel())).start();
-      }
-      case "close" -> {
-        Session session = SESSIONS.remove(name);
-        if (session != null) session.close();
-        answer(id, null);
-      }
-      default -> SESSIONS.computeIfAbsent(name, key -> new Session()).run(id, command, arguments);
+  private static void setUp(String[] arguments) {
+    url = arguments[0];
+    catalogs = arguments[1].equals("catalogs");
+    readOnly = arguments[2].equals("read-only");
+    for (int index = 3; index < arguments.length; index += 2) {
+      PROPERTIES.setProperty(arguments[index], arguments[index + 1]);
     }
   }
 
-  private interface Work {
-    Object get() throws Exception;
-  }
-
-  private static void respond(String id, Work work) {
-    try {
-      answer(id, work.get());
-    } catch (Throwable error) {
-      send("{\"id\":" + id + ",\"error\":" + json(describe(error)) + "}");
-    }
-  }
-
-  private static void answer(String id, Object value) {
-    send("{\"id\":" + id + ",\"value\":" + json(value) + "}");
-  }
-
-  private static synchronized void send(String line) {
-    OUT.print(line + "\n");
-    OUT.flush();
-  }
-
-  /** What went wrong and, when a driver hides it below, why. */
-  private static String describe(Throwable error) {
-    Throwable cause = error;
-    while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
-    String message = error.getMessage() == null ? error.toString() : error.getMessage().strip();
-    String reason = cause.getMessage() == null ? cause.toString() : cause.getMessage().strip();
-    if (cause == error || message.contains(reason)) return message;
-    return message.lines().findFirst().orElse("") + ": " + reason;
-  }
-
-  private static class Session {
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+  private static class Session extends Wire.Session {
     private Connection connection;
     private long used;
     private volatile Statement running;
     /** Changes of a console wait to be committed. */
     private boolean pending;
 
-    void run(String id, String command, String[] arguments) {
-      worker.execute(
-          () ->
-              respond(
-                  id,
-                  () -> {
-                    try {
-                      return perform(connection(), command, arguments);
-                    } finally {
-                      release();
-                    }
-                  }));
+    @Override
+    Object perform(String command, String[] arguments) throws SQLException {
+      try {
+        return perform(connection(), command, arguments);
+      } finally {
+        release();
+      }
     }
 
     /** Servers and firewalls close connections that are idle for long. */
@@ -226,27 +141,15 @@ public class Bridge {
       pending = false;
     }
 
-    Object cancel() throws SQLException {
+    @Override
+    void cancel() throws SQLException {
       Statement statement = running;
       if (statement != null) statement.cancel();
-      return null;
     }
 
-    void close() {
-      new Thread(
-              () -> {
-                try {
-                  cancel();
-                } catch (SQLException error) {
-                  // It ends by itself then.
-                }
-              })
-          .start();
-      worker.execute(
-          () -> {
-            if (connection != null) discard();
-          });
-      worker.shutdown();
+    @Override
+    void end() {
+      if (connection != null) discard();
     }
 
     private Object perform(Connection connection, String command, String[] arguments) throws SQLException {
@@ -277,7 +180,7 @@ public class Bridge {
               connection.commit();
             } catch (SQLException error) {
               connection.rollback();
-              throw new SQLException(describe(error) + "\n" + undo());
+              throw new SQLException(Wire.describe(error) + "\n" + undo());
             }
             pending = false;
           }
@@ -309,7 +212,7 @@ public class Bridge {
           }
         }
       } catch (SQLException error) {
-        answer.put("error", describe(error) + (pending && isOver(connection, error) ? "\n" + undo() : ""));
+        answer.put("error", Wire.describe(error) + (pending && isOver(connection, error) ? "\n" + undo() : ""));
       }
       answer.put("pending", pending);
       return answer;
@@ -405,7 +308,7 @@ public class Bridge {
         try {
           changeRow(connection, types, input);
         } catch (SQLException | RuntimeException error) {
-          throw new SQLException(label + ": " + describe(error));
+          throw new SQLException(label + ": " + Wire.describe(error));
         } finally {
           running = null;
         }
@@ -427,7 +330,7 @@ public class Bridge {
           if (!result.next()) throw new SQLException("somebody deleted this row, or changed its key, meanwhile");
           for (int index = 0; index < old.size(); index++) {
             Value shown = old.get(index);
-            Cell now = cell(result, index + 1, result.getMetaData().getColumnType(index + 1), CELL_LENGTH);
+            Cell now = cell(result, index + 1, result.getMetaData().getColumnType(index + 1), Wire.CELL_LENGTH);
             // What is cut now was short when the page showed it.
             if (now.fingerprint() != null || !Objects.equals(now.text(), shown.text())) {
               throw new SQLException("somebody changed “" + shown.column() + "” to " + now.text() + " meanwhile");
@@ -504,7 +407,7 @@ public class Bridge {
               List<Object> row = new ArrayList<>();
               for (int index = 1; index <= columns.size(); index++) {
                 Cell cell =
-                    cell(result, index, about.getColumnType(index), length < ANSWER_LENGTH ? CELL_LENGTH : SHORT_LENGTH);
+                    cell(result, index, about.getColumnType(index), length < Wire.ANSWER_LENGTH ? Wire.CELL_LENGTH : Wire.SHORT_LENGTH);
                 if (cell.fingerprint() != null) cut.add(List.of(rows.size(), index - 1, cell.fingerprint()));
                 if (cell.text() != null) length += cell.text().length();
                 row.add(cell.text());
@@ -569,7 +472,7 @@ public class Bridge {
       return new Cell(
           text.substring(0, end) + "… (" + text.length() + " characters)", hash(text.getBytes(StandardCharsets.UTF_8)));
     } catch (SQLException | RuntimeException error) {
-      return new Cell("(cannot be shown: " + describe(error) + ")", "");
+      return new Cell("(cannot be shown: " + Wire.describe(error) + ")", "");
     }
   }
 
@@ -769,27 +672,5 @@ public class Bridge {
       }
     }
     return tables;
-  }
-
-  private static String json(Object value) {
-    if (value == null || value instanceof Number || value instanceof Boolean) return String.valueOf(value);
-    StringBuilder text = new StringBuilder();
-    if (value instanceof Map<?, ?> map) {
-      for (Map.Entry<?, ?> entry : map.entrySet()) {
-        text.append(text.isEmpty() ? "" : ",").append(json(entry.getKey())).append(':').append(json(entry.getValue()));
-      }
-      return "{" + text + "}";
-    }
-    if (value instanceof List<?> list) {
-      for (Object item : list) text.append(text.isEmpty() ? "" : ",").append(json(item));
-      return "[" + text + "]";
-    }
-    text.append('"');
-    for (char letter : value.toString().toCharArray()) {
-      if (letter == '"' || letter == '\\') text.append('\\').append(letter);
-      else if (letter < ' ') text.append(String.format("\\u%04x", (int) letter));
-      else text.append(letter);
-    }
-    return text.append('"').toString();
   }
 }

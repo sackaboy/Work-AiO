@@ -6,6 +6,7 @@ pub mod changes;
 pub mod details;
 pub mod drivers;
 pub mod engine;
+pub mod redis;
 pub mod store;
 
 use std::{
@@ -109,6 +110,7 @@ impl Databases {
         }
         let driver = drivers::installed(&self.driver_folder(), engine)?;
         let address = Address {
+            family: engine.family(),
             url,
             uses_catalogs: engine.uses_catalogs(),
             read_only: connection.read_only || !engine.can_write(),

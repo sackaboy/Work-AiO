@@ -4,7 +4,7 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
-import type { DbSource } from "./database/api";
+import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
 import { createDatabasePanel, renderSource } from "./database/panel";
@@ -620,8 +620,8 @@ export function createCliApp(
 
   function openTable(source: DbSource, schema: string, table: string, view: "rows" | "ddl"): void {
     const found = openPlace("table", JSON.stringify([source.connection.id, schema, table]), source, (current) => ({
-      title: `${table} · ${current.connection.environment}`,
-      pane: createDataPane(api, host, current, schema, table, view),
+      title: `${tableLabel(table)} · ${current.connection.environment}`,
+      pane: createDataPane(api, host, current, schema, table, view, (other) => openTable(current, schema, other, "rows")),
     }));
     found?.pane.view?.(view);
   }

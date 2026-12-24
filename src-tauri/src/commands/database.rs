@@ -10,7 +10,8 @@ use crate::database::{
     changes::TableChanges,
     details::{self, Part},
     drivers::{self, DriverView},
-    engine::{Engine, Kind, PAGE, TablePage},
+    engine::{Engine, Family, Kind, PAGE, TablePage},
+    redis,
     store::{ConnectionInput, GroupInput, GroupView},
 };
 use crate::repository::Repository;
@@ -231,9 +232,12 @@ pub fn preview_database_read<R: Runtime>(
     require_cli(&window)?;
     let (engine, _) = access(&repository, id, revision)?;
     if ddl {
-        engine.ddl_sql(&page.schema, &page.table)
-    } else {
-        engine.read_statement(&engine.page_sql(&page))
+        return engine.ddl_sql(&page.schema, &page.table);
+    }
+    match engine.family() {
+        Family::Sql => engine.read_statement(&engine.page_sql(&page)),
+        Family::Mongodb => Ok(engine.page_sql(&page)),
+        Family::Redis => Ok(redis::first_command(&page)),
     }
 }
 
@@ -250,9 +254,20 @@ pub fn read_database_rows<R: Runtime>(
 ) -> Result<Value, String> {
     require_cli(&window)?;
     let (engine, _) = access(&repository, id, revision)?;
-    let sql = engine.read_statement(&engine.page_sql(&page))?;
+    let limit = PAGE.to_string();
+    let sql = match engine.family() {
+        Family::Sql => engine.read_statement(&engine.page_sql(&page))?,
+        // `Mongo.java` sees to it that this only reads.
+        Family::Mongodb => engine.page_sql(&page),
+        Family::Redis => {
+            let number = page.page.to_string();
+            let what = [&page.schema, &page.table, &page.filter, &number, &limit];
+            let bridge = databases.connect(&repository, id)?;
+            return bridge.call(&session, "rows", &what.map(String::as_str));
+        }
+    };
     let bridge = databases.connect(&repository, id)?;
-    bridge.call(&session, "query", &[&page.schema, &sql, &PAGE.to_string()])
+    bridge.call(&session, "query", &[&page.schema, &sql, &limit])
 }
 
 /// The statement that creates a table.
@@ -314,6 +329,26 @@ pub fn run_database_query<R: Runtime>(
 ) -> Result<Value, String> {
     require_cli(&window)?;
     let (engine, writable) = access(&repository, id, revision)?;
+    let limit = PAGE.to_string();
+    match engine.family() {
+        Family::Sql => {}
+        Family::Redis => {
+            let command = redis::command(&sql, writable)?;
+            if let (Some(warning), false) = (&command.warning, confirmed) {
+                return Ok(json!({ "confirm": warning }));
+            }
+            let mut arguments = vec![schema.as_str(), &limit];
+            arguments.extend(command.arguments.iter().map(String::as_str));
+            let bridge = databases.connect(&repository, id)?;
+            return bridge.call(&session, "run", &arguments);
+        }
+        Family::Mongodb => {
+            let (confirmed, read_only) = (confirmed.to_string(), (!writable).to_string());
+            let arguments = [&schema, &sql, &limit, &confirmed, &read_only];
+            let bridge = databases.connect(&repository, id)?;
+            return bridge.call(&session, "run", &arguments.map(String::as_str));
+        }
+    }
     let (sql, kind) = if writable {
         let statement = engine.statement(&sql, pending)?;
         if let (Some(warning), false) = (&statement.warning, confirmed) {
@@ -324,7 +359,6 @@ pub fn run_database_query<R: Runtime>(
         (engine.read_statement(&sql)?, Kind::Read)
     };
     let bridge = databases.connect(&repository, id)?;
-    let limit = PAGE.to_string();
     let pending = pending.to_string();
     bridge.call(
         &session,
@@ -359,7 +393,7 @@ pub fn submit_database_changes<R: Runtime>(
 ) -> Result<(), String> {
     require_cli(&window)?;
     let (engine, writable) = access(&repository, id, revision)?;
-    if !writable {
+    if !writable || engine.family() != Family::Sql {
         return Err("this connection is read-only".to_owned());
     }
     let arguments = changes.arguments(engine)?;

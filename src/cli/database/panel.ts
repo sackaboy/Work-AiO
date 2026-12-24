@@ -15,7 +15,9 @@ import {
   type DbTable,
   type Driver,
   type Schemas,
+  schemaLabel,
   type TableDetails,
+  tableLabel,
 } from "./api";
 import { openDetailsDialog } from "./details";
 import { openConnectionDialog, openDriversDialog, openGroupDialog } from "./dialogs";
@@ -403,18 +405,20 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
   function tableRows(source: DbSource, schema: string, table: DbTable): HTMLElement[] {
     const { connection, driver } = source;
     const key = keyOf(connection.id, schema, table.name);
-    const isOpen = expanded.has(key);
+    // Its keys are in the tab: there can be millions.
+    const isRedis = driver.family === "redis";
+    const isOpen = !isRedis && expanded.has(key);
     const openTable = (view: "rows" | "ddl"): void => tabs.openTable(source, schema, table.name, view);
     const main = row({
       id: key,
       testid: "db-table",
       depth: 3,
-      open: isOpen,
+      open: isRedis ? undefined : isOpen,
       icon: table.view ? "view" : "table",
-      name: table.name,
-      title: `${table.name}\nDouble-click to see the rows`,
+      name: tableLabel(table.name),
+      title: `${tableLabel(table.name)}\nDouble-click to see ${isRedis ? "them" : "the rows"}`,
       click: (event) => {
-        const arrow = (event.target as Element).closest(".file-arrow");
+        const arrow = !isRedis && (event.target as Element).closest(".file-arrow");
         if (arrow) toggle(key, details, () => openDetails(connection, schema, table.name));
         else render();
         // No count means the keyboard.
@@ -426,17 +430,25 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
           anchor,
           [
             { label: "Show rows", testid: "db-rows", run: () => openTable("rows") },
-            {
-              label: "View details",
-              testid: "db-details",
-              run: () => openDetailsDialog(host, api, source, schema, table.name, table.view),
-            },
+            ...(isRedis
+              ? []
+              : [
+                  {
+                    label: "View details",
+                    testid: "db-details",
+                    run: () => openDetailsDialog(host, api, source, schema, table.name, table.view),
+                  },
+                ]),
             ...(driver.has_ddl ? [{ label: "Show DDL", testid: "db-ddl", run: () => openTable("ddl") }] : []),
-            {
-              label: "Copy name",
-              testid: "db-copy-name",
-              run: () => void navigator.clipboard.writeText(table.name),
-            },
+            ...(isRedis
+              ? []
+              : [
+                  {
+                    label: "Copy name",
+                    testid: "db-copy-name",
+                    run: () => void navigator.clipboard.writeText(table.name),
+                  },
+                ]),
           ],
           point,
         ),
@@ -473,7 +485,7 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
   }
 
   function schemaRows(source: DbSource, name: string): HTMLElement[] {
-    const { connection } = source;
+    const { connection, driver } = source;
     const key = keyOf(connection.id, name);
     const isOpen = expanded.has(key);
     const wanted = plain(search.value);
@@ -483,14 +495,14 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
       depth: 2,
       open: isOpen,
       icon: "schema",
-      name,
+      name: schemaLabel(driver.family, name),
       click: () => toggle(key, tables, () => openSchema(connection, name)),
     });
     if (!isOpen) return [main];
     return [
       main,
       ...below(tables.get(key), 3, "Reading tables…", (found) => {
-        const shown = found.filter((table) => plain(table.name).includes(wanted));
+        const shown = found.filter((table) => plain(tableLabel(table.name)).includes(wanted));
         if (!shown.length) return [noteRow(3, found.length ? "No table matches." : "No tables.")];
         return shown.flatMap((table) => tableRows(source, name, table));
       }),

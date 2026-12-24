@@ -23,6 +23,8 @@ export interface GridOptions {
   changed?(): void;
   /** Tells why something cannot be changed. */
   refused?(reason: string): void;
+  /** Gets the first value of a row that was opened with a double-click or Enter. */
+  open?(name: string): void;
 }
 
 const NEEDS_QUOTES = /[",\r\n]/;
@@ -99,7 +101,7 @@ const drawn = (value: string): string => {
 
 /** Shows rows; a cell or a row can be copied and, with a draft, changed. */
 export function createGrid(host: HTMLElement, options: GridOptions = {}): Grid {
-  const { sort, changed = () => {}, refused = () => {} } = options;
+  const { sort, changed = () => {}, refused = () => {}, open } = options;
   let shown: Rows | null = null;
   let draft: Draft | null = null;
   let locked = false;
@@ -114,7 +116,7 @@ export function createGrid(host: HTMLElement, options: GridOptions = {}): Grid {
       click: (event) => select(event),
       dblclick: (event) => {
         const cell = select(event);
-        if (cell) edit(rowOf(cell), columnOf(cell));
+        if (cell) enter(cell);
       },
       contextmenu: (event) => {
         // The field in which the user types keeps the menu of the system.
@@ -125,9 +127,9 @@ export function createGrid(host: HTMLElement, options: GridOptions = {}): Grid {
       },
       keydown: (event) => {
         if (!selected || finish) return;
-        if (event.key === "Enter" && draft) {
+        if (event.key === "Enter" && (draft || open)) {
           event.preventDefault();
-          edit(rowOf(selected), columnOf(selected));
+          enter(selected);
         } else if (event.key.toLowerCase() === "c" && event.metaKey && !window.getSelection()?.toString()) {
           event.preventDefault();
           copy([valueOf(selected)], isCut(rowOf(selected), columnOf(selected)));
@@ -143,6 +145,10 @@ export function createGrid(host: HTMLElement, options: GridOptions = {}): Grid {
   const valueOf = (cell: HTMLTableCellElement): DraftValue => values()[rowOf(cell)][columnOf(cell)];
   const isCut = (row: number, column?: number): boolean =>
     shown!.cut.some((cell) => cell[0] === row && (column === undefined || cell[1] === column));
+  function enter(cell: HTMLTableCellElement): void {
+    if (open) open(values()[rowOf(cell)][0] ?? "");
+    else edit(rowOf(cell), columnOf(cell));
+  }
   function copy(copied: DraftValue[], cut: boolean): void {
     void navigator.clipboard.writeText(copied.map((value) => value ?? "NULL").join("\t"));
     if (cut) refused("Copied, but only the part that is shown.");
@@ -169,6 +175,7 @@ export function createGrid(host: HTMLElement, options: GridOptions = {}): Grid {
       { label: "Copy value", testid: "copy-value", run: () => copy([valueOf(cell)], isCut(row, column)) },
       { label: "Copy row", testid: "copy-row", run: () => copy(values()[row], isCut(row)) },
     ];
+    if (open) items.unshift({ label: "Open", testid: "open-row", run: () => enter(cell) });
     if (!draft || locked) return items;
     const current = draft;
     if (!current.isRemoved(row)) {

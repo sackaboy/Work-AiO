@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     fs,
     io::{BufRead, BufReader, Write},
     path::{Path, PathBuf},
@@ -17,8 +18,29 @@ use std::{
 
 use serde_json::Value;
 
-/// Java compiles it when it starts, so there is nothing to build beforehand.
-const SOURCE: &str = include_str!("../../bridge/Bridge.java");
+use super::engine::Family;
+
+/// The program for a kind of database and the name of its file. Java compiles it when it
+/// starts, so there is nothing to build beforehand, but it has to be a single file.
+fn program(family: Family) -> (&'static str, &'static str) {
+    macro_rules! with_wire {
+        ($file:literal) => {
+            (
+                $file,
+                concat!(
+                    include_str!(concat!("../../bridge/", $file)),
+                    include_str!("../../bridge/Wire.java")
+                ),
+            )
+        };
+    }
+    match family {
+        Family::Sql => with_wire!("Bridge.java"),
+        Family::Redis => with_wire!("Redis.java"),
+        Family::Mongodb => with_wire!("Mongo.java"),
+    }
+}
+
 const JAVA_HOME_TOOL: &str = "/usr/libexec/java_home";
 /// The Java that comes with IntelliJ.
 const INTELLIJ_JAVA: &str = "/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home";
@@ -29,6 +51,7 @@ type Waiting = Arc<Mutex<Option<HashMap<u64, Sender<Answer>>>>>;
 
 /// How to reach a database.
 pub struct Address {
+    pub family: Family,
     pub url: String,
     pub uses_catalogs: bool,
     /// The server is asked to refuse changes.
@@ -70,17 +93,23 @@ pub fn find_java() -> Result<PathBuf, String> {
 
 impl Bridge {
     /// `folder` keeps the program. The connection itself is opened by the first request.
-    pub fn start(java: &Path, folder: &Path, driver: &Path, to: &Address) -> Result<Self, String> {
+    pub fn start(
+        java: &Path,
+        folder: &Path,
+        class_path: impl AsRef<OsStr>,
+        to: &Address,
+    ) -> Result<Self, String> {
         fs::create_dir_all(folder).map_err(|error| error.to_string())?;
-        let source = folder.join("Bridge.java");
-        if fs::read_to_string(&source).ok().as_deref() != Some(SOURCE) {
-            fs::write(&source, SOURCE).map_err(|error| error.to_string())?;
+        let (name, program) = program(to.family);
+        let source = folder.join(name);
+        if fs::read_to_string(&source).ok().as_deref() != Some(program) {
+            fs::write(&source, program).map_err(|error| error.to_string())?;
         }
         let mut child = Command::new(java)
             .args(["-Xmx512m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1"])
             .args(["-Dfile.encoding=UTF-8", "-Djava.awt.headless=true"])
             .arg("-cp")
-            .arg(driver)
+            .arg(class_path)
             .arg(&source)
             .current_dir(folder)
             .stdin(Stdio::piped())

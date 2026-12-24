@@ -14,7 +14,8 @@ use work_noti::{
         changes::TableChanges,
         details::{self, Part},
         drivers,
-        engine::{Engine, Kind, TablePage},
+        engine::{Engine, Family, Kind, TablePage},
+        redis,
         store::{ConnectionInput, GroupInput},
     },
     repository::Repository,
@@ -560,6 +561,7 @@ fn start_h2(folder: &TestFolder) -> Option<Bridge> {
         return None;
     };
     let address = Address {
+        family: Family::Sql,
         url: "jdbc:h2:mem:shop;DB_CLOSE_DELAY=-1".to_owned(),
         uses_catalogs: false,
         read_only: false,
@@ -1325,7 +1327,7 @@ fn reads_mysql_and_cannot_change_it() {
     let product = databases.test(&repository, input.clone()).unwrap();
     assert!(product.as_str().unwrap().starts_with("MySQL"), "{product}");
     let wrong = ConnectionInput {
-        password: Some("wrong".to_owned()),
+        password: Some("wrong-password".to_owned()),
         ..input.clone()
     };
     let error = databases.test(&repository, wrong).unwrap_err();
@@ -1545,4 +1547,560 @@ fn a_page_of_huge_values_does_not_fill_the_memory() {
     assert_eq!(answer["cut"].as_array().unwrap().len(), 128);
     run_in(&bridge, engine, "console", "DROP TABLE shop.huge", false);
     run_in(&bridge, engine, "console", "COMMIT", is_postgresql);
+}
+
+#[test]
+fn commands_of_redis_are_split_and_only_reading_ones_run_when_read_only() {
+    let split = |text: &str| redis::command(text, true).unwrap().arguments;
+    assert_eq!(split("get a"), ["get", "a"]);
+    assert_eq!(split("  # a comment\n GET\ta \n\n"), ["GET", "a"]);
+    assert_eq!(
+        split(r#"SET "a b\x00\xac\n\"" 'it\'s \n'"#),
+        ["SET", r#"a b\x00\xac\n""#, r"it's \\n"]
+    );
+    assert_eq!(split("SET \"Đơn 🎉\" \"{\n}\""), ["SET", "Đơn 🎉", r"{\n}"]);
+    // What the page shows as a key finds that key again.
+    let key = [0xac, 0xed, 0, 5, b'\\', b'x', 0xc4];
+    let shown = redis::escape(&key);
+    assert_eq!(shown, r"\xac\xed\x00\x05\\x\xc4");
+    assert_eq!(split(&format!("GET \"{shown}\""))[1], shown);
+    for wrong in ["", "# a", "GET a\nGET b", "GET \"a", "GET 'a'b"] {
+        assert!(redis::command(wrong, true).is_err(), "{wrong}");
+    }
+
+    for reads in [
+        "GET a",
+        "hgetall a",
+        "SCAN 0",
+        "CONFIG GET a*",
+        "memory usage a",
+        "TTL a",
+    ] {
+        assert!(redis::command(reads, false).is_ok(), "{reads}");
+    }
+    for writes in [
+        "SET a b",
+        "DEL a",
+        "EXPIRE a 1",
+        "GETDEL a",
+        "GETEX a EX 1",
+        "SORT a STORE b",
+        "CONFIG SET a b",
+        "CONFIG",
+        "EVAL x 0",
+        "FCALL x 0",
+        "XREADGROUP a",
+        "MEMORY PURGE",
+        "SCRIPT LOAD x",
+        "SPOP a",
+        "GEORADIUS a",
+        "BITFIELD a",
+        "PFMERGE a",
+        "RESTORE a",
+        "COPY a b",
+        "NOBODY a",
+        "SLOWLOG RESET",
+        "CLIENT KILL a",
+        "\"SE\\x54\" a b",
+        "FLUSHALL",
+    ] {
+        let error = redis::command(writes, false).unwrap_err();
+        assert!(error.contains("read-only"), "{writes}: {error}");
+        assert!(redis::command(writes, true).is_ok(), "{writes}");
+    }
+    for never in [
+        "SELECT 1",
+        "MULTI",
+        "SUBSCRIBE a",
+        "MONITOR",
+        "CLIENT REPLY OFF",
+        "AUTH a",
+    ] {
+        assert!(redis::command(never, true).is_err(), "{never}");
+    }
+    let warned = |text| redis::command(text, true).unwrap().warning.is_some();
+    for text in [
+        "FLUSHALL",
+        "flushdb async",
+        "KEYS *",
+        "CONFIG SET a b",
+        "SHUTDOWN",
+    ] {
+        assert!(warned(text), "{text}");
+    }
+    for text in ["GET a", "DEL a", "CONFIG GET a", "CLUSTER INFO"] {
+        assert!(!warned(text), "{text}");
+    }
+}
+
+#[test]
+fn a_page_of_mongodb_is_a_statement_that_can_be_run_again() {
+    let page = |filter: &str, order: &str, page| {
+        Engine::Mongodb.page_sql(&TablePage {
+            schema: "shop".to_owned(),
+            table: "a \"b".to_owned(),
+            filter: filter.to_owned(),
+            order: order.to_owned(),
+            key: Vec::new(),
+            page,
+        })
+    };
+    assert_eq!(
+        page(" ", "", 0),
+        r#"db.getCollection("a \"b").find({}).sort({_id: 1}).skip(0).limit(501)"#
+    );
+    assert_eq!(
+        page("{a: 1} // new", "{a: -1}", 2),
+        "db.getCollection(\"a \\\"b\").find({a: 1} // new\n).sort({a: -1}\n).skip(1000).limit(501)"
+    );
+    assert!(Engine::Redis.url("a", 1, "x").is_err());
+    assert_eq!(Engine::Redis.url("a", 1, "").unwrap(), "a:1/");
+    assert!(Engine::Redis.properties("ssl=true").is_ok());
+    assert!(Engine::Redis.properties("ssl=maybe").is_err());
+}
+
+/// A connection to a server that `CARSON_TEST_SERVER=engine:port:password` tells.
+fn connect_server(
+    name: &str,
+    user: &str,
+    read_only: bool,
+) -> (TestFolder, Arc<Databases>, Arc<Bridge>) {
+    let value = std::env::var("CARSON_TEST_SERVER").expect("engine:port:password");
+    let parts: Vec<_> = value.splitn(3, ':').collect();
+    let engine = Engine::parse(parts[0]).unwrap();
+    let folder = TestFolder::new(&format!("{name}-{}", parts[1]));
+    let databases = Arc::new(Databases::new(folder.0.clone()));
+    drivers::install(&databases.driver_folder(), engine, drivers::download).unwrap();
+    let repository = Repository::in_memory().unwrap();
+    let group = GroupInput {
+        engine,
+        shared: true,
+        ..group("shop")
+    };
+    let input = ConnectionInput {
+        host: "127.0.0.1".to_owned(),
+        port: parts[1].parse().unwrap(),
+        username: user.to_owned(),
+        password: Some(parts[2].to_owned()),
+        database: String::new(),
+        parameters: if user.is_empty() {
+            ""
+        } else {
+            "authSource=admin"
+        }
+        .to_owned(),
+        read_only,
+        ..environment(
+            repository.save_database_group(1, None, &group).unwrap(),
+            "test",
+        )
+    };
+    println!("{}", databases.test(&repository, input.clone()).unwrap());
+    let wrong = ConnectionInput {
+        password: Some("wrong-password".to_owned()),
+        ..input.clone()
+    };
+    let refused = databases.test(&repository, wrong).unwrap_err();
+    println!("refused: {refused}");
+    assert!(!refused.contains("wrong-password"), "{refused}");
+    let nowhere = ConnectionInput {
+        port: 1,
+        ..input.clone()
+    };
+    println!(
+        "nowhere: {}",
+        databases.test(&repository, nowhere).unwrap_err()
+    );
+    let id = repository.save_database_connection(&input).unwrap();
+    let bridge = databases.connect(&repository, id).unwrap();
+    (folder, databases, bridge)
+}
+
+/// `CARSON_TEST_SERVER=redis:33608:password`. Only for a server that holds nothing.
+#[test]
+#[ignore = "needs a Redis server"]
+fn browses_redis_by_scanning_and_runs_commands() {
+    let (_folder, _databases, bridge) = connect_server("redis", "", false);
+    let run_in = |database: &str, text: &str| {
+        let command = redis::command(text, true).unwrap();
+        let mut arguments = vec![database, "500"];
+        arguments.extend(command.arguments.iter().map(String::as_str));
+        bridge.call("console", "run", &arguments)
+    };
+    let run = |text: &str| run_in("3", text).unwrap_or_else(|error| panic!("{text}: {error}"));
+    let rows = |key: &str, filter: &str, page: &str| {
+        bridge.call("tab", "rows", &["3", key, filter, page, "500"])
+    };
+
+    assert_eq!(run("PING")["rows"], json!([["PONG"]]));
+    assert_eq!(run("PING")["pending"], false);
+    assert_eq!(run("GET nothing")["rows"], json!([[null]]));
+    run("SET \"\\xac\\xed\\x00\\x05key\" \"a\\x00b\"");
+    run("SET text \"Tiếng Việt 🎉\\nhai\" EX 5000");
+    run("HSET hash a 1 b \"hai ba\"");
+    run("RPUSH list một hai ba");
+    run("SADD set x y");
+    run("ZADD zset 1.5 x 2 y");
+    run("XADD stream 1-1 a 1");
+    run("XADD stream 2-1 a 2 b 3");
+    assert_eq!(run("HGETALL hash")["columns"][0]["name"], "field");
+    assert_eq!(
+        run("ZRANGE zset 0 -1 WITHSCORES")["rows"],
+        json!([["x", "1.5"], ["y", "2"]])
+    );
+    assert_eq!(
+        run("XRANGE stream - + COUNT 1")["rows"],
+        json!([[r#"["1-1", ["a", "1"]]"#]])
+    );
+    assert!(run("INFO server")["rows"].as_array().unwrap().len() > 5);
+    let error = run_in("3", "LPUSH hash 1").unwrap_err();
+    assert!(error.contains("WRONGTYPE"), "{error}");
+
+    // The keys, with what is in them.
+    let keys = rows("", "", "0").unwrap();
+    println!("{keys}");
+    let all = keys["rows"].as_array().unwrap();
+    assert_eq!((all.len(), &keys["more"]), (7, &json!(false)));
+    let key = |name: &str| {
+        all.iter()
+            .find(|row| row[0] == name)
+            .unwrap_or_else(|| panic!("{name}"))
+    };
+    assert_eq!(key(r"\xac\xed\x00\x05key")[4], r"a\x00b");
+    assert_eq!(key("text")[4], "Tiếng Việt 🎉\nhai");
+    assert_eq!(key("text")[2], "1h 23m");
+    assert_eq!(
+        (&key("hash")[1], &key("hash")[3]),
+        (&json!("hash"), &json!("2 items"))
+    );
+    assert_eq!(key("hash")[2], "never");
+    assert_eq!(
+        rows("", "z*", "0").unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Each kind of key.
+    let read = |key: &str| rows(key, "", "0").unwrap();
+    assert_eq!(read(r"\xac\xed\x00\x05key")["rows"], json!([[r"a\x00b"]]));
+    assert!(
+        read("text")["note"]
+            .as_str()
+            .unwrap()
+            .contains("expires in 1h 23m")
+    );
+    assert_eq!(read("hash")["rows"], json!([["a", "1"], ["b", "hai ba"]]));
+    assert_eq!(
+        read("list")["rows"],
+        json!([["0", "một"], ["1", "hai"], ["2", "ba"]])
+    );
+    assert_eq!(read("set")["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(read("zset")["rows"], json!([["x", "1.5"], ["y", "2"]]));
+    assert_eq!(
+        read("stream")["rows"][0],
+        json!(["2-1", r#"["a", "2", "b", "3"]"#])
+    );
+    assert_eq!(
+        rows("hash", "b*", "0").unwrap()["rows"],
+        json!([["b", "hai ba"]])
+    );
+    assert!(
+        rows("list", "b*", "0")
+            .unwrap_err()
+            .contains("cannot be searched")
+    );
+    assert!(rows("gone", "", "0").unwrap_err().contains("no such key"));
+
+    // Pages, each key and item once, in the tab that goes on and in one that starts in the middle.
+    run("EVAL \"for i = 1, 1200 do redis.call('SET', 'many:' .. i, i); redis.call('HSET', 'big', i, i);
+         redis.call('RPUSH', 'long', i); redis.call('XADD', 'log', i .. '-1', 'n', i); redis.call('ZADD', 'score', i, i) end\" 0");
+    for (key, filter) in [
+        ("", "many:*"),
+        ("big", ""),
+        ("long", ""),
+        ("log", ""),
+        ("score", ""),
+        ("score", "*"),
+    ] {
+        let mut found = Vec::new();
+        for page in ["0", "1", "2"] {
+            let answer = rows(key, filter, page).unwrap();
+            assert_eq!(answer["more"], page != "2", "{key} {page}");
+            found.extend(
+                answer["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|row| row[0].to_string()),
+            );
+        }
+        found.sort();
+        found.dedup();
+        assert_eq!(found.len(), 1200, "{key}");
+        let arguments = ["3", key, filter, "1", "500"];
+        let middle = bridge
+            .call(&format!("new {key}{filter}"), "rows", &arguments)
+            .unwrap();
+        assert_eq!(middle["rows"].as_array().unwrap().len(), 500);
+    }
+    // A long value is cut, but not in the middle of a letter.
+    run("EVAL \"redis.call('SET', 'long text', string.rep('đ', 30000))\" 0");
+    let long = read("long text");
+    assert_eq!(long["rows"][0][0].as_str().unwrap().chars().count(), 10_000);
+    assert_eq!(long["cut"], json!([[0, 0, ""]]));
+    let listed = rows("", "long text", "0").unwrap();
+    assert_eq!(listed["rows"][0][4], "đ".repeat(100));
+    assert_eq!(listed["cut"], json!([[0, 4, ""]]));
+
+    // Databases are apart, and the one of a tab stays with it.
+    assert_eq!(run_in("0", "DBSIZE").unwrap()["rows"], json!([["0"]]));
+    assert_eq!(run("DBSIZE")["rows"], json!([["1212"]]));
+    let schemas = bridge.call("tree", "schemas", &[]).unwrap();
+    assert_eq!(schemas, json!({ "names": ["0", "3"], "current": "0" }));
+
+    // One that waits can be stopped, and the tab goes on after that.
+    let waiting = bridge.clone();
+    let blocked =
+        thread::spawn(move || waiting.call("console", "run", &["3", "500", "BLPOP", "never", "0"]));
+    thread::sleep(Duration::from_millis(500));
+    bridge.call("console", "cancel", &[]).unwrap();
+    assert!(blocked.join().unwrap().unwrap_err().contains("Stopped"));
+    assert_eq!(run("GET many:1")["rows"], json!([["1"]]));
+    run("FLUSHALL");
+}
+
+/// `CARSON_TEST_SERVER=mongodb:33708:password`. Only for a server that holds nothing.
+#[test]
+#[ignore = "needs a MongoDB server"]
+fn reads_mongodb_and_changes_it_only_when_allowed() {
+    let (_folder, _databases, bridge) = connect_server("mongodb", "root", false);
+    let ask = |text: &str, confirmed: &str, read_only: &str| {
+        bridge.call(
+            "console",
+            "run",
+            &["shop", text, "500", confirmed, read_only],
+        )
+    };
+    let run = |text: &str| {
+        let answer = ask(text, "true", "false").unwrap_or_else(|error| panic!("{text}: {error}"));
+        assert_eq!(answer["pending"], false, "{text}");
+        answer
+    };
+    let refused = |text: &str| ask(text, "true", "true").expect_err(text);
+    run("db.dropDatabase()");
+
+    let first = r#"{_id: 1, name: 'Đơn "một" 🎉', big: NumberLong("9007199254740993"), price: NumberDecimal("0.10"),
+        at: ISODate("2026-12-24T01:02:03Z"), tags: ["a", {b: 1}], none: null, "ref": ObjectId("507f1f77bcf86cd799439011")}"#;
+    assert_eq!(run(&format!("db.orders.insertOne({first})"))["updated"], 1);
+    assert_eq!(
+        run("db.orders.insertMany([{_id: 2, name: 'b', extra: true}, {_id: 3, name: 'c'}]);")["updated"],
+        2
+    );
+    let found = run("db.orders.find({}).sort({_id: 1})");
+    println!("{found}");
+    let names: Vec<_> = found["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|column| &column["name"])
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "_id", "name", "big", "price", "at", "tags", "none", "ref", "extra"
+        ]
+    );
+    assert_eq!(
+        found["rows"][0],
+        json!([
+            "1",
+            "Đơn \"một\" 🎉",
+            "9007199254740993",
+            "0.10",
+            "2026-12-24T01:02:03Z",
+            "[\"a\", {\"b\": 1}]",
+            null,
+            "ObjectId(\"507f1f77bcf86cd799439011\")",
+            ""
+        ])
+    );
+    // The ways to write a statement.
+    for text in [
+        "db.orders.find({name: 'b'})",
+        "db.getCollection(\"orders\").find({name: /^B$/i}).toArray()",
+        "db['orders'].find({_id: {$gt: 1, $lt: 3}}, {name: 1}) // the end",
+        "db.getSiblingDB('shop').orders\n  .find({_id: 2}) /* ) */ .limit(5);",
+        "db.orders.find({}).sort({_id: 1}).skip(1).limit(1)",
+        "db.orders.aggregate([{$match: {extra: true}}])",
+        "db.orders.findOne({extra: true})",
+    ] {
+        let answer = run(text);
+        assert_eq!(answer["rows"].as_array().unwrap().len(), 1, "{text}");
+        assert_eq!(answer["rows"][0][0], "2", "{text}");
+    }
+    assert_eq!(
+        run("db.orders.countDocuments({_id: {$gte: 2}})")["rows"],
+        json!([["2"]])
+    );
+    assert_eq!(
+        run("db.orders.distinct('name', {_id: 2})")["rows"],
+        json!([["b"]])
+    );
+
+    // Changes, and what they tell.
+    let update = "db.orders.updateMany({_id: {$gt: 1}}, {$set: {name: 'x'}})";
+    assert_eq!(run(update)["updated"], 2);
+    let again = run(update);
+    assert_eq!(
+        (&again["updated"], &again["note"]),
+        (&json!(0), &json!("2 found"))
+    );
+    assert_eq!(
+        run("db.orders.updateOne({_id: 9}, {$set: {a: 1}}, {upsert: true})")["updated"],
+        1
+    );
+    assert_eq!(run("db.orders.replaceOne({_id: 9}, {b: 2})")["updated"], 1);
+    assert_eq!(run("db.orders.deleteOne({_id: 9})")["updated"], 1);
+    let half = ask(
+        "db.orders.insertMany([{_id: 20}, {_id: 1}, {_id: 21}])",
+        "true",
+        "false",
+    )
+    .unwrap_err();
+    assert!(
+        half.contains("duplicate key") && half.contains("1 written before that"),
+        "{half}"
+    );
+    run("db.orders.deleteOne({_id: 20})");
+    run("db.orders.createIndex({name: 1, big: -1}, {unique: false})");
+
+    // What could cost a lot is asked about first, and not done.
+    for text in [
+        "db.orders.deleteMany({})",
+        "db.orders.updateMany({}, {$set: {a: 1}})",
+        "db.orders.drop()",
+        "db.dropDatabase()",
+        "db.runCommand({dropAllUsersFromDatabase: 1})",
+        "db.orders.aggregate([{$out: 'orders'}])",
+        "db.orders.dropIndex('name_1_big_-1')",
+    ] {
+        assert!(
+            ask(text, "false", "false").unwrap()["confirm"].is_string(),
+            "{text}"
+        );
+    }
+    assert!(ask("db.orders.deleteMany({_id: 404})", "false", "false").unwrap()["updated"] == 0);
+    for text in [
+        "db.orders.deleteMany()",
+        "db.orders.updateOne({_id: 1}, {name: 'all gone'})",
+        "db.orders.replaceOne({_id: 1}, {$set: {a: 1}})",
+        "db.orders.updateOne({_id: 1}, {$set: {a: 1}}, {upsrt: true})",
+        "db.orders.find({a: 1}, {}, {}, 4)",
+        "db.orders.remove({})",
+        "db.orders.find({}).forEach(x)",
+        "db.orders.find({a: db.orders.drop()})",
+        "db.orders.find({}); db.orders.drop()",
+        "db.orders.find({})\ndb.orders.drop()",
+        "db.orders.find({}).drop()",
+        "db.orders.dropIndex('*')",
+        "orders.find({})",
+        "db.orders",
+        "db.orders.find({",
+        "db.orders.find(\"a)",
+        "while (true) {}",
+    ] {
+        ask(text, "true", "false").expect_err(text);
+    }
+    assert_eq!(run("db.orders.countDocuments({})")["rows"], json!([["3"]]));
+
+    // On a connection that is read-only nothing gets through, however it is written.
+    for text in [
+        "db.orders.insertOne({a: 1})",
+        "db.orders.updateOne({}, {$set: {a: 1}})",
+        "db.orders.deleteMany({})",
+        "db.orders.drop()",
+        "db.dropDatabase()",
+        "db.createCollection('x')",
+        "db.orders.createIndex({a: 1})",
+        "db.runCommand({delete: 'orders', deletes: []})",
+        "db.adminCommand({shutdown: 1})",
+        "db.orders.aggregate([{$match: {}}, {$out: 'x'}])",
+        "db.orders.aggregate([{'\\u0024merge': {into: 'x'}}])",
+        "db.runCommand({aggregate: 'orders', pipeline: [{$out: 'x'}], cursor: {}})",
+        "db.getSiblingDB('other').orders.insertOne({})",
+        "db['orders'].drop()",
+        "db . orders /* a */ . drop ( )",
+    ] {
+        let error = refused(text);
+        assert!(error.contains("read-only"), "{text}: {error}");
+    }
+    // A page never writes either, whatever is in its filter.
+    let page = |filter: &str, number| {
+        let text = Engine::Mongodb.page_sql(&TablePage {
+            schema: "shop".to_owned(),
+            table: "orders".to_owned(),
+            filter: filter.to_owned(),
+            order: String::new(),
+            key: Vec::new(),
+            page: number,
+        });
+        bridge.call("tab", "query", &["shop", &text, "500"])
+    };
+    assert_eq!(
+        page("{_id: 1} // one", 0).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for filter in ["{}).drop(", "{}); db.orders.drop(", "{} ] , ["] {
+        page(filter, 0).expect_err(filter);
+    }
+    assert_eq!(page("", 0).unwrap()["rows"].as_array().unwrap().len(), 3);
+
+    // The tree and the details.
+    run("db.createCollection('big', {capped: true, size: 100000})");
+    run("db.runCommand({create: 'seen', viewOn: 'orders', pipeline: []})");
+    assert_eq!(
+        bridge.call("tree", "schemas", &[]).unwrap()["current"],
+        "shop"
+    );
+    assert_eq!(
+        bridge.call("tree", "tables", &["shop"]).unwrap(),
+        json!([{ "name": "big", "view": false }, { "name": "orders", "view": false }, { "name": "seen", "view": true }])
+    );
+    let table = bridge.call("tree", "table", &["shop", "orders"]).unwrap();
+    assert_eq!(table["indexes"][1]["columns"], json!(["name", "big desc"]));
+    let parts = details::read(&bridge, Engine::Mongodb, "shop", "orders").unwrap();
+    println!("{parts:?}");
+    assert_eq!(detail(&parts, "table", "orders", "Documents"), "3");
+    assert_eq!(detail(&parts, "indexes", "name_1_big_-1", "Unique"), "no");
+    let capped = details::read(&bridge, Engine::Mongodb, "shop", "big").unwrap();
+    assert_eq!(detail(&capped, "table", "big", "capped"), "true");
+    details::read(&bridge, Engine::Mongodb, "shop", "seen").unwrap();
+    assert!(details::read(&bridge, Engine::Mongodb, "shop", "gone").is_err());
+
+    // Pages, and one that takes long can be stopped.
+    let many: Vec<_> = (0..1200).map(|id| format!("{{_id: {id}}}")).collect();
+    run(&format!("db.many.insertMany([{}])", many.join(",")));
+    let answer = run("db.many.find({})");
+    assert_eq!(
+        (answer["rows"].as_array().unwrap().len(), &answer["more"]),
+        (500, &json!(true))
+    );
+    let slow = "db.many.find({$where: 'function() { sleep(20); return false; }'})";
+    let running = bridge.clone();
+    let stopped = thread::spawn(move || {
+        running.call("console", "run", &["shop", slow, "500", "true", "false"])
+    });
+    thread::sleep(Duration::from_millis(700));
+    let started = Instant::now();
+    bridge.call("console", "cancel", &[]).unwrap();
+    let error = stopped.join().unwrap().unwrap_err();
+    assert!(error.contains("Stopped"), "{error}");
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(run("db.many.countDocuments({})")["rows"], json!([["1200"]]));
+    run("db.dropDatabase()");
 }

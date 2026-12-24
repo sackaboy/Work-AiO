@@ -2,7 +2,10 @@ import { invoke } from "@tauri-apps/api/core";
 
 import type { Target } from "../api";
 
-export type Engine = "mysql" | "mariadb" | "postgresql" | "oracle" | "sqlserver";
+export type Engine = "mysql" | "mariadb" | "postgresql" | "oracle" | "sqlserver" | "redis" | "mongodb";
+
+/** What kind of statements an engine understands. Only the ones of SQL have transactions, and rows to edit. */
+export type Family = "sql" | "redis" | "mongodb";
 
 /** A kind of database and its driver. */
 export interface Driver {
@@ -16,6 +19,7 @@ export interface Driver {
   has_ddl: boolean;
   /** Data can be changed, not only read. */
   can_write: boolean;
+  family: Family;
   version: string;
   vendor: string;
   /** Where it is downloaded from. */
@@ -100,14 +104,14 @@ export interface Rows {
   /** The server has more rows than these. */
   more: boolean;
   ms: number;
+  /** Something to know about them, or what a rollback could not undo. */
+  note?: string;
 }
 
 /** The answer to a statement of a console. */
 export interface Answer extends Rows {
   /** Rows that the statement changed. */
   updated?: number;
-  /** What a rollback could not undo. */
-  note?: string;
   /** Changes wait for Commit. */
   pending: boolean;
 }
@@ -242,6 +246,16 @@ export interface DbSource {
 
 export const canWrite = ({ connection, driver }: Pick<DbSource, "connection" | "driver">): boolean =>
   driver.can_write && !connection.read_only;
+
+/** Rows are edited one by one and submitted. Elsewhere data is changed in consoles only. */
+export const canEditRows = (source: Pick<DbSource, "connection" | "driver">): boolean =>
+  canWrite(source) && source.driver.family === "sql";
+
+/** Redis only has numbers for its databases. */
+export const schemaLabel = (family: Family, name: string): string => (family === "redis" ? `db${name}` : name);
+
+/** In Redis the keys are the tables, and the one without a name lists them. */
+export const tableLabel = (name: string): string => name || "All keys";
 
 let lastSession = 0;
 

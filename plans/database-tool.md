@@ -22,8 +22,8 @@
 | PostgreSQL | `org.postgresql:postgresql` | PostgreSQL | Maven Central |
 | Oracle | `com.oracle.database.jdbc:ojdbc11` | Oracle | Maven Central |
 | SQL Server | `com.microsoft.sqlserver:mssql-jdbc` | Microsoft | Maven Central |
-| Redis (chặng 3) | `redis-jdbc-driver` | JetBrains | `download.jetbrains.com` |
-| MongoDB (chặng 4) | `mongo-jdbc-standalone` | JetBrains | `download.jetbrains.com` |
+| Redis | `redis.clients:jedis` (kèm `slf4j-api`) | Redis | Maven Central |
+| MongoDB | `org.mongodb:mongodb-driver-sync` (kèm `mongodb-driver-core`, `bson`) | MongoDB | Maven Central |
 
 - Mã SHA-256 của từng driver nằm sẵn trong app. File tải về sai mã thì bị xóa và báo lỗi, không bao giờ được chạy.
 - Driver nằm trong thư mục dữ liệu của app, chỉ tải khi người dùng bấm. Tạo DB group mà chưa có driver thì app mời tải.
@@ -65,7 +65,24 @@
 - `UPDATE`/`DELETE` không có `WHERE`, `DROP`, `TRUNCATE` phải xác nhận. MySQL và MariaDB tự commit với lệnh DDL, app báo trước điều này nếu còn thay đổi chưa commit.
 - Mất kết nối khi chưa commit thì app báo rõ, không lặng lẽ nối lại.
 
+**Redis (chặng 3)**
+- Cây: connection → `db0`, `db3`… → **All keys**. Key không nằm trong cây vì có thể tới hàng triệu.
+- **All keys**: key, kiểu, thời gian còn lại, kích thước, đoạn đầu của chuỗi; lọc bằng mẫu `MATCH`. Đọc bằng `SCAN` (không dùng `KEYS`), mỗi trang dừng sau 5 giây nếu ít key khớp.
+- Bấm đúp vào key để mở tab riêng: hash, list, set, zset, stream, string, JSON, có phân trang.
+- Key là byte bất kỳ (như key Java serialize) vẫn hiện và mở đúng.
+
+**MongoDB (chặng 4)**
+- Cây: connection → database → collection, view → index. **View details** có dung lượng, tùy chọn và index.
+- Tab collection: mỗi trường một cột, lọc bằng `{…}`, bấm tiêu đề để sắp xếp.
+- Console nhận câu lệnh kiểu mongosh nhưng **không chạy JavaScript**: app tự tách câu lệnh, chỉ nhận phương thức đã biết, tham số do thư viện BSON đọc. Nhờ vậy Read-only mới chặn chắc được. Vì lý do này không dùng driver JDBC của JetBrains như dự định ban đầu.
+- **Stop** dừng câu lệnh ngay trên server (`killSessions`).
+
+**Chung cho Redis và MongoDB**
+- Không có Commit: lệnh ghi có hiệu lực ngay, chỉ ghi được trong console. Lệnh có thể xóa hoặc đổi tất cả thì hỏi trước.
+- Read-only: Redis chỉ nhận lệnh trong danh sách lệnh đọc; MongoDB chỉ nhận phương thức đọc, không nhận `$out` và `$merge`.
+
 **An toàn**
+- Mật khẩu bị che trong mọi thông báo lỗi. Có server lặp lại nguyên lệnh đăng nhập khi từ chối.
 - Connection Read-only có ba lớp: chỉ nhận một câu lệnh đọc mỗi lần (`SELECT`, `SHOW`, `EXPLAIN`…), phiên được đặt read-only ở server, và luôn rollback sau mỗi câu.
 - Chỉ cửa sổ `cli` gọi được các lệnh DB.
 - Mật khẩu lưu ở bảng riêng trong SQLite của app, giống token Jira hiện tại, không gửi lại giao diện, không nằm trên dòng lệnh. Mật khẩu này **không được mã hóa** trên đĩa.
@@ -128,11 +145,17 @@
 - [x] **Nhật ký SQL ở cuối tab bảng và tab query**
   - [x] Mỗi lần đọc trang, đọc DDL hoặc Submit là một mục: giờ, câu SQL, kết quả hoặc lỗi; giữ 200 mục gần nhất trong tab
   - [x] Tab query: mỗi câu đã chạy, kể cả Commit và Rollback; câu phải xác nhận thì không hiện hai lần
-- [ ] **Chặng 3: Redis**
-  - [ ] Duyệt key bằng `SCAN` (không dùng `KEYS`), xem giá trị theo kiểu, TTL
-  - [ ] Console chạy lệnh Redis, chỉ cho lệnh đọc khi Read-only
-- [ ] **Chặng 4: MongoDB**
-  - [ ] Cây database → collection → index, xem document có lọc và phân trang, console
+- [x] **Chặng 3: Redis**
+  - [x] Driver nhiều file jar; phần Java chung tách ra `Wire.java`
+  - [x] Duyệt key bằng `SCAN`, xem giá trị theo kiểu, TTL, phân trang
+  - [x] Console chạy lệnh Redis, chỉ cho lệnh đọc khi Read-only, hỏi trước lệnh nguy hiểm
+  - [x] Thử với Redis 8 và Redis 5 thật
+  - [ ] Thử với cluster và TLS
+- [x] **Chặng 4: MongoDB**
+  - [x] Cây database → collection → index, xem document có lọc, sắp xếp và phân trang
+  - [x] Console kiểu mongosh, chặn ghi khi Read-only, hỏi trước lệnh nguy hiểm, dừng câu lệnh
+  - [x] Thử với MongoDB 8 và MongoDB 5 thật
+  - [ ] Thử với replica set và TLS
 - [ ] **Hoàn tất mỗi chặng**
   - [ ] Cập nhật `README.md`, chạy `npm run verify`
   - [ ] Dùng thử trên app đã build
@@ -144,5 +167,6 @@
 - Nhân bản connection sang môi trường khác; tô màu theo môi trường.
 - Nhập kết nối từ `.idea/dataSources.xml` (không có mật khẩu, phải nhập lại).
 - SSH tunnel, đăng nhập Aurora bằng IAM.
+- Redis Cluster (tự đi theo node), MongoDB Atlas (`mongodb+srv`), sửa key và document ngay trên lưới.
 - SQLite, H2, ClickHouse và các DB khác.
 - Sơ đồ quan hệ bảng, so sánh cấu trúc giữa hai môi trường, import CSV.

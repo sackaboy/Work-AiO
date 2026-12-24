@@ -149,8 +149,8 @@ the wiki, cannot.
 
 ### Databases
 
-*Drivers* lists the JDBC drivers for MySQL (also Aurora), MariaDB, PostgreSQL, Oracle and
-SQL Server. *Download* gets one from Maven Central, where its maker publishes it, in a fixed
+*Drivers* lists the drivers for MySQL (also Aurora), MariaDB, PostgreSQL, Oracle, SQL Server,
+Redis and MongoDB. *Download* gets one from Maven Central, where its maker publishes it, in a fixed
 version; a file whose SHA-256 is not the expected one is deleted.
 
 `＋` adds a **DB group**: one database, with its kind and a description. In it, add a
@@ -179,8 +179,8 @@ project it was opened in. Like all tabs, pinned ones are closed when you quit.
 
 **Read-only** is on for every new connection: one statement that reads is let through at a
 time, the server is asked to refuse changes, and every statement is rolled back. Untick it in
-*Edit…* to change data in MySQL, MariaDB or PostgreSQL; the name of the environment turns red
-then. Oracle and SQL Server can only be read.
+*Edit…* to change data; the name of the environment turns red then. Oracle and SQL Server can
+only be read.
 
 - **Rows** – double-click a cell to edit it, right-click for *Set to NULL* and *Delete row*,
   `＋ Row` adds one. *Submit* shows the statements and then writes all changes, or none when one
@@ -197,6 +197,23 @@ then. Oracle and SQL Server can only be read.
 
 Changing a connection starts its open tabs anew, so a tab never writes to another server than
 the one it names. Changes that are not submitted or committed are lost when you quit.
+
+**Redis** – *All keys* under a database lists its keys with their type, how long they last, their
+size and the start of a text. They are read with `SCAN`, which does not hold up the server, and
+*MATCH* takes a pattern such as `user:*`; when few keys match, a page can be short although there
+are more. Double-click a key for what is in it. Bytes that are no text are shown as `\xac`, and can
+be typed like that between double quotes in a console, which runs one command per line. A cluster
+is seen one node at a time.
+
+**MongoDB** – a collection shows its documents with a column for each field; a field that a
+document does not have is empty, and `NULL` is null. *FIND* and *SORT* take documents such as
+`{status: "NEW"}` and `{_id: -1}`. A console takes statements like those of mongosh, such as
+`db.orders.find({status: "NEW"}).limit(5)`. It is not JavaScript: Carson knows the usual methods to
+read, insert, update and delete, and tells which when it does not know one. Set `authSource` in
+the parameters when the user is kept in another database. Addresses with `mongodb+srv` do not work.
+
+In both, data is changed in a console only, at once and without *Commit*. What could delete or
+change everything asks first. When the connection is read-only, only commands that read are run.
 
 *Read-only* protects against mistakes, not against somebody who wants to get around it. For a
 production database, connect with a user that may only read.
