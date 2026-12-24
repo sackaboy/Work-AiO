@@ -39,6 +39,8 @@ export interface TerminalPane {
   /** True when closing would stop something the user started. */
   isBusy(): Promise<boolean>;
   state(): PaneState;
+  /** The id of the chat that an agent is in, if that is known. */
+  chat?(): Promise<string | null>;
   /** Types text in, as a paste: nothing is sent off. Only where a program runs. */
   paste?(text: string): void;
   /** Stops the program and frees the terminal. */
@@ -124,9 +126,34 @@ export function createTerminalPane(
     if (!disposed && element.clientWidth > 0 && element.clientHeight > 0) fit.fit();
   }
 
+  /**
+   * Only the terminal on screen draws with WebGL. The web view lets 16 have it
+   * and then takes it away from another one, which would be slow from then on.
+   */
+  let webgl: WebglAddon | null = null;
+  function accelerate(): void {
+    const shown = element.clientWidth > 0;
+    if (shown === (webgl !== null)) return;
+    webgl?.dispose();
+    webgl = null;
+    if (!shown) return;
+    try {
+      const addon = new WebglAddon();
+      addon.onContextLoss(() => {
+        addon.dispose();
+        if (webgl === addon) webgl = null;
+      });
+      term.loadAddon(addon);
+      webgl = addon;
+    } catch {
+      // xterm keeps its slower built-in renderer.
+    }
+  }
+
   // Only once a drag pauses: an agent draws its whole screen again for every new size.
   let resizing = 0;
   const observer = new ResizeObserver(() => {
+    accelerate();
     window.clearTimeout(resizing);
     resizing = window.setTimeout(resize, 80);
   });
@@ -186,13 +213,6 @@ export function createTerminalPane(
       term.loadAddon(new Unicode11Addon());
       term.unicode.activeVersion = "11";
       term.open(element);
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose());
-        term.loadAddon(webgl);
-      } catch {
-        // xterm keeps its slower built-in renderer.
-      }
       resize();
       observer.observe(element);
       term.focus();
@@ -204,6 +224,9 @@ export function createTerminalPane(
       return tool !== "shell" || api.terminalBusy(id);
     },
     state: () => (ended ? "ended" : activity.working() ? "working" : "idle"),
+    async chat() {
+      return id === null ? null : api.terminalChat(target, tool, id);
+    },
     paste(text) {
       if (id === null) held += text;
       else term.paste(text);

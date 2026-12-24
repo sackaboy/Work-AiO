@@ -144,6 +144,7 @@ pub fn run() {
             commands::cli::resize_terminal,
             commands::cli::terminal_drawn,
             commands::cli::terminal_busy,
+            commands::cli::terminal_chat,
             commands::cli::close_terminal,
             commands::cli::paste_image,
             commands::database::list_drivers,

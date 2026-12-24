@@ -62,10 +62,13 @@ sidebar of the Jira and wiki window.
   list; files on disk are never touched. Search finds a project by name, with or
   without accents. 📌 keeps a project at the top. `⚙` next to *Pinned* lets you drag the
   pinned projects into another order; press it again, or `Esc`, when you are done.
-  Right-click a project to open a terminal or an agent in it.
+  Right-click a project to open a terminal or an agent in it. A green dot marks the
+  projects that have open tabs.
 - **Agents** (left, next to Spaces) – every agent that is still running, in all
   projects, split into *Working* and *Idle*. Click one to go to it, or `×` to close it.
-  An agent counts as working while it prints by itself.
+  An agent counts as working while it prints by itself. Agents that were open when the app
+  was quit or went down come back as *Interrupted*, in the tabs of their projects. Click one
+  to go on with its chat; nothing starts before that. Gemini and OpenCode begin a new chat.
 - **Tabs** (middle) – every project has its own tabs, and nothing opens
   by itself. `＋` opens a terminal, or Claude
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps

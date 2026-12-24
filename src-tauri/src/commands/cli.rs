@@ -525,6 +525,25 @@ pub fn terminal_busy<R: Runtime>(
     Ok(terminals.is_busy(id))
 }
 
+/// The id of the chat that the agent in a terminal is in, if that is known.
+#[tauri::command(async)]
+pub fn terminal_chat<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    terminals: State<'_, Arc<Terminals>>,
+    space_id: i64,
+    project: Option<String>,
+    tool: Tool,
+    id: u32,
+) -> Result<Option<String>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    let Some(group) = terminals.process_group(id) else {
+        return Ok(None);
+    };
+    Ok(chats::running(&home()?, &directory, tool, group).map(|chat| chat.id))
+}
+
 #[tauri::command]
 pub fn close_terminal<R: Runtime>(
     window: WebviewWindow<R>,

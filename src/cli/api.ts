@@ -287,6 +287,8 @@ export interface CliApi extends DatabaseApi {
   terminalDrawn(id: number, bytes: number): Promise<void>;
   /** True while the shell runs a command. */
   terminalBusy(id: number): Promise<boolean>;
+  /** The id of the chat that the agent in a terminal is in, if that is known. */
+  terminalChat(target: Target, tool: Tool, id: number): Promise<string | null>;
   closeTerminal(id: number): Promise<void>;
   /** Stores the image in a temporary file and resolves to its path. */
   pasteImage(bytes: Uint8Array): Promise<string>;
@@ -340,6 +342,7 @@ export const tauriCliApi: CliApi = {
   resizeTerminal: (id, { rows, cols }) => invoke("resize_terminal", { id, rows, cols }),
   terminalDrawn: (id, bytes) => invoke("terminal_drawn", { id, bytes }),
   terminalBusy: (id) => invoke("terminal_busy", { id }),
+  terminalChat: ({ spaceId, project }, tool, id) => invoke("terminal_chat", { spaceId, project, tool, id }),
   closeTerminal: (id) => invoke("close_terminal", { id }),
   pasteImage: (bytes) => invoke("paste_image", bytes),
 };

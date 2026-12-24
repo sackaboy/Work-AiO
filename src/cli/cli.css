@@ -260,6 +260,15 @@ input {
   white-space: nowrap;
 }
 
+.open-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #5fe08a;
+  box-shadow: 0 0 6px #5fe08a;
+}
+
 .space-actions {
   position: absolute;
   top: 0;
@@ -821,7 +830,8 @@ input {
   background: linear-gradient(to right, transparent 3px, var(--accent) 3px 5px, transparent 5px);
 }
 
-.space-row:hover .space-branch {
+.space-row:hover .space-branch,
+.space-row:hover .open-dot {
   visibility: hidden;
 }
 

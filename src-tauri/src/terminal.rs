@@ -197,6 +197,11 @@ impl Terminals {
         })
     }
 
+    /// The processes that have the terminal: an agent, or what it or a shell runs in front.
+    pub fn process_group(&self, id: u32) -> Option<i32> {
+        lock(&self.sessions).get(&id)?.master.process_group_leader()
+    }
+
     /// Hangs up like closing a terminal window: the shell and what it runs stop.
     pub fn close(&self, id: u32) {
         if let Some(session) = lock(&self.sessions).remove(&id) {

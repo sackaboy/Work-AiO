@@ -7,6 +7,7 @@ use std::{
     io::{self, BufRead, BufReader, BufWriter, ErrorKind, Read, Seek, SeekFrom, Write},
     os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
+    process::Command,
     time::Duration,
 };
 
@@ -189,11 +190,53 @@ fn write_copy(
 
 /// Only a chat that `list` shows for this directory.
 pub fn find(home: &Path, directory: &Path, tool: Tool, id: &str) -> Result<Chat, String> {
-    list(home, directory)
-        .chats
+    if tool != Tool::Codex {
+        return find_claude(home, id, |cwd| folder_in(cwd, directory)).map(|(_, chat)| chat);
+    }
+    codex_chats(home, directory)?
         .into_iter()
-        .find(|chat| chat.tool == tool && chat.id == id)
+        .find(|chat| chat.id == id)
         .ok_or_else(|| "this chat no longer exists".to_owned())
+}
+
+/// The chat of this directory that a running agent is in. It can change while the
+/// agent runs, and there is none before the first message. `group` is the group of
+/// processes of the agent.
+pub fn running(home: &Path, directory: &Path, tool: Tool, group: i32) -> Option<Chat> {
+    match tool {
+        Tool::Claude | Tool::ClaudeAsk => {
+            // Claude Code notes there which chat each of its processes is in.
+            let session = home.join(format!(".claude/sessions/{group}.json"));
+            let session: Value = serde_json::from_slice(&std::fs::read(session).ok()?).ok()?;
+            find(home, directory, tool, text(&session, "sessionId")?).ok()
+        }
+        Tool::Codex => {
+            let open = open_codex_chats(group);
+            // More than one is open after a new chat was begun.
+            codex_chats(home, directory)
+                .ok()?
+                .into_iter()
+                .filter(|chat| open.contains(&chat.id))
+                .max_by(|a, b| a.updated.cmp(&b.updated))
+        }
+        _ => None,
+    }
+}
+
+/// Codex keeps the file of a chat open: `rollout-<date>-<id>.jsonl`.
+fn open_codex_chats(group: i32) -> Vec<String> {
+    let output = Command::new("/usr/sbin/lsof")
+        .args(["-nP", "-g", &group.to_string(), "-Fn"])
+        .output()
+        .map(|output| output.stdout)
+        .unwrap_or_default();
+    String::from_utf8_lossy(&output)
+        .lines()
+        .filter_map(|line| {
+            let (_, name) = line.strip_suffix(".jsonl")?.rsplit_once("/rollout-")?;
+            Some(name.get(name.len().checked_sub(36)?..)?.to_owned())
+        })
+        .collect()
 }
 
 /// Ids are UUIDs. They become part of a command line, so nothing else is accepted.

@@ -137,6 +137,10 @@ fn goes_on_with_a_chat() {
         script(Tool::Codex, id).unwrap(),
         format!("codex resume {id}")
     );
+    assert_eq!(
+        script(Tool::ClaudeAsk, id).unwrap(),
+        format!("claude --resume {id}")
+    );
     assert_eq!(script(Tool::Shell, id), None);
     assert_eq!(script(Tool::Codex, "--last; rm -rf ~"), None);
 }

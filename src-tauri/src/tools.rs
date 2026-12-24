@@ -72,6 +72,7 @@ impl Tool {
         }
         let script = match self {
             Tool::Claude => format!("{CLAUDE_COMMAND} --resume {chat}"),
+            Tool::ClaudeAsk => format!("claude --resume {chat}"),
             Tool::Codex => format!("codex resume {chat}"),
             _ => return Err("only Claude Code and Codex can go on with a chat".to_owned()),
         };

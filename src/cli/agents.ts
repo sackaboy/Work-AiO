@@ -7,7 +7,8 @@ export interface AgentView {
   tool: TabKind;
   title: string;
   project: string;
-  working: boolean;
+  /** `interrupted` when the app went down with it: it goes on when its tab is shown. */
+  state: "working" | "idle" | "interrupted";
   /** Its tab is the one on screen. */
   active: boolean;
 }
@@ -40,7 +41,7 @@ function agentRow(props: AgentsProps, agent: AgentView): HTMLElement {
         h("span", { class: "agent-title", text: agent.title }),
         h("span", { class: "agent-project", text: agent.project }),
       ),
-      agent.working ? h("span", { class: "spinner", "aria-hidden": "true" }) : null,
+      agent.state === "working" ? h("span", { class: "spinner", "aria-hidden": "true" }) : null,
     ),
     h(
       "div",
@@ -58,20 +59,24 @@ function agentRow(props: AgentsProps, agent: AgentView): HTMLElement {
   );
 }
 
-/** Every agent that is still running, in all projects. */
+/** Every agent that is still running or was interrupted, in all projects. */
 export function renderAgents(props: AgentsProps): HTMLElement[] {
   if (!props.agents.length) {
     return [h("p", { class: "space-note", testid: "agents-empty", text: "No agents are running. Open one with ＋ next to the tabs." })];
   }
-  const section = (name: string, agents: AgentView[]): HTMLElement[] =>
-    agents.length
+  const section = (name: string, state: AgentView["state"], note?: string): HTMLElement[] => {
+    const agents = props.agents.filter((agent) => agent.state === state);
+    return agents.length
       ? [
-          h("h2", { class: `list-heading ${name.toLowerCase()}`, testid: "agents-heading", text: `${name} ${agents.length}` }),
+          h("h2", { class: `list-heading ${state}`, testid: "agents-heading", text: `${name} ${agents.length}` }),
+          ...(note ? [h("p", { class: "space-note", text: note })] : []),
           h("ul", {}, ...agents.map((agent) => agentRow(props, agent))),
         ]
       : [];
+  };
   return [
-    ...section("Working", props.agents.filter((agent) => agent.working)),
-    ...section("Idle", props.agents.filter((agent) => !agent.working)),
+    ...section("Working", "working"),
+    ...section("Idle", "idle"),
+    ...section("Interrupted", "interrupted", "Carson was closed while these were open. Click one to go on."),
   ];
 }

@@ -19,23 +19,25 @@ import type { SidePanel } from "./panel";
 import { reorder } from "./reorder";
 import { createResizer } from "./resize";
 import { openEverywhere, openSymbolList, openTextSearch } from "./search";
-import { firstTarget, renderSpaces, sameTarget } from "./spaces";
+import { firstTarget, keyOf, renderSpaces, sameTarget } from "./spaces";
 import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, toolIcon } from "./tabs";
-import { createTerminalPane, type TerminalPane } from "./terminal";
+import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
   pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected">>;
   /** The file in the editor. */
   path: string | null;
-  /** The earlier chat it went on with. */
+  /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
   chat?: string;
+  /** What an agent did when it was last asked for its chat. */
+  asked?: PaneState;
   /** The table or the console of a database. */
   place?: string;
   /** The connection to that database. */
   source?: DbSource;
   /** Makes what the tab shows anew, for a connection that was changed. */
   open?: OpenPlace;
-  /** It begins when it is shown, and not before: that would connect. */
+  /** It begins when it is shown, and not before: that would connect, or start an agent. */
   asleep?: boolean;
 }
 
@@ -46,6 +48,13 @@ interface Group {
   active: number | null;
 }
 
+/** An agent as it is kept for the next start of the app. */
+interface KeptAgent extends Target {
+  tool: Tool;
+  chat?: string;
+  title: string | null;
+}
+
 type OpenPlace = (source: DbSource) => { title: string; pane: Tab["pane"] };
 
 /** What the row of tabs shows. */
@@ -54,13 +63,14 @@ type View = Pick<Group, "tabs" | "active">;
 const RIGHT_KEY = "carson-cli.changes";
 const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git", databases: "DB" };
 type RightView = keyof typeof RIGHT_VIEWS;
+const AGENTS_KEY = "carson-cli.agents";
 const AGENTS_REFRESH_MS = 1000;
+const AGENTS_KEEP_MS = 5000;
 const FILE_REFRESH_MS = 3000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
 const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console"].includes(tab.tool);
-const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
 function targetOf(key: string): Target {
   const slash = key.indexOf("/");
@@ -93,6 +103,8 @@ export function createCliApp(
   let lastTab = 0;
   let side: "spaces" | "agents" = "spaces";
   let agents: AgentView[] = [];
+  /** The agents of the last time are back. Before that, they must not be overwritten. */
+  let restored = false;
   /** What Paste in Files copies. */
   let copied: Place | null = null;
   /** The pinned projects can be dragged. */
@@ -230,21 +242,48 @@ export function createCliApp(
     return null;
   }
 
-  /** Agents that are still running, in all projects. */
-  function runningAgents(): AgentView[] {
-    const active = currentTab();
-    return Array.from(groups.values()).flatMap(({ target, tabs }) =>
-      tabs
-        .filter((tab) => isAgent(tab) && tab.pane.state() !== "ended")
-        .map((tab) => ({
-          id: tab.id,
-          tool: tab.tool,
-          title: tabTitle(tab),
-          project: findProject(spaces, target)?.name ?? target.project ?? "",
-          working: tab.pane.state() === "working",
-          active: tab === active,
-        })),
+  /** Agents that have not ended, in all projects. */
+  const agentTabs = (): Array<{ target: Target; tab: Tab }> =>
+    Array.from(groups.values()).flatMap(({ target, tabs }) =>
+      tabs.filter((tab) => isAgent(tab) && tab.pane.state() !== "ended").map((tab) => ({ target, tab })),
     );
+
+  function viewAgents(): AgentView[] {
+    const active = currentTab();
+    return agentTabs().map(({ target, tab }) => ({
+      id: tab.id,
+      tool: tab.tool,
+      title: tabTitle(tab),
+      project: findProject(spaces, target)?.name ?? target.project ?? "",
+      state: tab.asleep ? "interrupted" : tab.pane.state() === "working" ? "working" : "idle",
+      active: tab === active,
+    }));
+  }
+
+  /** Agents end with the app, also when it crashes. This is what it takes to go on with them. */
+  async function keepAgents(): Promise<void> {
+    if (!restored) return;
+    await Promise.all(
+      agentTabs().map(async ({ tab }) => {
+        const state = tab.pane.state();
+        // One that only waits stays in its chat.
+        if (tab.asleep || (state !== "working" && state === tab.asked)) return;
+        tab.asked = state;
+        tab.chat = (await tab.pane.chat?.().catch(() => null)) ?? tab.chat;
+      }),
+    );
+    const kept = agentTabs().map(({ target, tab }) => ({ ...target, tool: tab.tool, chat: tab.chat, title: tab.title }));
+    const text = JSON.stringify(kept);
+    if (text !== localStorage.getItem(AGENTS_KEY)) localStorage.setItem(AGENTS_KEY, text);
+  }
+
+  function restoreAgents(): void {
+    restored = true;
+    const kept = JSON.parse(localStorage.getItem(AGENTS_KEY) ?? "[]") as KeptAgent[];
+    for (const { spaceId, project, tool, chat, title } of kept) {
+      const target = { spaceId, project };
+      if (findProject(spaces, target)) addProgram(tool, target, chat, true).title = title;
+    }
   }
 
   function sideTab(name: typeof side, label: string, count = 0): HTMLElement {
@@ -285,7 +324,7 @@ export function createCliApp(
   function renderSidebar(): void {
     if (dragging) return;
     const focused = focusKey(document.activeElement);
-    agents = runningAgents();
+    agents = viewAgents();
     sideTabs.replaceChildren(sideTab("spaces", "Spaces"), sideTab("agents", "Agents", agents.length));
     searchRow.hidden = side !== "spaces";
     sideList.replaceChildren(
@@ -295,6 +334,7 @@ export function createCliApp(
             spaces,
             selected,
             collapsed,
+            open: new Set(Array.from(groups).flatMap(([key, { tabs }]) => (tabs.length ? key : []))),
             query: search.value.trim(),
             select,
             toggle(space) {
@@ -318,12 +358,14 @@ export function createCliApp(
   function render(): void {
     if (dragging) return;
     const focused = focusKey(document.activeElement);
+    const tab = currentTab();
+    const wakes = tab?.asleep;
+    if (tab) tab.asleep = false;
     renderSidebar();
 
     const project = findProject(spaces, selected);
     const group = currentGroup();
     const view = group ?? noProject;
-    const tab = currentTab();
     tabBar.replaceChildren(
       ...(group || pinnedTabs.length
         ? renderTabs({
@@ -405,18 +447,16 @@ export function createCliApp(
       ),
     );
     for (const item of allTabs()) item.pane.element.hidden = item !== tab;
-    if (tab?.asleep) {
-      tab.asleep = false;
-      void tab.pane.start();
-    }
+    if (wakes) void tab?.pane.start();
   }
 
   async function reload(): Promise<void> {
     try {
       const next = await api.listSpaces();
       // Drawing again for nothing could swallow a click that is under way.
-      if (JSON.stringify(next) === JSON.stringify(spaces)) return;
+      if (restored && JSON.stringify(next) === JSON.stringify(spaces)) return;
       spaces = next;
+      if (!restored) restoreAgents();
     } catch (thrown) {
       error = errorMessage(thrown);
     }
@@ -432,14 +472,15 @@ export function createCliApp(
     currentTab()?.pane.focus();
   }
 
-  /** Adds a tab and shows it. `create` gets the function that names the tab. */
+  /** Adds a tab, and shows it unless it is `asleep`. `create` gets the function that names the tab. */
   function addTab(
     target: Target,
     tool: TabKind,
     path: string | null,
     create: (setTitle: (title: string | null) => void) => Tab["pane"],
+    asleep = false,
   ): Tab {
-    selected = target;
+    if (!asleep) selected = target;
     const group = groups.get(keyOf(target)) ?? { target, tabs: [], active: null };
     groups.set(keyOf(target), group);
     const pane = create((title) => {
@@ -447,29 +488,35 @@ export function createCliApp(
       tab.title = title;
       render();
     });
-    const tab: Tab = { id: (lastTab += 1), tool, title: null, path, pane };
+    const tab: Tab = { id: (lastTab += 1), tool, title: null, path, pane, asleep };
     group.tabs.push(tab);
-    group.active = tab.id;
+    if (!asleep) group.active = tab.id;
     stage.append(pane.element);
     render();
-    void pane.start();
+    if (!asleep) void pane.start();
+    return tab;
+  }
+
+  /** `chat` is the id of an earlier chat to go on with. */
+  function addProgram(tool: Tool, target: Target, chat?: string, asleep?: boolean): Tab {
+    const create = (setTitle: (title: string | null) => void): Tab["pane"] =>
+      // A shell reports its folder, which the header already shows.
+      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat);
+    const tab = addTab(target, tool, null, create, asleep);
+    tab.chat = chat;
     return tab;
   }
 
   function openTab(tool: Tool, target: Target, chat?: Chat): void {
-    const tab = addTab(target, tool, null, (setTitle) =>
-      // A shell reports its folder, which the header already shows.
-      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat?.id),
-    );
+    const tab = addProgram(tool, target, chat?.id);
     if (!chat) return;
-    tab.chat = chat.id;
     tab.title = cleanTitle(chat.title);
     render();
   }
 
   function openChat(target: Target, chat: Chat): void {
     // Two programs in one chat would mix up its messages.
-    const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.tool === chat.tool && tab.chat === chat.id);
+    const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.chat === chat.id);
     if (open) selectTab(open.id);
     else openTab(chat.tool, target, chat);
   }
@@ -737,7 +784,9 @@ export function createCliApp(
 
   /** Offers selected code to the agents that are open in the project. */
   function codeMenu(target: Target, { reference, anchor, point, edit }: CodeMenu): boolean {
-    const running = (groups.get(keyOf(target))?.tabs ?? []).filter((tab) => isAgent(tab) && tab.pane.state() !== "ended");
+    const running = (groups.get(keyOf(target))?.tabs ?? []).filter(
+      (tab) => isAgent(tab) && !tab.asleep && tab.pane.state() !== "ended",
+    );
     if (!running.length) return false;
     const send = running.map((tab) => ({
       label: `Send to ${TOOLS[tab.tool].label}${tab.title ? ` · ${tab.title}` : ""}`,
@@ -1112,18 +1161,25 @@ export function createCliApp(
 
   // Agents start and stop working without telling, so look at them regularly.
   window.setInterval(() => {
-    if (JSON.stringify(runningAgents()) !== JSON.stringify(agents)) renderSidebar();
+    const next = viewAgents();
+    if (JSON.stringify(next) === JSON.stringify(agents)) return;
+    // The list of projects shows only how many there are.
+    if (side === "agents" || next.length !== agents.length) renderSidebar();
+    else agents = next;
   }, AGENTS_REFRESH_MS);
+  window.setInterval(() => void keepAgents(), AGENTS_KEEP_MS);
 
   // An agent may be writing to the file on screen.
   window.setInterval(() => {
-    if (!document.hidden) void currentTab()?.pane.refresh?.();
+    const tab = currentTab();
+    // Not the past chats: that reads many megabytes.
+    if (!document.hidden && tab?.path) void tab.pane.refresh?.();
   }, FILE_REFRESH_MS);
 
   // Branches and folders may have changed while another app was in front.
   window.addEventListener("focus", () => {
     void reload();
-    void pastChats.refresh();
+    refreshChats();
     if (rightView) void rightPanels[rightView].refresh();
     const typing = document.activeElement instanceof HTMLInputElement;
     if (!host.hasChildNodes() && !typing) currentTab()?.pane.focus();

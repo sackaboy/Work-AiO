@@ -77,6 +77,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::resize_terminal,
             cli::terminal_drawn,
             cli::terminal_busy,
+            cli::terminal_chat,
             cli::close_terminal,
             cli::paste_image,
             database::list_drivers,
@@ -163,6 +164,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "spaceId": 1, "path": "a", "status": "modified" }),
         ),
         ("terminal_busy", json!({ "id": 99 })),
+        (
+            "terminal_chat",
+            json!({ "spaceId": 1, "tool": "claude", "id": 99 }),
+        ),
         ("add_space", json!({ "kind": "project" })),
         ("rename_space", json!({ "id": 1, "name": "x" })),
         ("remove_space", json!({ "id": 1 })),

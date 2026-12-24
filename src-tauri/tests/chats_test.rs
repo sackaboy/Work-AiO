@@ -1,8 +1,9 @@
 use std::{
     fs,
     io::Write,
-    os::unix::fs::PermissionsExt,
+    os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 
@@ -235,6 +236,72 @@ fn finds_only_chats_of_the_project() {
             "this chat no longer exists"
         );
     }
+}
+
+#[test]
+fn knows_the_chat_that_claude_is_in() {
+    let home = Home::new("running-claude");
+    home.claude(1, 1, &[said(&home.project(), "mine")]);
+    home.claude(2, 1, &[said(&home.0.join("project-two"), "other")]);
+    let sessions = home.0.join(".claude/sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let running = |session: Value, tool| {
+        fs::write(sessions.join("77.json"), session.to_string()).unwrap();
+        chats::running(&home.0, &home.project(), tool, 77).map(|chat| chat.id)
+    };
+
+    for tool in [Tool::Claude, Tool::ClaudeAsk] {
+        assert_eq!(running(json!({ "sessionId": id(1) }), tool), Some(id(1)));
+    }
+    // Of another project, without a message yet, or in a form that is not known.
+    for session in [
+        json!({ "sessionId": id(2) }),
+        json!({ "sessionId": id(3) }),
+        json!({ "sessionId": "../../a" }),
+        json!([]),
+    ] {
+        assert_eq!(running(session, Tool::Claude), None);
+    }
+    assert!(chats::running(&home.0, &home.project(), Tool::Claude, 78).is_none());
+    assert!(chats::running(&home.0, &home.project(), Tool::Gemini, 77).is_none());
+}
+
+#[test]
+fn knows_the_chat_that_codex_is_in() {
+    let home = Home::new("running-codex");
+    let database = home.codex(5);
+    for number in [1, 2, 3] {
+        thread(&database, number, &home.project(), "mine", ["cli", "user"]);
+    }
+    thread(&database, 4, &home.project(), "helper", ["cli", "subagent"]);
+    // Codex keeps the files of its chat, of an earlier one and of its helpers open.
+    let files = [1, 2, 4].map(|number| {
+        let name = format!("rollout-2026-12-24T10-56-42-{}.jsonl", id(number));
+        let path = home.0.join(".codex").join(name);
+        fs::write(&path, "").unwrap();
+        path
+    });
+    let mut codex = Command::new("/usr/bin/tail")
+        .arg("-f")
+        .args(files)
+        .stdout(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let group = codex.id().cast_signed();
+    let mut found = None;
+    for _ in 0..20 {
+        found = chats::running(&home.0, &home.project(), Tool::Codex, group);
+        if found.as_ref().is_some_and(|chat| chat.id == id(2)) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    codex.kill().unwrap();
+    codex.wait().unwrap();
+
+    assert_eq!(found.unwrap().id, id(2));
+    assert!(chats::running(&home.0, &home.project(), Tool::Codex, group).is_none());
 }
 
 #[test]

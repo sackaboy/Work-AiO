@@ -7,6 +7,8 @@ export interface SpacesProps {
   spaces: Space[];
   selected: Target | null;
   collapsed: Set<number>;
+  /** Projects with an open tab, by `keyOf`. */
+  open: Set<string>;
   /** Only projects whose name contains this are listed. */
   query: string;
   select(target: Target): void;
@@ -33,6 +35,8 @@ interface Entry {
 
 export const sameTarget = (a: Target | null, b: Target | null): boolean =>
   a?.spaceId === b?.spaceId && a?.project === b?.project;
+
+export const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
 /** Without accents and case, so that "du an" finds "Dự án". */
 export const plain = (text: string): string =>
@@ -76,7 +80,7 @@ function editButton(props: SpacesProps, space: Space): HTMLElement {
 
 function projectRow(props: SpacesProps, { space, project, target, color }: Entry, movable = false): HTMLElement {
   const active = sameTarget(props.selected, target);
-  const id = `${target.spaceId}/${target.project ?? ""}`;
+  const id = keyOf(target);
   return h(
     "li",
     {
@@ -106,6 +110,9 @@ function projectRow(props: SpacesProps, { space, project, target, color }: Entry
       h("span", { class: "space-color", style: `background: ${color}` }),
       h("span", { class: "space-name", text: project.name }),
       h("span", { class: "space-branch", text: space.missing ? "Not found" : (project.branch ?? "") }),
+      props.open.has(id)
+        ? h("span", { class: "open-dot", testid: "open-tabs", role: "img", "aria-label": "Has open tabs", title: "Has open tabs" })
+        : null,
     ),
     h(
       "div",
