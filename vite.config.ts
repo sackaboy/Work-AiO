@@ -8,7 +8,7 @@ export default defineConfig({
     strictPort: true
   },
   build: {
-    rollupOptions: { input: ["index.html", "cli.html"] }
+    rollupOptions: { input: ["index.html", "cli.html", "notes.html"] }
   },
   test: {
     include: ["src/**/*.test.ts"],

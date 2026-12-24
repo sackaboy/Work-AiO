@@ -82,6 +82,17 @@ export function lineSeparatorOf(text: string): string {
   return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
 }
 
+/** The one change that makes `before` into `after`, as small as it can be. */
+export function difference(before: Text, after: Text): { from: number; to: number; insert: Text } {
+  const [from, to] = [before.toString(), after.toString()];
+  const shorter = Math.min(from.length, to.length);
+  let start = 0;
+  while (start < shorter && from[start] === to[start]) start += 1;
+  let end = 0;
+  while (end < shorter - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end += 1;
+  return { from: start, to: from.length - end, insert: after.slice(start, to.length - end) };
+}
+
 /** Where the selected code is. A selection that ends at the start of a line does not include that line. */
 export function selectedLines({ doc, selection }: EditorState, path: string): string {
   const { from, to } = selection.main;
@@ -261,16 +272,7 @@ export function createFilePane(
       return;
     }
     const next = editor.state.toText(text);
-    const [from, to] = [editor.state.doc.toString(), next.toString()];
-    const shorter = Math.min(from.length, to.length);
-    let start = 0;
-    while (start < shorter && from[start] === to[start]) start += 1;
-    let end = 0;
-    while (end < shorter - start && from[from.length - 1 - end] === to[to.length - 1 - end]) end += 1;
-    editor.dispatch({
-      changes: { from: start, to: from.length - end, insert: next.slice(start, to.length - end) },
-      annotations: Transaction.addToHistory.of(false),
-    });
+    editor.dispatch({ changes: difference(editor.state.doc, next), annotations: Transaction.addToHistory.of(false) });
   }
 
   function reveal(): void {

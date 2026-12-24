@@ -14,6 +14,7 @@ pub mod git_host;
 pub mod live_sources;
 pub mod mcp;
 pub mod models;
+pub mod notes;
 pub mod notify;
 pub mod repository;
 pub mod scheduler;
@@ -41,10 +42,11 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::{
-    commands::cli::CLI_WINDOW,
+    commands::{cli::CLI_WINDOW, notes::NOTES_WINDOW},
     database::Databases,
     live_sources::LiveSources,
     models::EventKind,
+    notes::index::Index,
     notify::{ClickAction, Notifier, TauriNotifier, click_action},
     repository::Repository,
     scheduler::Scheduler,
@@ -74,6 +76,7 @@ pub fn run() {
         .setup(|app| {
             start_background_sync(app)?;
             app.manage(Arc::new(Terminals::default()));
+            app.manage(Arc::new(Index::default()));
             build_tray(app)?;
             handle_notification_clicks(app);
             show_cli_window(app.handle())?;
@@ -171,7 +174,28 @@ pub fn run() {
             commands::database::preview_database_changes,
             commands::database::submit_database_changes,
             commands::database::stop_database_query,
-            commands::database::save_csv
+            commands::database::save_csv,
+            commands::notes::open_notes,
+            commands::notes::list_vaults,
+            commands::notes::create_vault,
+            commands::notes::open_vault,
+            commands::notes::remove_vault,
+            commands::notes::find_obsidian_vaults,
+            commands::notes::import_obsidian_vaults,
+            commands::notes::read_vault,
+            commands::notes::read_note,
+            commands::notes::write_note,
+            commands::notes::create_note,
+            commands::notes::create_note_folder,
+            commands::notes::move_note_entry,
+            commands::notes::delete_note_entry,
+            commands::notes::reveal_note_entry,
+            commands::notes::read_note_attachment,
+            commands::notes::search_notes,
+            commands::notes::list_backlinks,
+            commands::notes::read_note_habits,
+            commands::notes::get_ai_access,
+            commands::notes::set_ai_access
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Carson")
@@ -234,14 +258,15 @@ fn build_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     // `&&` shows as one `&`; a single one would mark a mnemonic.
     let open = MenuItem::with_id(app, "open", "Open Jira && Wiki", true, Some("Cmd+Shift+J"))?;
     let cli = MenuItem::with_id(app, "cli", "Open Carson CLI", true, None::<&str>)?;
+    let notes = MenuItem::with_id(app, "notes", "Open Carson Notes", true, Some("Cmd+Shift+N"))?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh now", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &cli, &refresh, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &cli, &notes, &refresh, &quit])?;
 
-    // The shortcut works from the app menu; the tray menu below handles the click.
+    // The shortcuts work from the app menu; the tray menu below handles the clicks.
     let window_menu = app.menu().and_then(|menu| menu.get(WINDOW_SUBMENU_ID));
     if let Some(window_menu) = window_menu.as_ref().and_then(|item| item.as_submenu()) {
-        window_menu.append_items(&[&PredefinedMenuItem::separator(app)?, &open])?;
+        window_menu.append_items(&[&PredefinedMenuItem::separator(app)?, &open, &notes])?;
     }
 
     let mut tray = TrayIconBuilder::new()
@@ -249,6 +274,11 @@ fn build_tray(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
             "cli" => open_cli_window(app),
+            "notes" => {
+                if let Err(error) = show_notes_window(app) {
+                    eprintln!("could not open Carson Notes: {error}");
+                }
+            }
             "refresh" => app.state::<Arc<Scheduler>>().trigger(),
             "quit" => app.exit(0),
             _ => {}
@@ -343,6 +373,20 @@ pub(crate) fn show_cli_window(app: &AppHandle) -> tauri::Result<()> {
                 window.state::<Arc<Terminals>>().close_all();
             }
         })
+        .build()?;
+    Ok(())
+}
+
+pub(crate) fn show_notes_window(app: &AppHandle) -> tauri::Result<()> {
+    if show_window(app, NOTES_WINDOW) {
+        return Ok(());
+    }
+    WebviewWindowBuilder::new(app, NOTES_WINDOW, WebviewUrl::App("notes.html".into()))
+        .title("Carson Notes")
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(720.0, 420.0)
         .build()?;
     Ok(())
 }

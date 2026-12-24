@@ -172,6 +172,11 @@ export function renderSidebar(ctx: Ctx): HTMLElement {
         { type: "button", class: "nav-item", testid: "open-cli", on: { click: () => actions.openCli() } },
         h("span", { class: "nav-label", text: "Carson CLI" }),
       ),
+      h(
+        "button",
+        { type: "button", class: "nav-item", testid: "open-notes", on: { click: () => actions.openNotes() } },
+        h("span", { class: "nav-label", text: "Carson Notes" }),
+      ),
       navButton(ctx, "nav-settings", "Settings", { kind: "settings" }),
     ),
   );

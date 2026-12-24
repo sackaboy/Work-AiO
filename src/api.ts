@@ -63,6 +63,7 @@ export interface Api {
   openNotificationSettings(): Promise<void>;
 
   openCli(): Promise<void>;
+  openNotes(): Promise<void>;
 }
 
 export const tauriApi: Api = {
@@ -109,6 +110,7 @@ export const tauriApi: Api = {
   openNotificationSettings: () => invoke("open_notification_settings"),
 
   openCli: () => invoke("open_cli"),
+  openNotes: () => invoke("open_notes"),
 };
 
 /** Tauri rejects with a plain string; normalise anything thrown to a message. */

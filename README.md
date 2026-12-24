@@ -24,6 +24,8 @@ Confluence: it only reads.
 
 - **Carson CLI** – the window the app starts with: terminals and coding agents for
   your projects, see [below](#carson-cli).
+- **Carson Notes** – your notes in Markdown, as in Obsidian, which Claude Code and
+  Codex can work with too, see [below](#carson-notes).
 
 Jira and the wiki have their own window: choose **Window → Open Jira & Wiki**, press
 `Cmd+Shift+J`, or use the menu bar icon.
@@ -225,6 +227,61 @@ Passwords are kept in the app's own database, which only your account can read; 
 
 The tests against real servers are left out by default; `src-tauri/tests/database_test.rs`
 says how to run them.
+
+## Carson Notes
+
+Press `Cmd+Shift+N`, or choose **Open Carson Notes** in the Window menu or from the menu bar
+icon, or **Carson Notes** in the sidebar of the Jira and wiki window.
+
+A **vault** is a folder with Markdown files. There is no format of its own, so other programs can
+use the same files. The name at the top left lists the vaults:
+
+- *Create vault…* makes a folder in `~/Carson Notes`, or where you choose.
+- *Open folder as vault…* uses a folder as it is, such as a vault of Obsidian. Both programs then
+  work on the same files.
+- *Import from Obsidian…* finds the vaults that Obsidian knows and copies those you tick to
+  `~/Carson Notes`. The originals are only read, and the copies are not kept in step with them.
+  Hidden files are left out, and so are links to other places and the settings of plugins, which
+  can hold keys.
+- *Take … off the list* leaves the files where they are.
+
+What you type is saved by itself. When another program changed the note meanwhile, you choose which
+text to keep. *Delete* moves to the Trash. Drag a note or a folder in the tree to move it; links that
+would no longer lead there are changed in all notes.
+
+**Live Preview** shows formatting while you write, and its signs where the cursor is. **Reading** and
+**Source** show only the one or the other. All know `[[links]]` with headings, blocks and other names,
+`![[embeds]]` of notes and pictures, tags, properties, callouts, tables, tasks, highlights, footnotes
+and Mermaid diagrams. Type `[[` or `#` for suggestions. A link to a note that is not there makes it.
+Markup such as HTML is shown as text.
+
+| Anywhere in the window | |
+| --- | --- |
+| `Cmd+O` | Go to a note by its name, with or without accents, or make it |
+| `Cmd+P` | All commands, such as *Insert template* |
+| `Cmd+Shift+F` | Search in all notes: all words must occur; also `"exact words"`, `-without`, `tag:name`, `path:folder` and `file:name` |
+| `Cmd+N` / `Cmd+W` | New note / close the tab |
+| `Cmd+E` | Switch between Live Preview and Reading |
+
+*Today* opens the note of the day, in the folder `Daily`. Templates are the notes in the folder
+`Templates`, where `{{title}}`, `{{date}}`, `{{time}}` and `{{date:DD/MM/YYYY}}` are filled in. A vault
+that has its own settings for both from Obsidian keeps them.
+
+Not supported: plugins of Obsidian, Canvas, Bases, formulas and Dataview queries, which are shown as
+they are written. Links in the file system that are in a vault are not followed.
+
+### AI access
+
+It is off until you turn it on under `⚙`. Claude Code and Codex, when they are installed, then get an
+MCP server and a skill, both called `carson-notes`; start a new session to use them. They can list,
+search, read, create and change the notes of **all vaults** in Carson, but not delete or rename them.
+What they read goes to the company behind them. A change is refused when the note is no longer the
+one that was read.
+
+The server is the app itself, started by the agent as `work-noti notes-mcp`. It opens no port and also
+works while Carson is closed. Turning access off ends it at once, also for sessions that are running,
+and takes the server and the skill away. A server or a skill of that name that you made yourself is
+never replaced. When you move the app, turn access off and on again.
 
 ## First run
 

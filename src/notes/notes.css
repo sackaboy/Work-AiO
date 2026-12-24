@@ -1,0 +1,665 @@
+/* Carson Notes. Colours, buttons, menus and dialogs come from cli.css. */
+
+#notes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  height: 100vh;
+}
+
+.notes-sidebar {
+  width: min(var(--notes-files-width, 260px), 45vw);
+}
+
+.notes-sidebar.no-vault > :is(.side-tabs, .side-view) {
+  visibility: hidden;
+}
+
+.note-side {
+  width: min(var(--notes-side-width, 280px), 45vw);
+  overflow: hidden;
+}
+
+.note-side .side-tabs {
+  margin: 8px;
+}
+
+.note-side .side-list {
+  padding-bottom: 12px;
+}
+
+.dragging-note {
+  cursor: grabbing;
+}
+
+/* ---------- vault, files and search ---------- */
+
+.vault-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 8px 8px;
+}
+
+.vault-button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: #292b33;
+  font-weight: 600;
+}
+
+.vault-button:hover {
+  background: var(--raised);
+}
+
+.vault-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 0 8px 4px;
+}
+
+.note-tree {
+  flex: 1;
+  min-height: 0;
+  padding: 0 0 24px 8px;
+  border-radius: 8px;
+  overflow-y: auto;
+}
+
+.note-tree .change,
+.search-title,
+.note-side .change {
+  width: 100%;
+}
+
+.note-tree .other {
+  color: var(--muted);
+}
+
+.note-tree.drop,
+.note-tree .drop {
+  background: #2f4470;
+}
+
+.search-hits {
+  padding-right: 0;
+}
+
+.search-hit {
+  margin-bottom: 8px;
+}
+
+.search-title {
+  font-weight: 600;
+}
+
+.search-title .changes-count {
+  margin-left: auto;
+}
+
+.search-line {
+  display: block;
+  width: 100%;
+  padding: 3px 8px 3px 16px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+.search-line:hover {
+  background: #2d2f38;
+  color: var(--text);
+}
+
+.search-line mark {
+  border-radius: 2px;
+  background: #6b5a1e;
+  color: #fff;
+}
+
+.outline-row {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- a note ---------- */
+
+.app-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.app-notice span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.note-pane .editor-bar {
+  padding-top: 8px;
+}
+
+.note-pane .editor-status {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-modes {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+
+.note-pane .editor-body {
+  position: relative;
+}
+
+.note-editing {
+  height: 100%;
+}
+
+.note-editing .cm-content,
+.note-reading > * {
+  width: min(760px, calc(100% - 48px));
+  margin: 0 auto;
+}
+
+.note-editing .cm-content {
+  flex: 0 1 auto;
+}
+
+.note-editing .cm-scroller {
+  justify-content: center;
+}
+
+.source .cm-content {
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 13px;
+}
+
+.note-reading {
+  height: 100%;
+  padding: 8px 0 40vh;
+  outline: none;
+  overflow-y: auto;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.note-reading > .note-title {
+  margin-bottom: 14px;
+  font-size: 1.9em;
+  line-height: 1.25;
+}
+
+/* ---------- text as it reads ---------- */
+
+.note-text {
+  overflow-wrap: break-word;
+}
+
+.note-text > :first-child {
+  margin-top: 0;
+}
+
+.note-text > :last-child {
+  margin-bottom: 0;
+}
+
+.note-text :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.3em 0 0.5em;
+  line-height: 1.3;
+}
+
+.note-text h1,
+.live-h1 {
+  font-size: 1.65em;
+}
+
+.note-text h2,
+.live-h2 {
+  font-size: 1.4em;
+}
+
+.note-text h3,
+.live-h3 {
+  font-size: 1.2em;
+}
+
+.note-text :is(h4, h5, h6) {
+  font-size: 1.05em;
+}
+
+.live-heading {
+  line-height: 1.4;
+}
+
+.note-text a,
+.live-open.live-link {
+  color: var(--accent);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.live-link {
+  color: var(--accent);
+}
+
+.note-text a:hover,
+.live-open.live-link:hover {
+  text-decoration: underline;
+}
+
+.note-text a.missing,
+.live-link.missing {
+  opacity: 0.6;
+}
+
+.note-text a.note-tag,
+.live-tag {
+  padding: 1px 7px;
+  border-radius: 9px;
+  background: #2f3b55;
+  color: #9fc3ff;
+  font-size: 0.88em;
+}
+
+.live-tag.live-open {
+  cursor: pointer;
+}
+
+.note-text mark,
+.live-highlight {
+  border-radius: 2px;
+  background: #6b5a1e;
+  color: #fff;
+}
+
+.note-text code,
+.live-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--raised);
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 0.88em;
+}
+
+.live-code * {
+  font-size: 1em !important;
+}
+
+.note-text pre {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: var(--bg);
+  overflow-x: auto;
+  line-height: 1.5;
+}
+
+.note-text pre code {
+  padding: 0;
+  background: none;
+}
+
+.note-text blockquote,
+.live-quote {
+  border-left: 3px solid var(--border);
+}
+
+.note-text blockquote {
+  margin: 1em 0;
+  padding-left: 14px;
+  color: #c3c6d1;
+}
+
+.cm-line.live-quote {
+  padding-left: 14px;
+}
+
+.cm-line.live-fence {
+  padding: 0 14px;
+  background: var(--bg);
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 0.88em;
+}
+
+.cm-line.live-fence.first {
+  border-radius: 8px 8px 0 0;
+}
+
+.cm-line.live-fence.last {
+  border-radius: 0 0 8px 8px;
+}
+
+.cm-line.live-table,
+.cm-line.live-properties {
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 0.85em;
+}
+
+.cm-line.live-properties {
+  color: var(--muted);
+}
+
+.note-text hr {
+  margin: 1.6em 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.live-line {
+  display: inline-block;
+  width: 100%;
+  border-top: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.live-bullet {
+  color: var(--muted);
+}
+
+.live-done,
+.note-text li[data-task="done"] {
+  color: var(--muted);
+}
+
+.note-text li[data-task] {
+  list-style: none;
+}
+
+.note-text li[data-task] .task-box {
+  margin-left: -20px;
+}
+
+.task-box {
+  width: 14px;
+  height: 14px;
+  margin: 0 6px 0 0;
+  accent-color: var(--accent);
+  vertical-align: -2px;
+}
+
+.table-frame {
+  margin: 1em 0;
+  overflow-x: auto;
+}
+
+.note-text table {
+  border-collapse: collapse;
+}
+
+.note-text :is(th, td) {
+  padding: 5px 12px;
+  border: 1px solid var(--border);
+  vertical-align: top;
+}
+
+.note-text th {
+  background: var(--raised);
+  text-align: left;
+}
+
+.note-text img {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+.properties {
+  display: grid;
+  grid-template-columns: minmax(80px, auto) minmax(0, 1fr);
+  gap: 3px 16px;
+  margin: 0 0 1.4em;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+}
+
+.properties dt {
+  color: var(--muted);
+}
+
+.properties dd {
+  margin: 0;
+}
+
+.callout {
+  --callout: #6ea8ff;
+  margin: 1em 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--callout);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--callout) 12%, transparent);
+}
+
+.callout-title {
+  color: var(--callout);
+  font-weight: 600;
+}
+
+.callout > :not(.callout-title):last-child {
+  margin-bottom: 0;
+}
+
+.callout:is([data-type="tip"], [data-type="hint"], [data-type="success"], [data-type="check"], [data-type="done"]) {
+  --callout: #7ee2a8;
+}
+
+.callout:is([data-type="warning"], [data-type="caution"], [data-type="attention"], [data-type="question"], [data-type="help"], [data-type="faq"]) {
+  --callout: #ffb35c;
+}
+
+.callout:is([data-type="danger"], [data-type="error"], [data-type="failure"], [data-type="fail"], [data-type="missing"], [data-type="bug"]) {
+  --callout: #ff8fa0;
+}
+
+.callout:is([data-type="example"], [data-type="important"]) {
+  --callout: #c9a0e8;
+}
+
+.callout:is([data-type="quote"], [data-type="cite"]) {
+  --callout: #9ca0b0;
+}
+
+.note-embed.note {
+  display: block;
+  margin: 1em 0;
+  padding: 10px 16px;
+  border-left: 2px solid var(--accent);
+  border-radius: 0 8px 8px 0;
+  background: var(--bg);
+}
+
+.embed-title {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 0.88em;
+}
+
+.embed-problem {
+  color: var(--muted);
+  font-size: 0.88em;
+}
+
+/* The editor shows every line end; what is drawn in it must not. */
+.live-block,
+.live-embed {
+  white-space: normal;
+}
+
+.live-block {
+  padding: 6px 0;
+}
+
+.live-block .note-text > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+/* A line that is only shown: the paragraph around it is not wanted. */
+.live-embed .note-text,
+.live-embed .note-text > p {
+  display: inline;
+  margin: 0;
+}
+
+.diagram {
+  margin: 1em 0;
+  overflow-x: auto;
+  text-align: center;
+}
+
+.diagram svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--raised);
+  overflow: hidden;
+}
+
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  font-family: inherit;
+}
+
+.cm-tooltip-autocomplete .cm-completionDetail {
+  color: var(--muted);
+}
+
+/* ---------- graph ---------- */
+
+.graph-pane {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.graph {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.graph-count {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* ---------- dialogs and empty states ---------- */
+
+.empty kbd {
+  display: inline-block;
+  min-width: 36px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--raised);
+  font-family: inherit;
+  text-align: center;
+}
+
+.dialog:has(.import-vaults),
+.dialog:has(.access) {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.dialog-error {
+  white-space: pre-line;
+}
+
+.vault-list {
+  max-height: 45vh;
+  overflow-y: auto;
+}
+
+.vault-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 8px;
+}
+
+.vault-row:hover {
+  background: var(--raised);
+}
+
+.vault-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.vault-text span {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.access h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.access-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.access-state {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.access-state.on {
+  color: #7ee2a8;
+}
+
+.access-result {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.access-result:empty {
+  display: none;
+}
+
+.access-result .error {
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}

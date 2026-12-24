@@ -100,6 +100,7 @@ export function fakeApi(overrides: Partial<Api> = {}): Mocked {
     sendTestNotification: async () => {},
     openNotificationSettings: async () => {},
     openCli: async () => {},
+    openNotes: async () => {},
     refreshNow: async () => ({
       skipped: false,
       new_events: 0,

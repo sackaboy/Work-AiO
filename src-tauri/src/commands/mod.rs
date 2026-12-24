@@ -3,6 +3,7 @@ pub mod bookmarks;
 pub mod cli;
 pub mod config;
 pub mod database;
+pub mod notes;
 pub mod settings;
 pub mod system;
 pub mod tickets;

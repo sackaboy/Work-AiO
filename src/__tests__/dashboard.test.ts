@@ -200,6 +200,13 @@ describe("other menus", () => {
     expect(root.textContent).toContain("no window");
   });
 
+  it("opens Carson Notes", async () => {
+    const api = await start();
+    click(byId(root, "open-notes"));
+    await flush();
+    expect(api.openNotes).toHaveBeenCalled();
+  });
+
   it("loads Created by me from its own query", async () => {
     const api = await start();
 
