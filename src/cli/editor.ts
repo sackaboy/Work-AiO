@@ -8,6 +8,7 @@ import { basicSetup } from "codemirror";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import type { CliApi, Target } from "./api";
+import { runButtons, type RunChoice } from "./curl/runButtons";
 import { isWithin } from "./files";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
@@ -112,6 +113,8 @@ export function createFilePane(
   onSymbol: (goal: SymbolGoal, symbol: SymbolAt) => void = () => {},
   /** Returns false to leave it to the system menu. */
   onCodeMenu: (menu: CodeMenu) => boolean = () => false,
+  /** The button next to an HTTP annotation was pressed. */
+  onRun: (path: string, choice: RunChoice) => void = () => {},
 ): FilePane {
   let name = path.slice(path.lastIndexOf("/") + 1);
   const status = h("span", { class: "editor-status", testid: "editor-status" });
@@ -250,6 +253,12 @@ export function createFilePane(
         keymap.of([{ key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) }]),
         codeNavigation(onSymbol),
         findInFile(),
+        /\.(java|kt)$/.test(path)
+          ? runButtons(
+              (code) => api.listRunPoints(target, path, code),
+              (choice) => onRun(path, choice),
+            )
+          : [],
         EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
         look,

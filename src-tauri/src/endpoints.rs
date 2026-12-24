@@ -44,12 +44,16 @@ pub fn list_endpoints(directory: &Path) -> Result<Vec<Endpoint>, String> {
     for path in files {
         // A file can be gone by now, or not be text.
         if let Ok(source) = fs::read_to_string(root.join(&path)) {
-            read_source(
-                &path,
-                &source,
-                &|name| constants.value(name, &path, 0),
-                &mut endpoints,
-            );
+            for handler in read_source(&source, &|name| constants.value(name, &path, 0)) {
+                endpoints.extend(handler.urls.iter().map(|url| Endpoint {
+                    method: handler.method.clone(),
+                    url: url.clone(),
+                    name: handler.name.clone(),
+                    path: path.clone(),
+                    line: handler.line,
+                    client: handler.client.is_some(),
+                }));
+            }
         }
         if endpoints.len() >= MAX_ENDPOINTS {
             break;
@@ -57,6 +61,35 @@ pub fn list_endpoints(directory: &Path) -> Result<Vec<Endpoint>, String> {
     }
     endpoints.truncate(MAX_ENDPOINTS);
     Ok(endpoints)
+}
+
+/// A method that answers HTTP requests, or sends them when it belongs to a client.
+#[derive(Clone, Debug)]
+pub(crate) struct Handler {
+    /// `GET`, `GET,HEAD`, or `ANY`.
+    pub method: String,
+    /// The paths of the class and of the method put together.
+    pub urls: Vec<String>,
+    pub name: String,
+    pub line: usize,
+    /// The line where the annotation starts.
+    pub annotation: usize,
+    /// What is between the brackets of the method.
+    pub parameters: String,
+    pub headers: Vec<(String, String)>,
+    /// The content types it takes, as they are written.
+    pub consumes: String,
+    /// Declared with the annotations of JAX-RS, as in Quarkus.
+    pub jax_rs: bool,
+    /// Where the client finds its server, such as `${orders.url}`; empty when the code does not tell.
+    pub client: Option<String>,
+}
+
+/// The endpoints of one file, whose text may not be saved yet.
+pub(crate) fn handlers(directory: &Path, path: &str, source: &str) -> Vec<Handler> {
+    let sources = ["*.java".to_owned(), "*.kt".to_owned()];
+    let constants = LazyCell::new(|| Constants::read(directory, &sources));
+    read_source(source, &|name| constants.value(name, path, 0))
 }
 
 // ---------- constants ----------
@@ -110,7 +143,7 @@ impl Constants {
     }
 }
 
-type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
+pub(crate) type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
 
 /// The text of `BASE + "/list"`. What is not known stays as a variable.
 fn evaluate(expression: &str, lookup: &Lookup) -> String {
@@ -119,7 +152,8 @@ fn evaluate(expression: &str, lookup: &Lookup) -> String {
         .map(|part| {
             let part = part.trim();
             if part.starts_with('"') {
-                part.trim_matches('"').to_owned()
+                // Kotlin writes a dollar sign that is only text with a backslash.
+                part.trim_matches('"').replace("\\$", "$")
             } else {
                 lookup(part).unwrap_or_else(|| format!("{{{part}}}"))
             }
@@ -130,7 +164,7 @@ fn evaluate(expression: &str, lookup: &Lookup) -> String {
 // ---------- reading a file ----------
 
 /// Where the text or character that starts at `start` ends.
-fn end_of_text(source: &[u8], start: usize) -> usize {
+pub(crate) fn end_of_text(source: &[u8], start: usize) -> usize {
     let quote = source[start];
     if source[start..].starts_with(b"\"\"\"") {
         let rest = &source[start + 3..];
@@ -145,7 +179,7 @@ fn end_of_text(source: &[u8], start: usize) -> usize {
 }
 
 /// Blanks comments, so that every other byte stays where it is.
-fn without_comments(source: &str) -> String {
+pub(crate) fn without_comments(source: &str) -> String {
     let mut bytes = source.as_bytes().to_vec();
     let mut at = 0;
     while at < bytes.len() {
@@ -179,7 +213,7 @@ fn without_comments(source: &str) -> String {
 }
 
 /// Where the bracket that opens at `start` is closed; past it.
-fn end_of_brackets(source: &[u8], start: usize) -> usize {
+pub(crate) fn end_of_brackets(source: &[u8], start: usize) -> usize {
     let mut depth = 0;
     let mut at = start;
     while at < source.len() {
@@ -228,10 +262,29 @@ fn split(text: &str, separator: u8) -> Vec<&str> {
 struct Mapping {
     methods: Vec<String>,
     urls: Vec<String>,
+    headers: Vec<(String, String)>,
+    consumes: String,
+    /// Where the annotation starts.
+    at: usize,
+    jax_rs: bool,
+    /// Only a client is written with it.
+    exchange: bool,
+    /// Adds to another annotation: alone it does not make an endpoint.
+    partial: bool,
+}
+
+impl Mapping {
+    fn add(&mut self, other: Mapping) {
+        self.methods.extend(other.methods);
+        self.urls.extend(other.urls);
+        self.headers.extend(other.headers);
+        self.consumes.push_str(&other.consumes);
+        self.exchange |= other.exchange;
+    }
 }
 
 /// The texts that the attributes called `names` have, without a name too if that is listed as "".
-fn attribute(arguments: &str, names: &[&str], lookup: &Lookup) -> Vec<String> {
+pub(crate) fn attribute(arguments: &str, names: &[&str], lookup: &Lookup) -> Vec<String> {
     static NAMED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s*(\w+)\s*=\s*([\s\S]*)$").unwrap());
     let mut values = Vec::new();
@@ -257,22 +310,103 @@ fn attribute(arguments: &str, names: &[&str], lookup: &Lookup) -> Vec<String> {
 }
 
 fn mapping(annotation: &str, arguments: &str, lookup: &Lookup) -> Option<Mapping> {
-    let methods = match annotation {
-        "GetMapping" | "PostMapping" | "PutMapping" | "DeleteMapping" | "PatchMapping" => {
-            vec![annotation.trim_end_matches("Mapping").to_uppercase()]
+    let texts = |names: &[&str]| attribute(arguments, names, lookup);
+    let mut found = Mapping::default();
+    match annotation {
+        "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS" => {
+            found.methods = vec![annotation.to_owned()];
+            found.jax_rs = true;
+            return Some(found);
         }
-        "RequestMapping" => attribute(arguments, &["method"], &|name| {
-            Some(name.rsplit('.').next().unwrap_or(name).to_owned())
-        }),
+        "Path" | "Consumes" | "ClientHeaderParam" => {
+            found.partial = true;
+            match annotation {
+                "Path" => found.urls = texts(&["", "value"]),
+                "Consumes" => found.consumes = texts(&["", "value"]).join(","),
+                _ => {
+                    let value = texts(&["value"]).join(",");
+                    found.headers = vec![(texts(&["name"]).concat(), value)];
+                }
+            }
+            return Some(found);
+        }
+        "GetMapping" | "PostMapping" | "PutMapping" | "DeleteMapping" | "PatchMapping" => {
+            found.methods = vec![annotation.trim_end_matches("Mapping").to_uppercase()];
+        }
+        "GetExchange" | "PostExchange" | "PutExchange" | "DeleteExchange" | "PatchExchange" => {
+            found.methods = vec![annotation.trim_end_matches("Exchange").to_uppercase()];
+            found.exchange = true;
+        }
+        "HttpExchange" => {
+            found.methods = texts(&["method"]);
+            found.exchange = true;
+        }
+        "RequestMapping" => {
+            found.methods = attribute(arguments, &["method"], &|name| {
+                Some(name.rsplit('.').next().unwrap_or(name).to_owned())
+            });
+        }
         _ => return None,
-    };
-    Some(Mapping {
-        methods,
-        urls: attribute(arguments, &["", "value", "path"], lookup),
-    })
+    }
+    found.urls = texts(&["", "value", "path", "url"]);
+    found.consumes = texts(&["consumes", "contentType"]).join(",");
+    found.headers = texts(&["headers"])
+        .iter()
+        .filter_map(|header| header.split_once('='))
+        .filter(|(name, _)| !name.ends_with('!'))
+        .map(|(name, value)| (name.trim().to_owned(), value.trim().to_owned()))
+        .collect();
+    Some(found)
 }
 
-fn joined(base: &str, url: &str) -> String {
+/// Where a Feign client finds its server. Without an address it goes by the name of the service.
+fn feign_server(arguments: &str, lookup: &Lookup) -> String {
+    let url = attribute(arguments, &["url"], lookup).concat();
+    if !url.is_empty() {
+        return url;
+    }
+    let name = attribute(arguments, &["", "value", "name"], lookup);
+    let name = name.first().map_or("", String::as_str);
+    format!(
+        "${{spring.cloud.openfeign.client.config.{name}.url:${{feign.client.config.{name}.url:http://{name}}}}}"
+    )
+}
+
+/// Where a client of Quarkus finds its server. `rest` is the source after the annotation.
+fn rest_server(arguments: &str, source: &str, rest: &str, lookup: &Lookup) -> String {
+    static PACKAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.]+)").unwrap());
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(?:interface|class)\s+(\w+)").unwrap());
+    let mut keys = attribute(arguments, &["configKey"], lookup);
+    if keys.is_empty() {
+        let name = NAME
+            .captures(rest)
+            .map_or("", |found| found.extract::<1>().1[0]);
+        if let Some(package) = PACKAGE.captures(source) {
+            keys.push(format!("{}.{name}", &package[1]));
+        }
+        keys.push(name.to_owned());
+    }
+    let mut server = attribute(arguments, &["baseUri"], lookup).concat();
+    for key in keys.iter().rev() {
+        for name in [
+            format!("{key}/mp-rest/uri"),
+            format!("{key}/mp-rest/url"),
+            format!("quarkus.rest-client.{key}.uri"),
+            format!("quarkus.rest-client.{key}.url"),
+        ] {
+            server = if server.is_empty() {
+                format!("${{{name}}}")
+            } else {
+                format!("${{{name}:{server}}}")
+            };
+        }
+    }
+    server
+}
+
+pub(crate) fn joined(base: &str, url: &str) -> String {
     let parts = [base, url].map(|part| part.trim().trim_matches('/'));
     let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
     format!("/{}", parts.join("/"))
@@ -280,12 +414,14 @@ fn joined(base: &str, url: &str) -> String {
 
 struct Type {
     mapping: Mapping,
-    client: bool,
+    /// Where a client finds its server.
+    client: Option<String>,
     /// How many braces were open before its own.
     depth: usize,
 }
 
-fn read_source(path: &str, source: &str, lookup: &Lookup, endpoints: &mut Vec<Endpoint>) {
+fn read_source(source: &str, lookup: &Lookup) -> Vec<Handler> {
+    let mut handlers = Vec::new();
     let source = without_comments(source);
     let bytes = source.as_bytes();
     let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
@@ -303,7 +439,9 @@ fn read_source(path: &str, source: &str, lookup: &Lookup, endpoints: &mut Vec<En
     let mut types: Vec<Type> = Vec::new();
     // Read, but the class or method they belong to has not come yet.
     let mut pending: Vec<Mapping> = Vec::new();
-    let mut feign: Option<String> = None;
+    let mut client: Option<String> = None;
+    // The path that a Feign client puts before those of its methods.
+    let mut base = String::new();
     // Its body has not started yet.
     let mut declared: Option<Type> = None;
     let mut depth = 0;
@@ -331,9 +469,14 @@ fn read_source(path: &str, source: &str, lookup: &Lookup, endpoints: &mut Vec<En
                     arguments = source.get(open + 1..end - 1).unwrap_or_default();
                 }
                 if name == "FeignClient" {
-                    feign = Some(attribute(arguments, &["path"], lookup).concat());
+                    client = Some(feign_server(arguments, lookup));
+                    base = attribute(arguments, &["path"], lookup).concat();
+                } else if name == "RegisterRestClient" {
+                    client = Some(rest_server(arguments, &source, &source[end..], lookup));
                 } else {
-                    pending.extend(mapping(name, arguments, lookup));
+                    pending.extend(
+                        mapping(name, arguments, lookup).map(|found| Mapping { at, ..found }),
+                    );
                 }
                 at = end;
                 continue;
@@ -350,17 +493,19 @@ fn read_source(path: &str, source: &str, lookup: &Lookup, endpoints: &mut Vec<En
                     && !matches!(bytes[..at].last(), Some(b'.' | b':'));
                 if names_type {
                     let mut own = Mapping::default();
-                    for mapping in pending.drain(..) {
-                        own.methods.extend(mapping.methods);
-                        own.urls.extend(mapping.urls);
+                    pending.drain(..).for_each(|mapping| own.add(mapping));
+                    if !base.is_empty() {
+                        own.urls = vec![std::mem::take(&mut base)];
                     }
-                    let client = feign.take();
-                    if let Some(base) = client.as_deref().filter(|base| !base.is_empty()) {
-                        own.urls = vec![base.to_owned()];
+                    let mut client = client.take();
+                    if own.exchange && client.is_none() {
+                        // The address of the server and the path share one attribute.
+                        let is_server = |url: &String| url.contains("://") || url.starts_with("${");
+                        client = Some(own.urls.pop_if(|url| is_server(url)).unwrap_or_default());
                     }
                     declared = Some(Type {
                         mapping: own,
-                        client: client.is_some(),
+                        client,
                         depth,
                     });
                 }
@@ -378,29 +523,48 @@ fn read_source(path: &str, source: &str, lookup: &Lookup, endpoints: &mut Vec<En
                         urls.to_vec()
                     }
                 };
-                let line = source[..word.0].matches('\n').count() + 1;
-                for mapping in pending.drain(..) {
+                let line_of = |place: usize| source[..place].matches('\n').count() + 1;
+                let end = end_of_brackets(bytes, at);
+                let (partial, mappings): (Vec<_>, Vec<_>) =
+                    pending.drain(..).partition(|mapping| mapping.partial);
+                for mut mapping in mappings {
+                    partial.iter().for_each(|more| mapping.add(more.clone()));
                     let mut methods = mapping.methods;
                     methods.extend(base.methods.iter().cloned());
                     if methods.is_empty() {
                         methods.push("ANY".to_owned());
                     }
-                    for base in or_empty(&base.urls) {
-                        for url in or_empty(&mapping.urls) {
-                            endpoints.push(Endpoint {
-                                method: methods.join(","),
-                                url: joined(&base, &url),
-                                name: source[word.0..word.1].to_owned(),
-                                path: path.to_owned(),
-                                line,
-                                client: owner.is_some_and(|owner| owner.client),
-                            });
-                        }
-                    }
+                    let urls = or_empty(&mapping.urls);
+                    handlers.push(Handler {
+                        method: methods.join(","),
+                        urls: or_empty(&base.urls)
+                            .iter()
+                            .flat_map(|base| urls.iter().map(|url| joined(base, url)))
+                            .collect(),
+                        name: source[word.0..word.1].to_owned(),
+                        line: line_of(word.0),
+                        annotation: line_of(mapping.at),
+                        parameters: source.get(at + 1..end - 1).unwrap_or_default().to_owned(),
+                        headers: [&base.headers[..], &mapping.headers].concat(),
+                        consumes: if mapping.consumes.is_empty() {
+                            base.consumes.clone()
+                        } else {
+                            mapping.consumes
+                        },
+                        jax_rs: mapping.jax_rs,
+                        client: owner
+                            .and_then(|owner| owner.client.clone())
+                            .or_else(|| mapping.exchange.then(String::new)),
+                    });
                 }
+                at = end;
+                continue;
             }
+            // Whatever is left belonged to a parameter.
+            b';' => pending.clear(),
             b'{' => {
                 types.extend(declared.take());
+                pending.clear();
                 depth += 1;
             }
             b'}' => {
@@ -411,4 +575,5 @@ fn read_source(path: &str, source: &str, lookup: &Lookup, endpoints: &mut Vec<En
         }
         at += 1;
     }
+    handlers
 }

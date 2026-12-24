@@ -4,6 +4,10 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
+import type { CurlRequest } from "./curl/api";
+import { createCurlPane, type CurlPane, emptyRequest } from "./curl/pane";
+import { createCurlPanel } from "./curl/panel";
+import type { RunChoice } from "./curl/runButtons";
 import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
@@ -24,14 +28,14 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
   chat?: string;
   /** What an agent did when it was last asked for its chat. */
   asked?: PaneState;
-  /** The table or the console of a database. */
+  /** The table or the console of a database, or the request of CarsonCurl. */
   place?: string;
   /** The connection to that database. */
   source?: DbSource;
@@ -61,7 +65,7 @@ type OpenPlace = (source: DbSource) => { title: string; pane: Tab["pane"] };
 type View = Pick<Group, "tabs" | "active">;
 
 const RIGHT_KEY = "carson-cli.changes";
-const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git", databases: "DB" };
+const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git", databases: "DB", curl: "Curl" };
 type RightView = keyof typeof RIGHT_VIEWS;
 const AGENTS_KEY = "carson-cli.agents";
 const AGENTS_REFRESH_MS = 1000;
@@ -70,7 +74,7 @@ const FILE_REFRESH_MS = 3000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
-const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console"].includes(tab.tool);
+const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console", "curl"].includes(tab.tool);
 
 function targetOf(key: string): Target {
   const slash = key.indexOf("/");
@@ -95,7 +99,7 @@ export function createCliApp(
   const collapsed = new Set<number>();
   /** By project. Terminals keep running while another tab or project is shown. */
   const groups = new Map<string, Group>();
-  /** Tabs of databases that come first in every project, until they are unpinned or closed. */
+  /** Tabs of databases and requests that come first in every project, until they are unpinned or closed. */
   let pinnedTabs: Tab[] = [];
   /** Stands in while no project is chosen: pinned tabs are shown then too. */
   const noProject: View = { tabs: [], active: null };
@@ -184,7 +188,14 @@ export function createCliApp(
       for (const tab of databaseTabs([id])) tab.pane.disconnected?.();
     },
   });
-  const rightPanels: Record<RightView, SidePanel> = { files, changes, git, databases };
+  const curl = createCurlPanel(api, host, {
+    open: ({ id, name, request }) => openCurl(selected, `curl:${id}`, { id, name, request, notes: [] }),
+    create: () => newRequest(selected),
+    renamed(id, name) {
+      for (const tab of allTabs()) if (tab.place === `curl:${id}`) tab.pane.rename?.(name);
+    },
+  });
+  const rightPanels: Record<RightView, SidePanel> = { files, changes, git, databases, curl };
   const right = h("aside", { class: "changes", "aria-label": "Project" }, ...Object.values(rightPanels).map((panel) => panel.element));
   const storedView = localStorage.getItem(RIGHT_KEY);
   /** Nothing when the right side is closed. */
@@ -594,6 +605,7 @@ export function createCliApp(
           // The file may have been renamed since.
           (goal, symbol) => void goTo(goal, currentTab()?.path ?? path, symbol),
           (menu) => codeMenu(target, menu),
+          (file, choice) => runCode(target, file, choice),
         ),
       );
     }
@@ -631,6 +643,59 @@ export function createCliApp(
       title: `${current.group.name} · ${current.connection.environment}`,
       pane: createConsolePane(api, host, current),
     }));
+  }
+
+  /** Opens a request in a tab, unless it is open already. `place` tells requests apart. */
+  function openCurl(
+    target: Target | null,
+    place: string,
+    start: { id: number | null; name: string; request: CurlRequest; notes: string[] },
+  ): void {
+    if (!target) return;
+    error = null;
+    const found = tabsIn(groups.get(keyOf(target)) ?? noProject).find((tab) => tab.place === place);
+    if (found) {
+      selectTab(found.id);
+      if (start.id === null) found.pane.offer?.(start);
+      return;
+    }
+    const tab = addTab(target, "curl", null, (setTitle) =>
+      createCurlPane(api, host, start, setTitle, (id) => {
+        tab.place = `curl:${id}`;
+        void curl.refresh();
+      }),
+    );
+    tab.place = place;
+    tab.pane.focus();
+  }
+
+  function newRequest(target: Target | null): void {
+    openCurl(target, `curl:new:${lastTab}`, { id: null, name: "New request", request: emptyRequest(), notes: [] });
+  }
+
+  /** The button next to an HTTP annotation: makes its request, which the user can then send. */
+  function runCode(target: Target, path: string, { text, line, urls, anchor }: RunChoice): void {
+    const open = async (index: number): Promise<void> => {
+      try {
+        const prepared = await api.prepareRequest(target, path, text, line, index);
+        // The user went on to something else.
+        if (!sameTarget(selected, target) || currentTab()?.path !== path) return;
+        // Whoever closed the right side wants the room.
+        if (rightView) showRight("curl");
+        openCurl(target, `curl:${JSON.stringify([path, prepared.name, urls[index]])}`, { id: null, ...prepared });
+      } catch (thrown) {
+        error = errorMessage(thrown);
+        render();
+      }
+    };
+    if (urls.length < 2) void open(0);
+    else {
+      openMenu(
+        host,
+        anchor,
+        urls.map((label, index) => ({ label, testid: "run-url", run: () => void open(index) })),
+      );
+    }
   }
 
   async function unlessDatabaseChanged(
@@ -940,6 +1005,15 @@ export function createCliApp(
         title: "Close terminal?",
         message: `A command is still running in this terminal of ${project}. Closing the tab stops it.`,
         confirmLabel: "Stop and close",
+        confirm: close,
+      });
+      return;
+    }
+    if (tab.tool === "curl") {
+      openConfirmDialog(host, {
+        title: "Discard changes?",
+        message: `The request ${tab.title?.replace(/ ●$/, "")} has changes that are not saved. Closing the tab discards them.`,
+        confirmLabel: "Discard changes",
         confirm: close,
       });
       return;

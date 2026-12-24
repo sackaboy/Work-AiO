@@ -101,8 +101,9 @@ sidebar of the Jira and wiki window.
   ticked files as they are on disk; what else is staged stays staged.
 
 - **DB** (right) – databases, see [below](#databases).
+- **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).
 
-The buttons at the top right switch between these four; the active one hides the side.
+The buttons at the top right switch between these five; the active one hides the side.
 
 **Account** in Git chooses who signs in to the server. *Automatic* takes `glab` for
 GitLab, also self-hosted, and GitHub Desktop for GitHub. Carson CLI stores no token of
@@ -148,6 +149,27 @@ Claude Code and Codex take images.
 Terminals start your login shell, so your profile, PATH and aliases apply. Only the
 Carson CLI window can run programs; the other window, which shows text from Jira and
 the wiki, cannot.
+
+### CarsonCurl
+
+Open a `.java` or `.kt` file with HTTP annotations, and each of them has a `▶`. It opens the request in a
+CarsonCurl tab; nothing is sent before you press *Send* (`Cmd+Enter`).
+
+- **Controllers** of Spring (`@GetMapping`, `@RequestMapping`…) and Quarkus (`@GET`, `@Path`…) are called at
+  `http://localhost:8080`, with the paths of the class and the method put together.
+- **Clients** are those with `@FeignClient`, `@RegisterRestClient` or `@HttpExchange`. Their address comes from the
+  `application` and `bootstrap` files of the project (`.yml`, `.yaml`, `.properties`): choose one of the profiles
+  as the environment. The last choice is kept, unless it is production.
+
+Parameters, headers and the JSON body are filled in from the parameters of the method and the fields of its types,
+with the names that Jackson gives them. Those that can be left out are not ticked. Types of libraries are not part of
+the project; the tab names them. `{id}` in an address has to be filled in under *Params*.
+
+*Save* (`Cmd+S`) keeps a request in the **Curl** list on the right, which is the same in all projects. Right-click a
+folder or a request there to add a folder in it, or to rename, move or delete it; what is in a deleted folder moves up.
+Requests are stored on this Mac as you write them, tokens in headers included.
+
+Redirects are shown, not followed. Files cannot be sent, and only the first 5 MB of an answer are shown.
 
 ### Databases
 

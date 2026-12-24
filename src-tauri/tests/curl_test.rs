@@ -1,0 +1,643 @@
+//! Requests made from code, sending them, and keeping them.
+
+use std::{
+    fs,
+    io::{Read, Write},
+    net::TcpListener,
+    path::PathBuf,
+    sync::Arc,
+    thread,
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+use work_noti::{
+    curl::{
+        self, CurlRequest, Prepared,
+        send::{Outgoing, Requests},
+        store::{FolderInput, SavedRequest},
+    },
+    repository::Repository,
+};
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let folder =
+            std::env::temp_dir().join(format!("carson-curl-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        for (path, text) in files {
+            let file = folder.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        Self(folder)
+    }
+
+    /// Runs the endpoint whose method in the code has this name.
+    fn run(&self, path: &str, name: &str) -> Prepared {
+        let source = fs::read_to_string(self.0.join(path)).unwrap();
+        curl::run_points(&self.0, path, &source)
+            .iter()
+            .map(|point| curl::prepare(&self.0, path, &source, point.line, 0).unwrap())
+            .find(|prepared| prepared.name == name)
+            .unwrap_or_else(|| panic!("no {name}"))
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn body(prepared: &Prepared) -> Value {
+    serde_json::from_str(&prepared.request.body)
+        .unwrap_or_else(|error| panic!("{error}: {}", prepared.request.body))
+}
+
+fn fields(fields: &[curl::Field]) -> Vec<String> {
+    fields
+        .iter()
+        .map(|field| {
+            let mark = if field.enabled { "+" } else { "-" };
+            format!("{mark}{}={}", field.name, field.value)
+        })
+        .collect()
+}
+
+fn environments(prepared: &Prepared) -> Vec<String> {
+    let all = prepared.request.environments.iter();
+    all.map(|item| format!("{} {}", item.name, item.url))
+        .collect()
+}
+
+const CONTROLLER: &str = r#"package com.shop.api;
+
+import com.shop.api.dto.*;
+import java.util.List;
+
+@RestController
+@RequestMapping("/v1/orders")
+public class OrderController {
+    @Operation(summary = "x")
+    @PostMapping(
+        value = {"/{shopId:[0-9]{1,3}}/create", "/new"}
+    )
+    public ApiResult<Long> create(
+        @PathVariable("shopId") Long shopId,
+        @RequestParam(value = "dry_run", defaultValue = "false") boolean dryRun,
+        @RequestParam List<Long> ids,
+        @RequestParam(required = false) String memo,
+        @RequestHeader("x-lang") String lang,
+        @LoginUser User user,
+        @Valid @RequestBody CreateOrder<Gift> request // the order
+    ) { return null; }
+
+    @GetMapping
+    public List<Order> list(OrderFilter filter, HttpServletRequest raw, Status status) { return null; }
+
+    @RequestMapping("/any")
+    public void any(@RequestBody List<String> names) {}
+}
+"#;
+
+fn shop(name: &str) -> Project {
+    Project::new(
+        name,
+        &[
+            (
+                "src/main/java/com/shop/api/OrderController.java",
+                CONTROLLER,
+            ),
+            (
+                "src/main/java/com/shop/api/dto/CreateOrder.java",
+                r#"package com.shop.api.dto;
+
+import com.fasterxml.jackson.annotation.*;
+import com.library.Money;
+import com.shop.common.Base;
+import lombok.Data;
+
+/** An order { with ; signs. */
+@Data
+@JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
+@JsonIgnoreProperties({"internalNote"})
+public class CreateOrder<T extends Object> extends Base<String> implements Serializable {
+    private static final long serialVersionUID = 1L;
+    private static final Map<String, Integer> CACHE = new HashMap<>() {{ put("a;", 1); }};
+    @NotBlank(message = "needs, a (name)") private String orderName;
+    @JsonProperty("QTY") private int quantity;
+    private boolean isGift;
+    private Boolean isPaid = Boolean.FALSE;
+    private String xLang;
+    private int width, heightMax = 2;
+    private List<@Valid Item> items = new ArrayList<>();
+    private Map<Status, List<Item>> byStatus;
+    private T payload;
+    private Status status;
+    private Item[] itemArray;
+    private Money price;
+    private CreateOrder<T> parentOrder;
+    private List<CreateOrder<T>> children;
+    @JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss") private LocalDateTime orderedAt;
+    private LocalDate day;
+    @Schema(description = "Mã, (x)", example = "SALE\"10") private String coupon;
+    @Schema(example = "12.5") private BigDecimal rate;
+    @JsonIgnore private String secret;
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY) private Long id;
+    private String internalNote;
+    private transient String cached;
+
+    public CreateOrder() { this.quantity = 1; }
+    public String getOrderName() { return orderName; }
+
+    public record Item(@JsonProperty("sku_code") String sku, long unitPrice, Inner inner) {
+        static final int MAX = 3;
+        public Item { if (unitPrice < 0) throw new IllegalArgumentException("x"); }
+    }
+    static class Inner { private Optional<Double> weight; }
+}
+"#,
+            ),
+            (
+                "src/main/java/com/shop/common/Base.java",
+                "package com.shop.common;\n@Getter\npublic abstract class Base<K> {\n  protected K traceKey;\n}\n",
+            ),
+            (
+                "src/main/java/com/shop/api/dto/Gift.java",
+                "package com.shop.api.dto;\npublic class Gift { private String cardText; }\n",
+            ),
+            (
+                "src/main/java/com/shop/api/dto/Status.java",
+                "package com.shop.api.dto;\npublic enum Status {\n  @JsonProperty(\"new\") NEW(\"a, b\"), DONE(\"b\");\n  private final String label;\n}\n",
+            ),
+            (
+                "src/main/java/com/shop/api/dto/OrderFilter.java",
+                "package com.shop.api.dto;\n@Data public class OrderFilter { @NotNull private Integer pageNo; private String keyWord; }\n",
+            ),
+            // The same name as one of the library, which is the one that is imported.
+            (
+                "src/main/java/com/shop/other/Money.java",
+                "package com.shop.other;\npublic class Money { int wrong; }\n",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn makes_the_request_of_a_controller() {
+    let project = shop("controller");
+    let path = "src/main/java/com/shop/api/OrderController.java";
+    let points = curl::run_points(&project.0, path, CONTROLLER);
+    let shown: Vec<_> = points
+        .iter()
+        .map(|point| (point.line, point.method.as_str(), point.urls.join(" ")))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            (
+                10,
+                "POST",
+                "/v1/orders/{shopId}/create /v1/orders/new".to_owned()
+            ),
+            (23, "GET", "/v1/orders".to_owned()),
+            (26, "ANY", "/v1/orders/any".to_owned()),
+        ]
+    );
+
+    let create = project.run(path, "create");
+    let request = &create.request;
+    assert_eq!(request.method, "POST");
+    assert_eq!(
+        request.url,
+        "http://localhost:8080/v1/orders/{shopId}/create"
+    );
+    assert_eq!(
+        fields(&request.params),
+        ["-dry_run=false", "+ids=", "-memo="]
+    );
+    assert_eq!(
+        fields(&request.headers),
+        ["+Content-Type=application/json", "+x-lang="]
+    );
+    assert!(request.environments.is_empty());
+    let second = curl::prepare(&project.0, path, CONTROLLER, 10, 1).unwrap();
+    assert_eq!(second.request.url, "http://localhost:8080/v1/orders/new");
+    assert!(curl::prepare(&project.0, path, CONTROLLER, 11, 0).is_err());
+
+    let list = project.run(path, "list").request;
+    assert_eq!(list.method, "GET");
+    assert_eq!(fields(&list.params), ["+pageNo=", "-keyWord=", "-status="]);
+    assert_eq!((list.body.as_str(), list.headers.len()), ("", 0));
+
+    let any = project.run(path, "any");
+    assert_eq!(any.request.method, "POST");
+    assert_eq!(body(&any), json!(["string"]));
+}
+
+#[test]
+fn fills_every_field_of_the_body() {
+    let project = shop("body");
+    let create = project.run("src/main/java/com/shop/api/OrderController.java", "create");
+    let item = json!({ "sku_code": "string", "unitPrice": 1, "inner": { "weight": 1.0 } });
+    assert_eq!(
+        body(&create),
+        json!({
+            "trace_key": "string",
+            "order_name": "string",
+            "QTY": 1,
+            "gift": true,
+            "is_paid": true,
+            "xlang": "string",
+            "width": 1,
+            "height_max": 1,
+            "items": [item],
+            "by_status": { "new": [item] },
+            "payload": { "cardText": "string" },
+            "status": "new",
+            "item_array": [item],
+            "price": null,
+            "parent_order": null,
+            "children": [],
+            "ordered_at": "2026-01-01 00:00:00",
+            "day": "2026-01-01",
+            "coupon": "SALE\"10",
+            "rate": 12.5
+        })
+    );
+    // In the order of the code.
+    assert!(
+        create
+            .request
+            .body
+            .starts_with("{\n  \"trace_key\": \"string\",\n  \"order_name\"")
+    );
+    assert_eq!(
+        create.notes,
+        ["Not in this project, so the fields are unknown: Money."]
+    );
+}
+
+#[test]
+fn takes_the_server_of_a_client_from_the_settings() {
+    let client = "package a;\n@FeignClient(name = \"pay\", url = \"${api.pay-url}/pay\", path = \"/v2\")\ninterface PayClient {\n  @PostMapping(\"/cards/{id}\")\n  Card add(@PathVariable Long id, CardRequest request);\n  @GetMapping(value = \"/cards\", headers = \"x-app=shop\")\n  Card list(@SpringQueryMap CardFilter filter);\n}\nrecord CardRequest(String cardNo, boolean isMain) {}\nclass CardFilter { private String cardNo; }\n";
+    let project = Project::new(
+        "feign",
+        &[
+            ("common/src/main/java/a/PayClient.java", client),
+            (
+                "api/src/main/resources/application.yml",
+                "# settings\nspring:\n  jackson:\n    property-naming-strategy: SNAKE_CASE\nhost: ${PAY_HOST:${host.fallback:http://localhost:9000}}\napi:\n  payUrl: ${host}\n  text: |\n    payUrl: wrong\n---\nspring:\n  config:\n    activate:\n      on-profile: \"qa | qa2\"\nhost: http://qa.test/ # tests\n",
+            ),
+            (
+                "api/src/main/resources/application-live.yml",
+                "host: 'https://live.test'\n",
+            ),
+            (
+                "api/src/main/resources/application-dev.yml",
+                "host: \"http://dev.test\"\n",
+            ),
+            (
+                "api/src/test/resources/application-unit.yml",
+                "host: http://unit.test\n",
+            ),
+            (
+                "batch/src/main/resources/application.properties",
+                "api.pay-url=http://localhost:9000\n",
+            ),
+            (
+                "batch/src/main/resources/application-dev.properties",
+                "api.pay-url = \\\n  http://batch.dev.test\n",
+            ),
+        ],
+    );
+    let add = project.run("common/src/main/java/a/PayClient.java", "add");
+    assert_eq!(
+        environments(&add),
+        [
+            "default http://localhost:9000/pay",
+            "dev · api http://dev.test/pay",
+            "dev · batch http://batch.dev.test/pay",
+            "qa http://qa.test//pay",
+            "qa2 http://qa.test//pay",
+            "live https://live.test/pay",
+        ]
+    );
+    assert_eq!(add.request.environment.as_deref(), Some("default"));
+    assert_eq!(add.request.url, "http://localhost:9000/pay/v2/cards/{id}");
+    // The settings of the application say how names are written, and a record keeps its `is`.
+    assert_eq!(body(&add), json!({ "card_no": "string", "is_main": true }));
+    let list = project
+        .run("common/src/main/java/a/PayClient.java", "list")
+        .request;
+    assert_eq!(fields(&list.params), ["-cardNo="]);
+    assert_eq!(fields(&list.headers), ["+x-app=shop"]);
+}
+
+#[test]
+fn says_when_the_server_of_a_client_is_not_known() {
+    let project = Project::new(
+        "unknown",
+        &[(
+            "src/A.java",
+            "@FeignClient(name = \"a\", url = \"${a.url}\")\ninterface A {\n  @GetMapping(\"/x\") void one();\n}\n@FeignClient(\"stock\")\ninterface B {\n  @GetMapping(\"/x\") void two();\n}\n@HttpExchange(\"https://c.test/api\")\ninterface C {\n  @GetExchange(\"/x\") void three();\n}\ninterface D {\n  @PostExchange(\"/x\") void four();\n}\n",
+        )],
+    );
+    let url = |name| project.run("src/A.java", name).request.url;
+    assert_eq!(url("one"), "${a.url}/x");
+    assert_eq!(url("two"), "http://stock/x");
+    assert_eq!(url("three"), "https://c.test/api/x");
+    assert_eq!(url("four"), "http://localhost:8080/x");
+    assert!(project.run("src/A.java", "one").notes[0].contains("${a.url}"));
+    assert!(project.run("src/A.java", "four").notes[0].contains("which server"));
+}
+
+#[test]
+fn reads_quarkus() {
+    let project = Project::new(
+        "quarkus",
+        &[
+            (
+                "src/main/java/a/StockClient.java",
+                "package a;\n@Path(\"/stock\")\n@RegisterRestClient(configKey = \"stock-api\")\n@ClientHeaderParam(name = \"caller\", value = \"shop\")\npublic interface StockClient {\n  @GET\n  @Path(\"{sku: \\\\d+}\")\n  @ClientHeaderParam(name = \"x-token\", value = \"{token}\")\n  Uni<Stock> one(@PathParam(\"sku\") String sku, @QueryParam(\"page\") @DefaultValue(\"1\") int page, @BeanParam Common common);\n  @Path(\"/add\") @POST\n  @Consumes(MediaType.APPLICATION_JSON)\n  Uni<Void> add(List<Stock> stocks);\n  @POST @Consumes(MediaType.APPLICATION_FORM_URLENCODED)\n  void form(@FormParam(\"a\") String a, @FormParam(\"b\") String b);\n}\nclass Common { @HeaderParam(\"x-nation\") String nation; @QueryParam(\"lang\") String lang; String other; }\n",
+            ),
+            (
+                "src/main/java/a/PlainClient.java",
+                "package a;\n@RegisterRestClient\npublic interface PlainClient {\n  @DELETE void gone();\n}\n",
+            ),
+            (
+                "src/main/java/a/StockResource.java",
+                "package a;\n@Path(\"admin\")\npublic class StockResource {\n  @PUT @Path(\"/stock\")\n  public Response put(@Valid Stock stock, @Context UriInfo info) { return null; }\n  void helper(@Path(\"x\") String x) { }\n  @GET public String all() { return \"\"; }\n}\n",
+            ),
+            (
+                "src/main/java/a/Stock.java",
+                "package a;\n@RegisterForReflection\npublic class Stock { public String skuCode; public long amount; }\n",
+            ),
+            (
+                "src/main/resources/application.properties",
+                "quarkus.http.root-path=/shop\nquarkus.rest-client.stock-api.url=http://localhost:7000/\n%dev.quarkus.rest-client.stock-api.url=http://dev.test\n%prod.quarkus.rest-client.stock-api.url=https://prod.test\na.PlainClient/mp-rest/url=http://plain.test\n",
+            ),
+        ],
+    );
+    let client = "src/main/java/a/StockClient.java";
+    let one = project.run(client, "one");
+    assert_eq!(
+        environments(&one),
+        [
+            "default http://localhost:7000",
+            "dev http://dev.test",
+            "prod https://prod.test"
+        ]
+    );
+    assert_eq!(one.request.url, "http://localhost:7000/stock/{sku}");
+    assert_eq!(fields(&one.request.params), ["-page=1", "+lang="]);
+    assert_eq!(fields(&one.request.headers), ["+caller=shop", "+x-nation="]);
+    let add = project.run(client, "add");
+    assert_eq!(add.request.url, "http://localhost:7000/stock/add");
+    assert_eq!(body(&add), json!([{ "skuCode": "string", "amount": 1 }]));
+    let form = project.run(client, "form").request;
+    assert_eq!(form.body, "a=&b=");
+    assert_eq!(
+        fields(&form.headers),
+        [
+            "+Content-Type=application/x-www-form-urlencoded",
+            "+caller=shop"
+        ]
+    );
+    let gone = project
+        .run("src/main/java/a/PlainClient.java", "gone")
+        .request;
+    assert_eq!(
+        (gone.method.as_str(), gone.url.as_str()),
+        ("DELETE", "http://plain.test")
+    );
+
+    let resource = "src/main/java/a/StockResource.java";
+    let put = project.run(resource, "put");
+    assert_eq!(put.request.url, "http://localhost:8080/shop/admin/stock");
+    assert_eq!(body(&put), json!({ "skuCode": "string", "amount": 1 }));
+    assert_eq!(
+        project.run(resource, "all").request.url,
+        "http://localhost:8080/shop/admin"
+    );
+}
+
+#[test]
+fn reads_kotlin() {
+    let project = Project::new(
+        "kotlin",
+        &[
+            (
+                "src/main/kotlin/a/A.kt",
+                "package a\n@FeignClient(name = \"a\", url = \"\\${a.url}\")\ninterface A {\n  @PostMapping(\"/x\")\n  fun add(@RequestParam(\"q\") q: String?, @RequestBody body: Add): Result\n}\n",
+            ),
+            (
+                "src/main/kotlin/a/Add.kt",
+                "package a\ndata class Add(\n  @field:JsonProperty(\"full_name\") val name: String,\n  val tags: List<String?>? = emptyList(),\n  val isMain: Boolean = true,\n  val kind: Kind = Kind.ONE\n) : Parent(name), Marker {\n  var note: String? = null\n  @JsonIgnore\n  var hidden: String = \"\"\n  val size: Int\n    get() = 1\n  fun total(): Int = 1\n  companion object { const val MAX = 1 }\n}\nenum class Kind { ONE, TWO }\nopen class Parent(val parentName: String)\n",
+            ),
+            (
+                "src/main/resources/application.yaml",
+                "\"%dev\":\n  a:\n    url: dev.test:80\n",
+            ),
+        ],
+    );
+    let add = project.run("src/main/kotlin/a/A.kt", "add");
+    assert_eq!(environments(&add), ["dev http://dev.test:80"]);
+    assert_eq!(fields(&add.request.params), ["+q="]);
+    let mut expected = json!({
+        "parentName": "string", "full_name": "string", "tags": ["string"], "isMain": true,
+        "kind": "ONE", "note": "string"
+    });
+    expected["size"] = json!(1);
+    assert_eq!(body(&add), expected);
+}
+
+// ---------- sending ----------
+
+/// Answers one request with `answer`, and gives back what it was sent.
+fn server(answer: Vec<u8>) -> (String, thread::JoinHandle<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let handle = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_millis(300)))
+            .unwrap();
+        let (mut got, mut buffer) = (Vec::new(), [0; 65536]);
+        while let Ok(length @ 1..) = stream.read(&mut buffer) {
+            got.extend(&buffer[..length]);
+        }
+        // The other side hangs up when it has enough.
+        let _ = stream.write_all(&answer);
+        String::from_utf8(got).unwrap()
+    });
+    (url, handle)
+}
+
+fn outgoing(method: &str, url: String, headers: &[(&str, &str)], body: &str) -> Outgoing {
+    Outgoing {
+        method: method.to_owned(),
+        url,
+        headers: headers
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect(),
+        body: body.to_owned(),
+    }
+}
+
+#[test]
+fn sends_a_request_as_it_is_written() {
+    let (url, sent) = server(
+        "HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 404 Not Found\r\nX-Trace: a:b\r\nContent-Length: 11\r\n\r\n{\"a\":\"ế\"}"
+            .as_bytes()
+            .to_vec(),
+    );
+    let body = "@/etc/hosts\n{\"a\": \"\\n \\\\ é\"}\t\r\n";
+    let headers = [
+        ("x-lang", "vi \"x\" \\"),
+        ("x-empty", ""),
+        ("Content-Type", "text/plain"),
+    ];
+    let answer = Requests::default()
+        .send(
+            "a",
+            &outgoing(
+                "POST",
+                format!("{url}/a/%7Bb%7D?ids[]=1&q={{x}}"),
+                &headers,
+                body,
+            ),
+        )
+        .unwrap();
+    let sent = sent.join().unwrap();
+    assert!(
+        sent.starts_with("POST /a/%7Bb%7D?ids[]=1&q={x} HTTP/1.1\r\n"),
+        "{sent}"
+    );
+    assert!(sent.contains("\r\nx-lang: vi \"x\" \\\r\n"), "{sent}");
+    assert!(sent.contains("\r\nx-empty:\r\n"), "{sent}");
+    assert!(sent.contains("\r\nContent-Type: text/plain\r\n"), "{sent}");
+    assert!(!sent.contains("Expect"), "{sent}");
+    assert!(sent.ends_with(&format!("\r\n\r\n{body}")), "{sent}");
+    assert_eq!((answer.status, answer.reason.as_str()), (404, "Not Found"));
+    assert_eq!(answer.headers[0], ("X-Trace".to_owned(), "a:b".to_owned()));
+    assert_eq!((answer.body.as_str(), answer.size), ("{\"a\":\"ế\"}", 11));
+    assert!(!answer.binary && !answer.truncated);
+}
+
+#[test]
+fn refuses_what_cannot_be_sent() {
+    let requests = Requests::default();
+    let refused = |method, url: &str, headers: &[(&str, &str)]| {
+        requests
+            .send("a", &outgoing(method, url.to_owned(), headers, ""))
+            .unwrap_err()
+    };
+    refused("GET", "file:///etc/hosts", &[]);
+    refused("GET\"\noutput = \"x", "http://localhost", &[]);
+    refused("GET", "http://localhost", &[("@/etc/hosts", "")]);
+    refused("GET", "http://localhost", &[("a", "b\r\nc: d")]);
+    let error = refused("GET", "http://127.0.0.1:1/", &[]);
+    assert!(error.contains("127.0.0.1"), "{error}");
+}
+
+#[test]
+fn limits_long_answers_and_leaves_out_binary_ones() {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n";
+    let (url, _sent) = server([head.as_bytes(), &vec![b'x'; 8 * 1024 * 1024]].concat());
+    let long = Requests::default()
+        .send("a", &outgoing("GET", url, &[], ""))
+        .unwrap();
+    assert_eq!((long.status, long.truncated), (200, true));
+    assert_eq!(long.body.len(), 5 * 1024 * 1024);
+    let (url, _sent) = server([head.as_bytes(), &[0, 1, 2]].concat());
+    let binary = Requests::default()
+        .send("a", &outgoing("GET", url, &[], ""))
+        .unwrap();
+    assert_eq!(
+        (binary.binary, binary.body.as_str(), binary.size),
+        (true, "", 3)
+    );
+}
+
+#[test]
+fn head_has_no_body_and_a_request_can_be_stopped() {
+    let (url, sent) = server(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n".to_vec());
+    let requests = Arc::new(Requests::default());
+    let head = requests
+        .send("a", &outgoing("HEAD", url, &[], "x"))
+        .unwrap();
+    assert!(sent.join().unwrap().starts_with("HEAD / "));
+    assert_eq!((head.status, head.size), (200, 0));
+
+    // It accepts, but never answers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", silent.local_addr().unwrap());
+    let sender = requests.clone();
+    let waiting = thread::spawn(move || sender.send("b", &outgoing("GET", url, &[], "")));
+    let _open = silent.accept().unwrap();
+    requests.stop("other");
+    thread::sleep(Duration::from_millis(100));
+    assert!(!waiting.is_finished());
+    requests.stop("b");
+    assert_eq!(
+        waiting.join().unwrap().unwrap_err(),
+        "The request was stopped."
+    );
+}
+
+// ---------- keeping ----------
+
+#[test]
+fn keeps_requests_in_nested_folders() {
+    let repository = Repository::in_memory().unwrap();
+    let folder = |id, name: &str, parent_id| {
+        repository.save_curl_folder(&FolderInput {
+            id,
+            parent_id,
+            name: name.to_owned(),
+        })
+    };
+    let shop = folder(None, " Shop ", None).unwrap();
+    let orders = folder(None, "Orders", Some(shop)).unwrap();
+    let deep = folder(None, "Deep", Some(orders)).unwrap();
+    assert!(folder(None, " ", None).is_err());
+    assert!(folder(Some(shop), "Shop", Some(shop)).is_err());
+    assert!(folder(Some(shop), "Shop", Some(deep)).is_err());
+    assert!(folder(Some(99), "Gone", None).is_err());
+
+    let mut saved = SavedRequest {
+        id: None,
+        folder_id: Some(orders),
+        name: "Create".to_owned(),
+        request: CurlRequest {
+            method: "POST".to_owned(),
+            url: "http://localhost/{id}".to_owned(),
+            ..Default::default()
+        },
+    };
+    saved.id = Some(repository.save_curl_request(&saved).unwrap());
+    saved.request.body = "{}".to_owned();
+    repository.save_curl_request(&saved).unwrap();
+    assert_eq!(repository.list_curl().unwrap().requests, [saved.clone()]);
+
+    // What is in a folder moves up when the folder goes.
+    repository.delete_curl_folder(orders).unwrap();
+    let left = repository.list_curl().unwrap();
+    let names: Vec<_> = left
+        .folders
+        .iter()
+        .map(|folder| (folder.name.as_str(), folder.parent_id))
+        .collect();
+    assert_eq!(names, [("Deep", Some(shop)), ("Shop", None)]);
+    assert_eq!(left.requests[0].folder_id, Some(shop));
+    folder(Some(deep), "Deep", None).unwrap();
+
+    repository.delete_curl_request(saved.id.unwrap()).unwrap();
+    assert!(repository.list_curl().unwrap().requests.is_empty());
+    assert!(repository.save_curl_request(&saved).is_err());
+}

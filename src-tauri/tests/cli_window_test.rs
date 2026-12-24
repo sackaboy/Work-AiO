@@ -10,7 +10,8 @@ use tauri::{
     webview::InvokeRequest,
 };
 use work_noti::{
-    commands::{cli, database},
+    commands::{cli, curl, database},
+    curl::send::Requests,
     database::Databases,
     repository::Repository,
     spaces::SpaceKind,
@@ -41,6 +42,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let spaces = Arc::new(Repository::in_memory().unwrap());
     let app = mock_builder()
         .manage(Arc::new(Terminals::default()))
+        .manage(Arc::new(Requests::default()))
         .manage(spaces.clone())
         .manage(Arc::new(Databases::new(std::env::temp_dir())))
         .invoke_handler(tauri::generate_handler![
@@ -104,7 +106,16 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             database::preview_database_changes,
             database::submit_database_changes,
             database::stop_database_query,
-            database::save_csv
+            database::save_csv,
+            curl::list_run_points,
+            curl::prepare_request,
+            curl::send_request,
+            curl::stop_request,
+            curl::list_curl,
+            curl::save_curl_request,
+            curl::delete_curl_request,
+            curl::save_curl_folder,
+            curl::delete_curl_folder
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -245,6 +256,30 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "id": 1, "session": "a", "close": true }),
         ),
         ("save_csv", json!({ "name": "a.csv", "text": "" })),
+        (
+            "list_run_points",
+            json!({ "spaceId": 1, "path": "a", "text": "" }),
+        ),
+        (
+            "prepare_request",
+            json!({ "spaceId": 1, "path": "a", "text": "", "line": 1, "index": 0 }),
+        ),
+        (
+            "send_request",
+            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" } }),
+        ),
+        ("stop_request", json!({ "id": "a" })),
+        ("list_curl", json!({})),
+        (
+            "save_curl_request",
+            json!({ "input": { "id": null, "folder_id": null, "name": "a", "request": { "method": "GET", "url": "", "variables": {}, "params": [], "headers": [], "body": "", "environments": [], "environment": null } } }),
+        ),
+        ("delete_curl_request", json!({ "id": 1 })),
+        (
+            "save_curl_folder",
+            json!({ "input": { "id": null, "parent_id": null, "name": "a" } }),
+        ),
+        ("delete_curl_folder", json!({ "id": 1 })),
     ];
 
     for (command, arguments) in calls {
@@ -265,7 +300,21 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let unknown = call(&cli, "open_terminal", InvokeBody::Json(open)).unwrap_err();
     assert_eq!(unknown, "this space was removed");
 
-    // The page reads these exact names (src/cli/api.ts).
+    // The page reads these exact names (src/cli/api.ts and src/cli/curl/api.ts).
+    let request = json!({
+        "method": "GET", "url": "http://localhost/{id}", "variables": { "id": "1" },
+        "params": [{ "name": "a", "value": "b", "enabled": true }], "headers": [], "body": "",
+        "environments": [{ "name": "dev", "url": "http://localhost" }], "environment": "dev"
+    });
+    let mut saved = json!({ "id": null, "folder_id": null, "name": "a", "request": request });
+    let add = InvokeBody::Json(json!({ "input": saved }));
+    let added = call(&cli, "save_curl_request", add).unwrap();
+    saved["id"] = added.deserialize::<Value>().unwrap();
+    let kept = call(&cli, "list_curl", InvokeBody::Json(json!({}))).unwrap();
+    assert_eq!(
+        kept.deserialize::<Value>().unwrap(),
+        json!({ "folders": [], "requests": [saved] })
+    );
     let folder = std::env::temp_dir().join(format!("carson-window-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let init = std::process::Command::new("git")

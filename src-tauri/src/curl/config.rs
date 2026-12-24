@@ -1,0 +1,424 @@
+//! The settings of Spring and Quarkus projects: which address a client calls in
+//! which environment.
+
+use std::{
+    cell::RefCell,
+    collections::{BTreeSet, HashMap},
+    fs,
+    path::Path,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::code_search::{grep, root_of};
+
+/// The profile that is active when none is chosen.
+const DEFAULT: &str = "default";
+const MAX_DEPTH: usize = 10;
+
+/// A server that a client calls.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Environment {
+    pub name: String,
+    pub url: String,
+}
+
+struct Source {
+    /// The folder with the `src` that it is in.
+    module: String,
+    profile: String,
+    values: HashMap<String, String>,
+}
+
+/// From the weakest to the strongest within a module and a profile.
+#[derive(Default)]
+pub struct Config(Vec<Source>);
+
+/// `orders/src/main/java/A.java` is in `orders`.
+pub fn module_of(path: &str) -> &str {
+    if path.starts_with("src/") {
+        return "";
+    }
+    path.find("/src/").map_or_else(
+        || path.rsplit_once('/').map_or("", |(folder, _)| folder),
+        |end| &path[..end],
+    )
+}
+
+/// `order-api.baseUrl` and `order_api.base-url` are the same setting.
+fn normal(key: &str) -> String {
+    key.chars()
+        .filter(|letter| !matches!(letter, '-' | '_' | '"'))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+impl Config {
+    pub fn read(directory: &Path) -> Self {
+        let kinds = ["yml", "yaml", "properties"];
+        let patterns: Vec<String> = ["*application", "*bootstrap", "*microprofile-config"]
+            .iter()
+            .flat_map(|name| kinds.map(|kind| format!("{name}*.{kind}")))
+            .collect();
+        let mut folders = BTreeSet::new();
+        // Without settings the address stays as it is written in the code.
+        let _ = grep(directory, &[], "[:=]", &patterns, |path, _, _, _| {
+            folders.insert(path.rsplit_once('/').map_or("", |parts| parts.0).to_owned());
+            true
+        });
+        let (root, _) = root_of(directory);
+        let mut config = Self::default();
+        for folder in folders {
+            if folder.contains("src/test/") {
+                continue;
+            }
+            // Files that git ignores count too: those for this computer often are.
+            let mut names: Vec<String> = fs::read_dir(root.join(&folder))
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .collect();
+            // What comes later wins: `.properties` over `.yml`, and `application` over `bootstrap`.
+            names.sort_by(|a, b| b.cmp(a));
+            for name in names {
+                let Some((stem, kind)) = name.rsplit_once('.') else {
+                    continue;
+                };
+                let Some(rest) = ["bootstrap", "application", "microprofile-config"]
+                    .iter()
+                    .find_map(|start| stem.strip_prefix(start))
+                else {
+                    continue;
+                };
+                let profile = match rest.strip_prefix('-') {
+                    Some(profile) => profile,
+                    None if rest.is_empty() => DEFAULT,
+                    None => continue,
+                };
+                let Some(text) = kinds
+                    .contains(&kind)
+                    .then(|| fs::read_to_string(root.join(&folder).join(&name)).ok())
+                    .flatten()
+                else {
+                    continue;
+                };
+                let documents = if kind == "properties" {
+                    read_properties(&text)
+                } else {
+                    read_yaml(&text)
+                };
+                for document in documents {
+                    config.add(module_of(&format!("{folder}/{name}")), profile, document);
+                }
+            }
+        }
+        config
+    }
+
+    fn add(&mut self, module: &str, profile: &str, document: Vec<(String, String)>) {
+        let names = |text: &str| -> Vec<String> {
+            text.split([',', '|', '&', '(', ')', '{', '}', ' '])
+                .filter(|name| !name.is_empty() && !name.starts_with('!'))
+                .map(str::to_owned)
+                .collect()
+        };
+        let own = document
+            .iter()
+            .find(|(key, _)| key == "spring.config.activate.on-profile" || key == "spring.profiles")
+            .map_or_else(|| vec![profile.to_owned()], |(_, value)| names(value));
+        for (key, value) in document {
+            // Quarkus: `%dev.quarkus.http.port`.
+            let (profiles, key) = match key.strip_prefix('%').and_then(|key| key.split_once('.')) {
+                Some((profiles, key)) => (names(profiles), key.to_owned()),
+                None => (own.clone(), key),
+            };
+            for profile in profiles {
+                let found = self
+                    .0
+                    .iter()
+                    .rposition(|source| source.module == module && source.profile == profile);
+                let place = found.unwrap_or_else(|| {
+                    self.0.push(Source {
+                        module: module.to_owned(),
+                        profile,
+                        values: HashMap::new(),
+                    });
+                    self.0.len() - 1
+                });
+                self.0[place].values.insert(normal(&key), value.clone());
+            }
+        }
+    }
+
+    /// From the profile and then from the default one; from other modules only
+    /// what this one does not say.
+    fn value(&self, key: &str, module: &str, profile: &str) -> Option<&str> {
+        let key = normal(key);
+        [
+            (true, profile),
+            (true, DEFAULT),
+            (false, profile),
+            (false, DEFAULT),
+        ]
+        .iter()
+        .find_map(|(own, profile)| {
+            self.0
+                .iter()
+                .filter(|source| (source.module == module) == *own && source.profile == *profile)
+                .find_map(|source| source.values.get(&key))
+        })
+        .map(String::as_str)
+    }
+
+    /// What `${orders.url}/v1` stands for. What is not set stays as it is.
+    pub fn resolve(&self, text: &str, module: &str, profile: &str) -> String {
+        let value = |key: &str| self.value(key, module, profile).map(str::to_owned);
+        resolve(text, &value, 0)
+    }
+
+    /// The path that the server of a module puts before every other one.
+    pub fn context_path(&self, module: &str) -> &str {
+        let own = |key: &str| {
+            self.0
+                .iter()
+                .filter(|source| source.module == module && source.profile == DEFAULT)
+                .find_map(|source| source.values.get(&normal(key)))
+        };
+        [
+            "server.servlet.context-path",
+            "spring.webflux.base-path",
+            "quarkus.http.root-path",
+        ]
+        .iter()
+        .find_map(|key| own(key))
+        .map_or("", String::as_str)
+    }
+
+    /// How the names of JSON fields are made from those in the code, for all types.
+    pub fn naming(&self, module: &str) -> Option<&str> {
+        [
+            "spring.jackson.property-naming-strategy",
+            "quarkus.jackson.property-naming-strategy",
+        ]
+        .iter()
+        .find_map(|key| self.value(key, module, DEFAULT))
+    }
+
+    /// The addresses that `server` has, by profile. Production comes last.
+    pub fn environments(&self, server: &str, module: &str) -> Vec<Environment> {
+        let keys = RefCell::new(Vec::new());
+        resolve(
+            server,
+            &|key| {
+                keys.borrow_mut().push(normal(key));
+                None
+            },
+            0,
+        );
+        let keys = keys.into_inner();
+        let mut modules: Vec<&str> = Vec::new();
+        for source in &self.0 {
+            let sets = keys.iter().any(|key| source.values.contains_key(key));
+            if sets && !modules.contains(&source.module.as_str()) {
+                modules.push(&source.module);
+            }
+        }
+        // The settings next to the client are the ones that are meant.
+        if modules.contains(&module) {
+            modules = vec![module];
+        }
+        let mut found: Vec<(&str, &str, String)> = Vec::new();
+        for module in modules {
+            let profiles: BTreeSet<&str> = self
+                .0
+                .iter()
+                .filter(|source| source.module == module)
+                .map(|source| source.profile.as_str())
+                .collect();
+            for profile in profiles {
+                let url = self.resolve(server, module, profile);
+                let known = found
+                    .iter()
+                    .any(|(name, _, same)| *name == profile && *same == url);
+                if !known && !url.is_empty() && !url.contains("${") {
+                    found.push((profile, module, url));
+                }
+            }
+        }
+        found.sort_by_key(|(profile, module, _)| (rank(profile), *profile, *module));
+        found
+            .iter()
+            .map(|(profile, module, url)| {
+                let differs = found.iter().filter(|(name, ..)| name == profile).count() > 1;
+                let module = module.rsplit('/').next().unwrap_or(module);
+                Environment {
+                    name: if differs && !module.is_empty() {
+                        format!("{profile} · {module}")
+                    } else {
+                        (*profile).to_owned()
+                    },
+                    url: with_scheme(url),
+                }
+            })
+            .collect()
+    }
+}
+
+/// Production must never be what is chosen by itself.
+fn rank(profile: &str) -> u8 {
+    let profile = profile.to_lowercase();
+    if ["live", "prod", "real"]
+        .iter()
+        .any(|name| profile.contains(name))
+    {
+        3
+    } else if profile == "local" || profile == DEFAULT {
+        0
+    } else if profile.starts_with("dev") {
+        1
+    } else {
+        2
+    }
+}
+
+pub fn with_scheme(url: &str) -> String {
+    let url = url.trim().trim_end_matches('/');
+    if url.contains("://") || url.starts_with("${") {
+        url.to_owned()
+    } else {
+        format!("http://{url}")
+    }
+}
+
+/// Replaces each `${key:default}`, also inside one another.
+fn resolve(text: &str, value: &dyn Fn(&str) -> Option<String>, depth: usize) -> String {
+    let mut done = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        let (mut open, mut colon, mut end) = (0, None, None);
+        for (at, letter) in rest[start..].char_indices() {
+            match letter {
+                '{' => open += 1,
+                '}' => {
+                    open -= 1;
+                    if open == 0 {
+                        end = Some(start + at);
+                        break;
+                    }
+                }
+                ':' if open == 1 && colon.is_none() => colon = Some(start + at),
+                _ => {}
+            }
+        }
+        let Some(end) = end else { break };
+        done.push_str(&rest[..start]);
+        let key = resolve(
+            rest[start + 2..colon.unwrap_or(end)].trim(),
+            value,
+            depth + 1,
+        );
+        let found = (depth < MAX_DEPTH)
+            .then(|| value(&key))
+            .flatten()
+            .map(|found| resolve(&found, value, depth + 1))
+            .or_else(|| {
+                colon
+                    .map(|colon| resolve(&rest[colon + 1..end], value, depth + 1))
+                    .filter(|default| !default.contains("${"))
+            });
+        done.push_str(&found.unwrap_or_else(|| format!("${{{key}}}")));
+        rest = &rest[end + 1..];
+    }
+    done + rest
+}
+
+// ---------- files ----------
+
+fn read_properties(text: &str) -> Vec<Vec<(String, String)>> {
+    let mut documents = vec![Vec::new()];
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let line = line.trim();
+        if matches!(line, "#---" | "!---") {
+            documents.push(Vec::new());
+            continue;
+        }
+        if line.starts_with(['#', '!']) {
+            continue;
+        }
+        let mut line = line.to_owned();
+        while line.ends_with('\\') {
+            line.pop();
+            line.push_str(lines.next().unwrap_or_default().trim());
+        }
+        if let Some((key, value)) = line.split_once(['=', ':'])
+            && let Some(document) = documents.last_mut()
+        {
+            document.push((key.trim().to_owned(), value.trim().to_owned()));
+        }
+    }
+    documents
+}
+
+/// Where a quoted text ends, past its quote; the quote is the first letter.
+fn quoted(text: &str) -> Option<(&str, &str)> {
+    let quote = text
+        .chars()
+        .next()
+        .filter(|first| matches!(first, '"' | '\''))?;
+    let end = text[1..].find(quote)? + 1;
+    Some((&text[1..end], &text[end + 1..]))
+}
+
+/// Reads as much of YAML as settings need: nested keys with a value each.
+fn read_yaml(text: &str) -> Vec<Vec<(String, String)>> {
+    let mut documents = vec![Vec::new()];
+    let mut parents: Vec<(usize, String)> = Vec::new();
+    // The indent of a key whose text goes on over the next lines.
+    let mut block: Option<usize> = None;
+    for line in text.lines() {
+        let content = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if content.is_empty() || block.is_some_and(|start| indent > start) {
+            continue;
+        }
+        block = None;
+        if line.starts_with("---") {
+            documents.push(Vec::new());
+            parents.clear();
+            continue;
+        }
+        if content.starts_with('#') {
+            continue;
+        }
+        parents.retain(|(start, _)| *start < indent);
+        if content == "-" || content.starts_with("- ") {
+            parents.push((indent, "[]".to_owned()));
+            continue;
+        }
+        let split = match quoted(content) {
+            Some((key, rest)) => rest.trim_start().strip_prefix(':').map(|rest| (key, rest)),
+            None => content
+                .split_once(": ")
+                .or_else(|| content.strip_suffix(':').map(|key| (key, ""))),
+        };
+        let Some((key, value)) = split else { continue };
+        let value = value.trim();
+        let value = match quoted(value) {
+            Some((value, _)) => value,
+            None if value.starts_with('#') => "",
+            None => value.split(" #").next().unwrap_or(value).trim(),
+        };
+        parents.push((indent, key.trim().to_owned()));
+        if value.starts_with(['|', '>']) {
+            block = Some(indent);
+        } else if !value.is_empty()
+            && let Some(document) = documents.last_mut()
+        {
+            let keys: Vec<&str> = parents.iter().map(|(_, key)| key.as_str()).collect();
+            document.push((keys.join("."), value.to_owned()));
+        }
+    }
+    documents
+}

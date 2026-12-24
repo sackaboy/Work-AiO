@@ -5,6 +5,7 @@ pub mod chats;
 pub mod code_search;
 pub mod commands;
 pub mod credentials;
+pub mod curl;
 pub mod database;
 pub mod endpoints;
 pub mod files;
@@ -43,6 +44,7 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::{
     commands::{cli::CLI_WINDOW, notes::NOTES_WINDOW},
+    curl::send::Requests,
     database::Databases,
     live_sources::LiveSources,
     models::EventKind,
@@ -77,6 +79,7 @@ pub fn run() {
             start_background_sync(app)?;
             app.manage(Arc::new(Terminals::default()));
             app.manage(Arc::new(Index::default()));
+            app.manage(Arc::new(Requests::default()));
             build_tray(app)?;
             handle_notification_clicks(app);
             show_cli_window(app.handle())?;
@@ -195,7 +198,16 @@ pub fn run() {
             commands::notes::list_backlinks,
             commands::notes::read_note_habits,
             commands::notes::get_ai_access,
-            commands::notes::set_ai_access
+            commands::notes::set_ai_access,
+            commands::curl::list_run_points,
+            commands::curl::prepare_request,
+            commands::curl::send_request,
+            commands::curl::stop_request,
+            commands::curl::list_curl,
+            commands::curl::save_curl_request,
+            commands::curl::delete_curl_request,
+            commands::curl::save_curl_folder,
+            commands::curl::delete_curl_folder
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Carson")
@@ -207,6 +219,7 @@ pub fn run() {
             } => open_cli_window(app),
             RunEvent::Exit => {
                 app.state::<Arc<Terminals>>().close_all();
+                app.state::<Arc<Requests>>().stop_all();
                 stop_background_sync(app);
             }
             _ => {}
