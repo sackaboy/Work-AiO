@@ -10,8 +10,8 @@ use std::{collections::BTreeMap, path::Path, rc::Rc};
 use serde::{Deserialize, Serialize};
 
 use self::{
-    config::{Config, Environment, module_of, with_scheme},
-    example::{Json, Place, Types, Variable, argument, find, parameters},
+    config::{Config, DEFAULT, Environment, module_of, with_scheme},
+    example::{Annotation, Json, Place, Types, Variable, find, parameters, unknown_constant},
 };
 use crate::endpoints::{Handler, end_of_brackets, handlers, joined, without_comments};
 
@@ -106,11 +106,12 @@ pub fn prepare(
     };
     match &handler.client {
         None => {
-            let base = joined(config.context_path(module), url);
-            request.url = format!("{LOCAL}{}", plain_variables(&base));
+            let context = config.resolve(config.context_path(module), module, DEFAULT);
+            let path = config.resolve(url, module, DEFAULT);
+            request.url = format!("{LOCAL}{}", plain_path(&joined(&context, &path)));
         }
         Some(server) => {
-            request.environments = config.environments(server, module);
+            request.environments = config.environments(server, module, &handler.headers);
             let base = match request.environments.first() {
                 Some(first) => {
                     request.environment = Some(first.name.clone());
@@ -120,23 +121,50 @@ pub fn prepare(
                     notes.push("The code does not say which server this client calls.".to_owned());
                     LOCAL.to_owned()
                 }
-                None => with_scheme(&config.resolve(server, module, "default")),
+                None => with_scheme(&config.resolve(server, module, DEFAULT)),
             };
-            if base.contains("${") {
-                notes.push(format!(
-                    "The settings of the project do not say what {base} is."
-                ));
-            }
-            request.url = base + plain_variables(url).trim_end_matches('/');
+            // Of the environment that is chosen, whose name can go on with a module.
+            let name = request.environment.as_deref().unwrap_or(DEFAULT);
+            let profile = name.split(" · ").next().unwrap_or(name);
+            let path = plain_path(&config.resolve(url, module, profile));
+            request.url = base + path.trim_end_matches('/');
         }
+    }
+    if request.url.contains("${") {
+        notes.push(format!(
+            "The settings of the project do not say what {} is.",
+            request.url
+        ));
     }
 
     for (name, value) in &handler.headers {
-        let value = config.resolve(value, module, "default");
+        let mut places = request.environments.iter();
+        let own = |item: &Environment| item.headers.iter().find(|own| own.name == *name).cloned();
+        let header = places
+            .next()
+            .and_then(own)
+            .unwrap_or_else(|| config.header(name, value, module, DEFAULT));
         // `{method}` is worked out by the code of the client.
-        if !name.is_empty() && !value.contains('{') {
-            request.headers.push(field(name, &value, true));
+        if name.is_empty() || header.value.contains('{') {
+            continue;
         }
+        let unset: Vec<&str> = request
+            .environments
+            .iter()
+            .filter(|item| own(item).is_some_and(|own| !own.enabled))
+            .map(|item| item.name.as_str())
+            .collect();
+        if !unset.is_empty() {
+            notes.push(format!(
+                "The settings do not say what the header {name} is in {}.",
+                unset.join(", ")
+            ));
+        } else if !header.enabled {
+            notes.push(format!(
+                "The settings do not say what the header {name} is."
+            ));
+        }
+        request.headers.push(header);
     }
     request.headers.extend(inputs.headers);
     let consumes = handler.consumes.to_uppercase().replace('-', "_");
@@ -166,6 +194,7 @@ pub fn prepare(
             missing.join(", ")
         ));
     }
+    notes.append(&mut types.unsure.borrow_mut());
     Ok(Prepared {
         name: handler.name,
         request,
@@ -194,6 +223,15 @@ fn plain_variables(url: &str) -> String {
         at = end;
     }
     done + &url[at..]
+}
+
+/// Settings can start and end with a slash like the path around them.
+fn plain_path(path: &str) -> String {
+    let mut path = plain_variables(path);
+    while path.contains("//") {
+        path = path.replace("//", "/");
+    }
+    path
 }
 
 /// What the parameters of a method ask for.
@@ -233,18 +271,18 @@ impl Inputs {
             self.body = Some(types.example(kind, place));
         } else if let Some(found) = given(&["RequestParam", "QueryParam", "RestQuery"]) {
             if types.is_plain(kind, place) {
-                self.params.push(named(parameter, found));
+                self.params.push(named(parameter, found, types, place));
             }
         } else if let Some(found) = given(&["RequestHeader", "HeaderParam", "RestHeader"]) {
             if types.is_plain(kind, place) {
-                self.headers.push(named(parameter, found));
+                self.headers.push(named(parameter, found, types, place));
             }
         } else if let Some(found) = given(&["CookieValue", "CookieParam", "RestCookie"]) {
-            let cookie = named(parameter, found);
+            let cookie = named(parameter, found, types, place);
             let value = format!("{}={}", cookie.name, cookie.value);
             self.headers.push(field("Cookie", &value, cookie.enabled));
         } else if let Some(found) = given(&["FormParam", "RestForm"]) {
-            self.form.push(named(parameter, found).name);
+            self.form.push(named(parameter, found, types, place).name);
         } else if given(&["BeanParam"]).is_some() {
             for inner in types.plain_fields(kind, place) {
                 if !inner.annotations.is_empty() {
@@ -301,14 +339,27 @@ fn is_check(name: &str) -> bool {
 }
 
 /// Reads the name, the default value and whether it can be left out.
-fn named(parameter: &Variable, found: &(String, String)) -> Field {
+fn named(parameter: &Variable, found: &Annotation, types: &Types, place: &Place) -> Field {
+    let argument = |found: &Annotation, names: &[&str]| {
+        let text = types.argument(found, names, place)?;
+        let Some(constant) = unknown_constant(&text) else {
+            return Some(text);
+        };
+        types.unsure.borrow_mut().push(format!(
+            "The code of the project does not say what {constant} is."
+        ));
+        None
+    };
     let default = argument(found, &["defaultValue"]).or_else(|| {
         find(&parameter.annotations, &["DefaultValue"])
             .and_then(|found| argument(found, &["", "value"]))
     });
-    let is_optional = argument(found, &["required"]).is_some_and(|text| text.contains("false"))
+    let has_default = default.is_some() || found.1.contains("defaultValue");
+    let is_optional = types
+        .argument(found, &["required"], place)
+        .is_some_and(|text| text.contains("false"))
         || parameter.kind.starts_with("Optional<")
-        || default.is_some();
+        || has_default;
     Field {
         name: argument(found, &["", "value", "name"]).unwrap_or_else(|| parameter.name.clone()),
         value: default.unwrap_or_default(),

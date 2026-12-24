@@ -651,7 +651,11 @@ export function createCliApp(
     place: string,
     start: { id: number | null; name: string; request: CurlRequest; notes: string[] },
   ): void {
-    if (!target) return;
+    if (!target) {
+      error = "Choose a project first: its tabs are where requests open.";
+      render();
+      return;
+    }
     error = null;
     const found = tabsIn(groups.get(keyOf(target)) ?? noProject).find((tab) => tab.place === place);
     if (found) {

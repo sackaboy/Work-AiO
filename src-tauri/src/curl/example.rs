@@ -13,7 +13,7 @@ use regex::Regex;
 
 use crate::{
     code_search::{grep, root_of},
-    endpoints::{attribute, end_of_brackets, end_of_text, without_comments},
+    endpoints::{Constants, attribute, end_of_brackets, end_of_text, without_comments},
 };
 
 /// Types inside of one another, after which an example stops.
@@ -110,9 +110,19 @@ pub fn find<'a>(annotations: &'a [Annotation], names: &[&str]) -> Option<&'a Ann
 }
 
 /// The first text that one of the attributes has.
-pub fn argument(annotation: &Annotation, names: &[&str]) -> Option<String> {
+fn argument(annotation: &Annotation, names: &[&str]) -> Option<String> {
     let texts = attribute(&annotation.1, names, &|_| None);
     texts.into_iter().find(|text| !text.is_empty())
+}
+
+/// `Names.PAGE` in `{Names.PAGE}`, which is how a constant looks whose text is not known.
+pub fn unknown_constant(text: &str) -> Option<&str> {
+    static CONSTANT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\{((?:\w+\.)*[A-Z][A-Z0-9_]*)\}").unwrap());
+    CONSTANT
+        .captures(text)
+        .and_then(|found| found.get(1))
+        .map(|name| name.as_str())
 }
 
 /// Reads an annotation at `start`, which is its `@`. Returns where it ends too.
@@ -432,6 +442,7 @@ type Index = HashMap<String, Vec<String>>;
 pub struct Types<'a> {
     root: PathBuf,
     index: LazyCell<Index, Box<dyn FnOnce() -> Index + 'a>>,
+    constants: LazyCell<Constants, Box<dyn FnOnce() -> Constants + 'a>>,
     /// Without comments, by path.
     sources: RefCell<HashMap<String, Rc<String>>>,
     /// How field names are written when their type does not say.
@@ -440,6 +451,8 @@ pub struct Types<'a> {
     client: bool,
     /// Types that are not in the project.
     pub missing: RefCell<Vec<String>>,
+    /// What else the code did not tell, in words.
+    pub unsure: RefCell<Vec<String>>,
 }
 
 impl<'a> Types<'a> {
@@ -449,11 +462,27 @@ impl<'a> Types<'a> {
         Self {
             root: root_of(directory).0,
             index: LazyCell::new(Box::new(move || read_index(directory))),
+            constants: LazyCell::new(Box::new(move || {
+                Constants::read(directory, &["*.java".to_owned(), "*.kt".to_owned()])
+            })),
             sources: RefCell::new(own),
             naming: naming.to_owned(),
             client,
             missing: RefCell::default(),
+            unsure: RefCell::default(),
         }
+    }
+
+    /// Like the function of that name, and also knows constants.
+    pub fn argument(
+        &self,
+        annotation: &Annotation,
+        names: &[&str],
+        place: &Place,
+    ) -> Option<String> {
+        let lookup = |name: &str| self.constants.value(name, &place.path, 0);
+        let texts = attribute(&annotation.1, names, &lookup);
+        texts.into_iter().find(|text| !text.is_empty())
     }
 
     fn source(&self, path: &str) -> Rc<String> {
@@ -721,7 +750,7 @@ impl<'a> Types<'a> {
             return Some(Json::Plain("null".to_owned()));
         };
         if declared.keyword == "enum" {
-            return Some(first_constant(&declared));
+            return Some(self.first_constant(name, &declared));
         }
         let id = format!("{}#{name}", declared.place.path);
         if within.contains(&id) || within.len() >= MAX_DEPTH {
@@ -738,7 +767,7 @@ impl<'a> Types<'a> {
         } else {
             let fields = fields.iter().map(|(field, place)| {
                 let explicit = find(&field.annotations, &["JsonProperty", "SerializedName"])
-                    .and_then(|found| argument(found, &["", "value"]));
+                    .and_then(|found| self.argument(found, &["", "value"], place));
                 let name = explicit.unwrap_or_else(|| renamed(&field.name, &naming));
                 let value = self.value(&field.kind, place, within);
                 let null = Json::Plain("null".to_owned());
@@ -819,17 +848,128 @@ fn find_type(source: &str, name: &str, kotlin: bool) -> Option<(Member, String, 
     None
 }
 
-fn first_constant(declared: &Declared) -> Json {
-    let body = declared.member.body.as_deref().unwrap_or_default();
-    let first = split(body, b',').first().map(|first| members(first, false));
-    let Some(constant) = first.and_then(|members| members.into_iter().next()) else {
-        return Json::Plain("null".to_owned());
-    };
-    let own = find(&constant.annotations, &["JsonProperty", "SerializedName"])
-        .and_then(|found| argument(found, &["", "value"]));
-    let head = constant.head.trim();
-    let end = head.find(|letter: char| !letter.is_alphanumeric() && letter != '_');
-    text(&own.unwrap_or_else(|| head[..end.unwrap_or(head.len())].to_owned()))
+/// Where the argument is that a constant of an enum gives to `field`. `count` is how many it gives.
+fn argument_place(
+    name: &str,
+    declared: &Declared,
+    rest: &[Member],
+    field: &str,
+    count: usize,
+) -> Option<usize> {
+    let kotlin = declared.place.is_kotlin();
+    for member in rest {
+        let head = member.head.trim();
+        let Some(start) = head.find('(') else {
+            continue;
+        };
+        // A constructor has the name of the type and no other one.
+        if head[..start].split_whitespace().last() != Some(name) {
+            continue;
+        }
+        let end = end_of_brackets(head.as_bytes(), start);
+        let given = parameters(&head[start + 1..end - 1], kotlin);
+        if given.len() != count {
+            continue;
+        }
+        let body = member.body.as_deref().unwrap_or_default();
+        let set = Regex::new(&format!(
+            r"\bthis\.{}\s*=\s*(\w+)\s*;",
+            regex::escape(field)
+        ));
+        let set = set.ok()?.captures(body)?;
+        return given.iter().position(|parameter| parameter.name == set[1]);
+    }
+    // Lombok takes the fields in their order.
+    let fields = rest
+        .iter()
+        .filter(|member| member.body.is_none() && value_start(&member.head).is_none())
+        .flat_map(|member| variables(member, kotlin));
+    let names: Vec<String> = fields.map(|field| field.name).collect();
+    (names.len() == count)
+        .then(|| names.iter().position(|name| name == field))
+        .flatten()
+}
+
+/// A text, number or boolean as it is written in the code.
+fn literal(code: &str) -> Option<Json> {
+    let code = code.trim();
+    if let Some(inner) = code
+        .strip_prefix('"')
+        .and_then(|code| code.strip_suffix('"'))
+    {
+        return Some(text(inner));
+    }
+    let plain = code.trim_end_matches(['L', 'l', 'f', 'F', 'd', 'D']);
+    [code, plain]
+        .into_iter()
+        .find(|code| {
+            serde_json::from_str::<serde_json::Value>(code)
+                .is_ok_and(|value| value.is_number() || value.is_boolean())
+        })
+        .map(|code| Json::Plain(code.to_owned()))
+}
+
+impl Types<'_> {
+    /// The first constant of an enum, as JSON writes it.
+    fn first_constant(&self, name: &str, declared: &Declared) -> Json {
+        let kotlin = declared.place.is_kotlin();
+        let name = name.rsplit('.').next().unwrap_or(name);
+        let body = declared.member.body.as_deref().unwrap_or_default();
+        let constants = split(body, b';').first().map_or("", |part| *part);
+        let first = split(constants, b',')
+            .first()
+            .map(|first| members(first, false));
+        let Some(constant) = first.and_then(|members| members.into_iter().next()) else {
+            return Json::Plain("null".to_owned());
+        };
+        let head = constant.head.trim();
+        let end = head.find(|letter: char| !letter.is_alphanumeric() && letter != '_');
+        let (own, given) = head.split_at(end.unwrap_or(head.len()));
+
+        let rest = members(body.get(constants.len()..).unwrap_or_default(), kotlin);
+        let is_value = |annotations: &[Annotation]| find(annotations, &["JsonValue"]).is_some();
+        let own_parameters = if declared.rest.starts_with('(') {
+            let end = end_of_brackets(declared.rest.as_bytes(), 0);
+            parameters(&declared.rest[1..end - 1], kotlin)
+        } else {
+            Vec::new()
+        };
+        let in_head = own_parameters
+            .iter()
+            .position(|parameter| is_value(&parameter.annotations));
+        let member = rest.iter().find(|member| is_value(&member.annotations));
+        if in_head.is_some() || member.is_some() {
+            let given = given.trim();
+            let given = given
+                .strip_prefix('(')
+                .and_then(|given| given.strip_suffix(')'));
+            let given = split(given.unwrap_or_default(), b',');
+            let place = in_head.or_else(|| {
+                static RETURNED: LazyLock<Regex> =
+                    LazyLock::new(|| Regex::new(r"^\s*return\s+(?:this\.)?(\w+)\s*;\s*$").unwrap());
+                let member = member?;
+                let field = match &member.body {
+                    Some(body) => RETURNED.captures(body)?[1].to_owned(),
+                    None => variables(member, kotlin).first()?.name.clone(),
+                };
+                let own = own_parameters.iter().position(|known| known.name == field);
+                own.or_else(|| argument_place(name, declared, &rest, &field, given.len()))
+            });
+            let value = place.and_then(|place| given.get(place));
+            if let Some(value) = value.and_then(|value| literal(value)) {
+                return value;
+            }
+            let note = format!("The code of {name} works out its JSON value, so check it.");
+            let mut unsure = self.unsure.borrow_mut();
+            if !unsure.contains(&note) {
+                unsure.push(note);
+            }
+            return text(own);
+        }
+        let explicit = find(&constant.annotations, &["JsonProperty", "SerializedName"])
+            .and_then(|found| self.argument(found, &["", "value"], &declared.place));
+        text(&explicit.unwrap_or_else(|| own.to_owned()))
+    }
 }
 
 /// Uses the example that the documentation of a field gives, and the pattern of its date.

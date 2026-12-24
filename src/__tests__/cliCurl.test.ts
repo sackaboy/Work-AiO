@@ -133,6 +133,24 @@ describe("Addresses", () => {
     expect(made.environment).toBe("dev");
   });
 
+  it("takes the headers of the other environment, but not over what was typed", () => {
+    const header = (name: string, value: string) => ({ name, value, enabled: value !== "" });
+    const made = request({
+      url: "http://dev.test/x",
+      headers: [header("X-Key", "dev key"), header("X-Other", "dev"), header("X-App", "shop")],
+      environments: [
+        { name: "dev", url: "http://dev.test", headers: [header("X-Key", "dev key"), header("X-Other", "dev")] },
+        { name: "qa", url: "http://qa.test", headers: [header("X-Key", ""), header("X-Other", "qa")] },
+      ],
+      environment: "dev",
+    });
+    made.headers[1].value = "typed";
+    moveTo(made, "qa");
+    expect(made.headers).toEqual([header("X-Key", ""), header("X-Other", "typed"), header("X-App", "shop")]);
+    moveTo(made, "dev");
+    expect(made.headers[0]).toEqual(header("X-Key", "dev key"));
+  });
+
   it("names folders with those they are in", () => {
     const folders = [
       { id: 1, name: "Deep", parent_id: 2 },
@@ -292,6 +310,41 @@ describe("CarsonCurl", () => {
     expect(localStorage.getItem("carson-cli.curl-environment")).toBeNull();
     await run();
     expect(byId<HTMLSelectElement>(root, "curl-environment").value).toBe("dev");
+  });
+
+  it("remembers an environment by its profile, whatever its module is called", async () => {
+    const names = ["dev · product-api", "qa · delivery", "prd · orders"];
+    const { run } = await openApp({
+      name: "pay",
+      request: request({
+        url: "http://0.test/v1",
+        environments: names.map((name, index) => ({ name, url: `http://${index}.test` })),
+        environment: names[0],
+      }),
+      notes: [],
+    });
+    await run();
+    const choose = (name: string) => type(byId<HTMLSelectElement>(root, "curl-environment"), name);
+    choose(names[1]);
+    expect(localStorage.getItem("carson-cli.curl-environment")).toBe(names[1]);
+    choose(names[0]);
+    expect(localStorage.getItem("carson-cli.curl-environment")).toBe(names[0]);
+    choose(names[2]);
+    expect(localStorage.getItem("carson-cli.curl-environment")).toBe(names[0]);
+  });
+
+  it("says that a project has to be chosen first", async () => {
+    const api = {
+      listSpaces: async () => [],
+      listTools: async () => ["shell"],
+      listCurl: async () => ({ folders: [], requests: [{ id: 1, folder_id: null, name: "Kept", request: request() }] }),
+    };
+    localStorage.setItem("carson-cli.changes", "curl");
+    await createCliApp(root, api as unknown as CliApi).ready;
+    await flush();
+    click(byId(root, "curl-request-row"));
+    await flush();
+    expect(root.textContent).toContain("Choose a project first");
   });
 
   it("saves a request in a folder and opens it from the list", async () => {

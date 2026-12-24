@@ -100,10 +100,10 @@ fn stem(path: &str) -> &str {
 }
 
 /// Text constants by name, each with the class it is in and its expression.
-struct Constants(HashMap<String, Vec<(String, String)>>);
+pub(crate) struct Constants(HashMap<String, Vec<(String, String)>>);
 
 impl Constants {
-    fn read(directory: &Path, sources: &[String]) -> Self {
+    pub fn read(directory: &Path, sources: &[String]) -> Self {
         static CONSTANT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"(?:\bString\s+|\bval\s+)([A-Z][A-Z0-9_]*)\s*(?::\s*String\s*)?=\s*([^;]+)")
                 .unwrap()
@@ -127,9 +127,13 @@ impl Constants {
     }
 
     /// `name` can be qualified, as in `Paths.ORDERS`.
-    fn value(&self, name: &str, path: &str, depth: usize) -> Option<String> {
+    pub fn value(&self, name: &str, path: &str, depth: usize) -> Option<String> {
         let mut parts: Vec<&str> = name.split('.').map(str::trim).collect();
-        let places = self.0.get(parts.pop()?)?;
+        let last = parts.pop()?;
+        let Some(places) = self.0.get(last) else {
+            // Those of Spring and of JAX-RS are called like the headers.
+            return (parts.last() == Some(&"HttpHeaders")).then(|| header_name(last));
+        };
         if parts.is_empty() {
             parts.push(stem(path));
         }
@@ -141,6 +145,15 @@ impl Constants {
         // Constants can be made of others; a circle has to end.
         (depth < 5).then(|| evaluate(expression, &|name| self.value(name, class, depth + 1)))
     }
+}
+
+/// `CONTENT_TYPE` stands for `Content-Type`.
+fn header_name(constant: &str) -> String {
+    let words = constant.split('_').map(|word| {
+        let (first, rest) = word.split_at(word.len().min(1));
+        first.to_owned() + &rest.to_lowercase()
+    });
+    words.collect::<Vec<_>>().join("-")
 }
 
 pub(crate) type Lookup<'a> = dyn Fn(&str) -> Option<String> + 'a;
@@ -313,6 +326,12 @@ fn mapping(annotation: &str, arguments: &str, lookup: &Lookup) -> Option<Mapping
     let texts = |names: &[&str]| attribute(arguments, names, lookup);
     let mut found = Mapping::default();
     match annotation {
+        // Those of Retrofit have the path in them, and are not known here.
+        "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS"
+            if !arguments.trim().is_empty() =>
+        {
+            return None;
+        }
         "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS" => {
             found.methods = vec![annotation.to_owned()];
             found.jax_rs = true;

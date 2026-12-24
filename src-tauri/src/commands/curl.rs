@@ -43,15 +43,20 @@ pub fn prepare_request<R: Runtime>(
     curl::prepare(&directory, &path, &text, line, index)
 }
 
-#[tauri::command(async)]
-pub fn send_request<R: Runtime>(
+/// The answer can take as long as it wants, so it is waited for where that is allowed:
+/// other commands of the app share the threads that this one starts on.
+#[tauri::command]
+pub async fn send_request<R: Runtime>(
     window: WebviewWindow<R>,
     running: Running<'_>,
     id: String,
     request: Outgoing,
 ) -> Result<Answer, String> {
     require_cli(&window)?;
-    running.send(&id, &request)
+    let running = running.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || running.send(&id, &request))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[tauri::command]

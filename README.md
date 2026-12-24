@@ -159,7 +159,8 @@ CarsonCurl tab; nothing is sent before you press *Send* (`Cmd+Enter`).
   `http://localhost:8080`, with the paths of the class and the method put together.
 - **Clients** are those with `@FeignClient`, `@RegisterRestClient` or `@HttpExchange`. Their address comes from the
   `application` and `bootstrap` files of the project (`.yml`, `.yaml`, `.properties`): choose one of the profiles
-  as the environment. The last choice is kept, unless it is production.
+  as the environment. The last choice is kept, unless it is production. Headers that take their value from
+  these files change with the environment, but not over what you typed.
 
 Parameters, headers and the JSON body are filled in from the parameters of the method and the fields of its types,
 with the names that Jackson gives them. Those that can be left out are not ticked. Types of libraries are not part of
@@ -167,7 +168,8 @@ the project; the tab names them. `{id}` in an address has to be filled in under 
 
 *Save* (`Cmd+S`) keeps a request in the **Curl** list on the right, which is the same in all projects. Right-click a
 folder or a request there to add a folder in it, or to rename, move or delete it; what is in a deleted folder moves up.
-Requests are stored on this Mac as you write them, tokens in headers included.
+Requests are stored on this Mac as you write them, tokens in headers included, also those that the settings of the
+project give to its other environments.
 
 Redirects are shown, not followed. Files cannot be sent, and only the first 5 MB of an answer are shown.
 

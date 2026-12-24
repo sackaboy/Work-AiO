@@ -19,8 +19,8 @@ import { formatJson } from "./json";
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const ENVIRONMENT_KEY = "carson-cli.curl-environment";
-/** Never chosen by itself for the next request. */
-const PRODUCTION = /live|prod|real/i;
+/** Never chosen by itself for the next request. The same names as `rank` in `config.rs`; a module can follow. */
+const isProduction = (environment: string): boolean => /live|pro?d|real/i.test(environment.split(" · ")[0]);
 
 export const emptyRequest = (): CurlRequest => ({
   method: "GET",
@@ -55,7 +55,7 @@ export function finalUrl({ url, variables, params }: CurlRequest): { url: string
   return { url: text, missing };
 }
 
-/** Points the address to another environment. */
+/** Points the address to another environment, with the headers that its settings say. */
 export function moveTo(request: CurlRequest, name: string): void {
   const next = request.environments.find((item) => item.name === name);
   if (!next) return;
@@ -66,6 +66,14 @@ export function moveTo(request: CurlRequest, name: string): void {
       ? next.url + rest
       : // The user changed the start of the address, so only its server is known.
         request.url.replace(/^([a-z]+:\/\/)?[^/?#]*/i, () => next.url);
+  for (const { name: header, value, enabled } of next.headers ?? []) {
+    const own = request.headers.find((item) => item.name === header);
+    const old = now?.headers?.find((item) => item.name === header);
+    // What the user typed stays.
+    if (!own || !old || own.value !== old.value) continue;
+    if (own.enabled === old.enabled) own.enabled = enabled;
+    own.value = value;
+  }
   request.environment = name;
 }
 
@@ -379,7 +387,7 @@ export function createCurlPane(
     // Looking at another environment is no change that has to be saved.
     const edited = isEdited();
     moveTo(request, environment.value);
-    if (!PRODUCTION.test(environment.value)) localStorage.setItem(ENVIRONMENT_KEY, environment.value);
+    if (!isProduction(environment.value)) localStorage.setItem(ENVIRONMENT_KEY, environment.value);
     if (!edited) kept = JSON.stringify(request);
     url.value = request.url;
     renderSection();

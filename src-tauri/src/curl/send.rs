@@ -215,6 +215,7 @@ fn answer(bytes: &[u8], said: &str, truncated: bool) -> Answer {
     let mut lines = block.lines();
     let mut first = lines.next().unwrap_or_default().splitn(3, ' ').skip(1);
     let status = first.next().and_then(|code| code.parse().ok()).unwrap_or(0);
+    let truncated = truncated || body.len() > MAX_BODY;
     let body = &body[..body.len().min(MAX_BODY)];
     let binary = body.iter().take(8000).any(|byte| *byte == 0);
     Answer {

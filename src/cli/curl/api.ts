@@ -13,6 +13,8 @@ export interface CurlField {
 export interface CurlEnvironment {
   name: string;
   url: string;
+  /** Those that the settings say, which can be others in each environment. */
+  headers?: CurlField[];
 }
 
 export interface CurlRequest {

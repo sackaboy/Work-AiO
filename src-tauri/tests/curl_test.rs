@@ -455,6 +455,147 @@ fn reads_kotlin() {
     assert_eq!(body(&add), expected);
 }
 
+#[test]
+fn reads_constants_in_the_names_of_parameters() {
+    let project = Project::new(
+        "constants",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@RestController\nclass A {\n  @GetMapping(\"/x\")\n  void one(@RequestHeader(HttpHeaders.AUTHORIZATION) String token, @RequestHeader(name = HttpHeaders.ACCEPT_LANGUAGE, required = false) String lang, @RequestParam(value = Names.PAGE, defaultValue = Names.FIRST) int page, @RequestHeader(Library.TRACE) String trace, @RequestParam(defaultValue = \"{}\") String filter) {}\n}\n",
+            ),
+            (
+                "src/main/java/a/Names.java",
+                "package a;\ninterface Names {\n  String PAGE = \"page_no\";\n  String FIRST = \"1\";\n}\n",
+            ),
+        ],
+    );
+    let one = project.run("src/main/java/a/A.java", "one");
+    assert_eq!(
+        fields(&one.request.headers),
+        ["+Authorization=", "-Accept-Language=", "+trace="]
+    );
+    assert_eq!(fields(&one.request.params), ["-page_no=1", "-filter={}"]);
+    assert_eq!(one.notes.len(), 1, "{:?}", one.notes);
+    assert!(one.notes[0].contains("Library.TRACE"), "{:?}", one.notes);
+}
+
+#[test]
+fn takes_paths_from_the_settings() {
+    let project = Project::new(
+        "paths",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@RestController\n@RequestMapping(\"${api.prefix:/v1}/orders\")\nclass A {\n  @GetMapping(\"/{id:[0-9]{1,3}}\") void one() {}\n  @GetMapping(\"/${not.set}\") void two() {}\n}\n",
+            ),
+            (
+                "src/main/java/a/B.java",
+                "package a;\n@FeignClient(name = \"b\", url = \"${b.url}\", path = \"${b.path}\")\ninterface B {\n  @GetMapping(\"/x\") void three();\n}\n",
+            ),
+            (
+                "src/main/resources/application.yml",
+                "server:\n  servlet:\n    context-path: ${CONTEXT_PATH:/api}\n",
+            ),
+            (
+                "src/main/resources/application-dev.yml",
+                "b:\n  url: http://dev.test\n  path: /pay\n",
+            ),
+        ],
+    );
+    let run = |file: &str, name| project.run(&format!("src/main/java/a/{file}.java"), name);
+    assert_eq!(
+        run("A", "one").request.url,
+        "http://localhost:8080/api/v1/orders/{id}"
+    );
+    assert!(run("A", "one").notes.is_empty());
+    assert!(run("A", "two").notes[0].contains("${not.set}"));
+    assert_eq!(run("B", "three").request.url, "http://dev.test/pay/x");
+}
+
+#[test]
+fn keeps_production_last_and_headers_with_their_environment() {
+    let project = Project::new(
+        "headers",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@RegisterRestClient(configKey = \"a\")\n@ClientHeaderParam(name = \"X-Api-Key\", value = \"${api.key}\")\n@ClientHeaderParam(name = \"X-App\", value = \"shop\")\ninterface A {\n  @GET void one();\n}\n",
+            ),
+            (
+                "src/main/resources/application-prd.properties",
+                "quarkus.rest-client.a.url=https://prd.test\napi.key=secret\n",
+            ),
+            (
+                "src/main/resources/application-stg.properties",
+                "quarkus.rest-client.a.url=http://stg.test\napi.key=stg\n",
+            ),
+            (
+                "src/main/resources/application-uat.properties",
+                "quarkus.rest-client.a.url=http://uat.test\n",
+            ),
+        ],
+    );
+    let one = project.run("src/main/java/a/A.java", "one");
+    assert_eq!(
+        environments(&one),
+        [
+            "stg http://stg.test",
+            "uat http://uat.test",
+            "prd https://prd.test"
+        ]
+    );
+    assert_eq!(
+        fields(&one.request.headers),
+        ["+X-Api-Key=stg", "+X-App=shop"]
+    );
+    let headers: Vec<Vec<String>> = one
+        .request
+        .environments
+        .iter()
+        .map(|item| fields(&item.headers))
+        .collect();
+    assert_eq!(
+        headers,
+        [["+X-Api-Key=stg"], ["-X-Api-Key="], ["+X-Api-Key=secret"]]
+    );
+    assert!(one.notes[0].contains("X-Api-Key") && one.notes[0].contains("uat"));
+}
+
+#[test]
+fn writes_enums_as_their_json_value() {
+    let project = Project::new(
+        "enums",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@RestController\nclass A {\n  @PostMapping(\"/x\") void one(@RequestBody Body body) {}\n}\nrecord Body(Lombok a, Own b, Getter c, Computed d, Plain e) {}\n@RequiredArgsConstructor\nenum Lombok { ACTIVE(1, \"A\"), GONE(2, \"G\"); private static final int MAX = 1; private final int order; @JsonValue private final String code; }\nenum Own { ONE(\"x\", 7); @JsonValue private final int id; private final String name; Own(String name, int number) { this.name = name; this.id = number; } }\nenum Getter { LOW(\"low\"); private final String text; Getter(String text) { this.text = text; } @JsonValue public String getText() { return text; } }\nenum Computed { RED; @JsonValue public String lower() { return name().toLowerCase(); } }\nenum Plain { @JsonProperty(\"p\") P, Q }\n",
+            ),
+            (
+                "src/main/kotlin/a/B.kt",
+                "package a\n@RestController\nclass B {\n  @PostMapping(\"/y\")\n  fun two(@RequestBody body: Two) {}\n}\ndata class Two(val kind: Kind)\nenum class Kind(@get:JsonValue val code: String) { ONE(\"1st\"), TWO(\"2nd\") }\n",
+            ),
+        ],
+    );
+    let one = project.run("src/main/java/a/A.java", "one");
+    assert_eq!(
+        body(&one),
+        json!({ "a": "A", "b": 7, "c": "low", "d": "RED", "e": "p" })
+    );
+    assert_eq!(one.notes.len(), 1, "{:?}", one.notes);
+    assert!(one.notes[0].contains("Computed"), "{:?}", one.notes);
+    let two = project.run("src/main/kotlin/a/B.kt", "two");
+    assert_eq!(body(&two), json!({ "kind": "1st" }));
+}
+
+#[test]
+fn leaves_the_annotations_of_retrofit_alone() {
+    let source =
+        "interface Users {\n  @GET(\"users/{id}\") Call<User> get(@Path(\"id\") long id);\n}\n";
+    let project = Project::new("retrofit", &[("src/Users.java", source)]);
+    assert_eq!(curl::run_points(&project.0, "src/Users.java", source), []);
+}
+
 // ---------- sending ----------
 
 /// Answers one request with `answer`, and gives back what it was sent.
@@ -554,6 +695,12 @@ fn limits_long_answers_and_leaves_out_binary_ones() {
         .unwrap();
     assert_eq!((long.status, long.truncated), (200, true));
     assert_eq!(long.body.len(), 5 * 1024 * 1024);
+    // Only a little too long.
+    let (url, _sent) = server([head.as_bytes(), &vec![b'x'; 5 * 1024 * 1024 + 10]].concat());
+    let long = Requests::default()
+        .send("a", &outgoing("GET", url, &[], ""))
+        .unwrap();
+    assert_eq!((long.truncated, long.body.len()), (true, 5 * 1024 * 1024));
     let (url, _sent) = server([head.as_bytes(), &[0, 1, 2]].concat());
     let binary = Requests::default()
         .send("a", &outgoing("GET", url, &[], ""))

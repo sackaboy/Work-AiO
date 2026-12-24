@@ -10,10 +10,11 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use super::Field;
 use crate::code_search::{grep, root_of};
 
 /// The profile that is active when none is chosen.
-const DEFAULT: &str = "default";
+pub const DEFAULT: &str = "default";
 const MAX_DEPTH: usize = 10;
 
 /// A server that a client calls.
@@ -21,6 +22,9 @@ const MAX_DEPTH: usize = 10;
 pub struct Environment {
     pub name: String,
     pub url: String,
+    /// Those that the settings say, which can be others in each environment.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub headers: Vec<Field>,
 }
 
 struct Source {
@@ -177,6 +181,17 @@ impl Config {
         resolve(text, &value, 0)
     }
 
+    /// A header of a client. When its value is not set, it is there to be filled in.
+    pub fn header(&self, name: &str, value: &str, module: &str, profile: &str) -> Field {
+        let value = self.resolve(value, module, profile);
+        let is_set = !value.contains("${");
+        Field {
+            name: name.to_owned(),
+            value: if is_set { value } else { String::new() },
+            enabled: is_set,
+        }
+    }
+
     /// The path that the server of a module puts before every other one.
     pub fn context_path(&self, module: &str) -> &str {
         let own = |key: &str| {
@@ -205,8 +220,14 @@ impl Config {
         .find_map(|key| self.value(key, module, DEFAULT))
     }
 
-    /// The addresses that `server` has, by profile. Production comes last.
-    pub fn environments(&self, server: &str, module: &str) -> Vec<Environment> {
+    /// The addresses that `server` has, by profile. Production comes last. `headers`
+    /// are those of the client, as they are written.
+    pub fn environments(
+        &self,
+        server: &str,
+        module: &str,
+        headers: &[(String, String)],
+    ) -> Vec<Environment> {
         let keys = RefCell::new(Vec::new());
         resolve(
             server,
@@ -251,6 +272,9 @@ impl Config {
             .iter()
             .map(|(profile, module, url)| {
                 let differs = found.iter().filter(|(name, ..)| name == profile).count() > 1;
+                let set = headers.iter().filter(|(_, value)| value.contains("${"));
+                let headers = set.map(|(name, value)| self.header(name, value, module, profile));
+                let headers = headers.collect();
                 let module = module.rsplit('/').next().unwrap_or(module);
                 Environment {
                     name: if differs && !module.is_empty() {
@@ -259,16 +283,18 @@ impl Config {
                         (*profile).to_owned()
                     },
                     url: with_scheme(url),
+                    headers,
                 }
             })
             .collect()
     }
 }
 
-/// Production must never be what is chosen by itself.
+/// Production must never be what is chosen by itself. `isProduction` in `pane.ts`
+/// goes by the same names.
 fn rank(profile: &str) -> u8 {
     let profile = profile.to_lowercase();
-    if ["live", "prod", "real"]
+    if ["live", "prod", "prd", "real"]
         .iter()
         .any(|name| profile.contains(name))
     {
