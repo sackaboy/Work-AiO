@@ -1,7 +1,7 @@
 //! JSON as a type of the project takes it, read from the source of the type.
 
 use std::{
-    cell::{LazyCell, RefCell},
+    cell::{Cell, LazyCell, RefCell},
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
@@ -18,6 +18,8 @@ use crate::{
 
 /// Types inside of one another, after which an example stops.
 const MAX_DEPTH: usize = 12;
+/// Types in one example. More than this nobody fills in.
+const MAX_TYPES: usize = 1000;
 
 // ---------- JSON ----------
 
@@ -451,6 +453,16 @@ pub struct Types<'a> {
     client: bool,
     /// Types that are not in the project.
     pub missing: RefCell<Vec<String>>,
+    /// How many types may be inside of one another.
+    depth: Cell<usize>,
+    /// How many more types this example may have.
+    left: Cell<usize>,
+    /// A type was left out because it is too deep.
+    cut: Cell<bool>,
+    /// A type was left out because there are too many.
+    over: Cell<bool>,
+    /// How many types inside of one another the example shows, when that is not all.
+    pub stopped_at: Cell<Option<usize>>,
     /// What else the code did not tell, in words.
     pub unsure: RefCell<Vec<String>>,
 }
@@ -469,6 +481,11 @@ impl<'a> Types<'a> {
             naming: naming.to_owned(),
             client,
             missing: RefCell::default(),
+            depth: Cell::new(MAX_DEPTH),
+            left: Cell::new(MAX_TYPES),
+            cut: Cell::default(),
+            over: Cell::default(),
+            stopped_at: Cell::default(),
             unsure: RefCell::default(),
         }
     }
@@ -692,9 +709,26 @@ impl<'a> Types<'a> {
         known(type_parts(kind).0).is_some() || self.declared(kind, place).is_some()
     }
 
+    /// Goes as deep as the types do, but stops when they refer to each other so much
+    /// that there would be no end.
     pub fn example(&self, kind: &str, place: &Rc<Place>) -> Json {
-        self.value(kind, place, &mut Vec::new())
-            .unwrap_or_else(|| Json::Plain("null".to_owned()))
+        let mut last = None;
+        for depth in 1..=MAX_DEPTH {
+            self.depth.set(depth);
+            self.left.set(MAX_TYPES);
+            self.cut.set(false);
+            self.over.set(false);
+            let value = self.value(kind, place, &mut Vec::new());
+            if self.over.get() {
+                self.stopped_at.set(Some(depth - 1));
+                break;
+            }
+            last = value;
+            if !self.cut.get() {
+                break;
+            }
+        }
+        last.unwrap_or_else(|| Json::Plain("null".to_owned()))
     }
 
     /// Nothing for a type that contains itself.
@@ -738,6 +772,10 @@ impl<'a> Types<'a> {
             Some(Known::Anything) => return Some(Json::Object(Vec::new())),
             None => {}
         }
+        if self.left.get() == 0 {
+            self.over.set(true);
+            return None;
+        }
         let Some(declared) = self.declared(kind, place) else {
             // A type parameter that was left out.
             if name.len() == 1 {
@@ -753,9 +791,14 @@ impl<'a> Types<'a> {
             return Some(self.first_constant(name, &declared));
         }
         let id = format!("{}#{name}", declared.place.path);
-        if within.contains(&id) || within.len() >= MAX_DEPTH {
+        if within.contains(&id) {
             return None;
         }
+        if within.len() >= self.depth.get() {
+            self.cut.set(true);
+            return None;
+        }
+        self.left.set(self.left.get() - 1);
         within.push(id);
         let (fields, naming) = self.fields(declared);
         let naming = naming.unwrap_or_else(|| self.naming.clone());

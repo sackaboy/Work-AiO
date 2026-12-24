@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    os::unix::fs::symlink,
+    os::unix::fs::{MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
 };
 
@@ -113,6 +113,49 @@ fn saves_only_over_the_version_that_was_read() {
     let late = vault::write_note(&vault.0, "Ghi chú.md", "ba", Some(&note.version)).unwrap();
     assert_eq!(late, None);
     assert_eq!(vault.read("Ghi chú.md"), "hai");
+}
+
+#[test]
+fn saving_replaces_the_file_as_a_whole_and_keeps_what_belongs_to_it() {
+    let vault = Folder::new(&[("a.md", "old")]);
+    let file = vault.0.join("a.md");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    let tagged = std::process::Command::new("/usr/bin/xattr")
+        .args(["-w", "carson.test", "kept"])
+        .arg(&file)
+        .status();
+    assert!(tagged.unwrap().success());
+    let before = file.metadata().unwrap();
+    // Whoever has the old file open still reads all of it: nothing was cut off in between.
+    let mut open = fs::File::open(&file).unwrap();
+
+    vault::write_note(&vault.0, "a.md", "new", None).unwrap();
+    let mut seen = String::new();
+    std::io::Read::read_to_string(&mut open, &mut seen).unwrap();
+    assert_eq!((seen.as_str(), vault.read("a.md").as_str()), ("old", "new"));
+    let after = file.metadata().unwrap();
+    assert_eq!(after.mode() & 0o777, 0o640);
+    assert_eq!(after.created().unwrap(), before.created().unwrap());
+    let tag = std::process::Command::new("/usr/bin/xattr")
+        .args(["-p", "carson.test"])
+        .arg(&file)
+        .output();
+    assert_eq!(tag.unwrap().stdout, b"kept\n");
+    // Nothing is left behind, also when saving fails.
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o440)).unwrap();
+    assert!(vault::write_note(&vault.0, "a.md", "x", None).is_err());
+    assert_eq!(vault.read("a.md"), "new");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    // Locked in Finder.
+    let lock = |flag| {
+        let mut change = std::process::Command::new("/usr/bin/chflags");
+        assert!(change.arg(flag).arg(&file).status().unwrap().success());
+    };
+    lock("uchg");
+    let saved = vault::write_note(&vault.0, "a.md", "x", None);
+    lock("nouchg");
+    assert!(saved.is_err());
+    assert_eq!(fs::read_dir(&vault.0).unwrap().count(), 1);
 }
 
 #[test]
@@ -275,6 +318,67 @@ impl Sorted for Moved {
         });
         self
     }
+}
+
+#[test]
+fn code_in_lists_and_indented_code_ends_where_it_should() {
+    let text = "- ```bash\n  ls [[code]]\n  ```\n\n1. ~~~\n   [[code]]\n   ~~~\nxem [[Kế hoạch]] #du-an\n\n    [[code]] #code\n\n    [[code]]\ntext\n    [[same paragraph]]\n\n- item\n\n    [[in the item]]\n";
+    let note = Note::parse(text.to_owned());
+    let links: Vec<_> = note.links.iter().map(|link| link.target.as_str()).collect();
+    assert_eq!(links, ["Kế hoạch", "same paragraph", "in the item"]);
+    assert_eq!(note.tags.iter().collect::<Vec<_>>(), ["du-an"]);
+
+    // Properties have links, and end before the code below them.
+    for start in [
+        "---\ntags:\n  - a\n\n    x: \"[[a]]\"\n---\n\n",
+        "---\nx: \"[[a]]\"\n---\n",
+    ] {
+        let note = Note::parse(format!("{start}    [[code]]\n"));
+        let links: Vec<_> = note.links.iter().map(|link| link.target.as_str()).collect();
+        assert_eq!(links, ["a"]);
+    }
+
+    let vault = Folder::new(&[("Old.md", ""), ("a.md", "[[Old]]\n\n    [[Old]]\n")]);
+    Index::default()
+        .move_entry(&vault.0, "Old.md", "New.md")
+        .unwrap();
+    assert_eq!(vault.read("a.md"), "[[New]]\n\n    [[Old]]\n");
+}
+
+#[test]
+fn the_shortest_path_is_counted_in_letters_as_in_the_window() {
+    let vault = Folder::new(&[
+        ("Dự án/Plan.md", ""),
+        ("Archive/Plan.md", ""),
+        ("Other/a.md", "[[Plan]]"),
+    ]);
+    let snapshot = Index::default().read(&vault.0).unwrap();
+    assert_eq!(
+        snapshot.places.resolve("Other/a.md", "Plan", true),
+        Some("Dự án/Plan.md")
+    );
+}
+
+#[test]
+fn a_note_that_could_not_be_read_is_tried_again() {
+    let vault = Folder::new(&[("Old.md", ""), ("a.md", "[[Old]]")]);
+    let file = vault.0.join("a.md");
+    let index = Index::default();
+    let allow = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o000);
+    let first = index.read(&vault.0).unwrap();
+    assert!(first.notes["a.md"].links.is_empty());
+    let moved = index.move_entry(&vault.0, "Old.md", "New.md").unwrap();
+    assert_eq!(
+        (moved.updated.len(), moved.failed),
+        (0, vec!["a.md".into()])
+    );
+    let unread = index.read(&vault.0).unwrap();
+    allow(0o644);
+    // The file itself is the same as before.
+    let second = index.read(&vault.0).unwrap();
+    assert_ne!(second.version, unread.version);
+    assert_eq!(second.notes["a.md"].links.len(), 1);
 }
 
 #[test]

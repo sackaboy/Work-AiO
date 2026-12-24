@@ -277,7 +277,8 @@ would no longer lead there are changed in all notes.
 **Source** show only the one or the other. All know `[[links]]` with headings, blocks and other names,
 `![[embeds]]` of notes and pictures, tags, properties, callouts, tables, tasks, highlights, footnotes
 and Mermaid diagrams. Type `[[` or `#` for suggestions. A link to a note that is not there makes it.
-Markup such as HTML is shown as text.
+Markup such as HTML is shown as text. Pictures from the web are loaded when a note is shown, as Obsidian
+does, so their server sees that; mind this with notes that others or an AI wrote.
 
 | Anywhere in the window | |
 | --- | --- |

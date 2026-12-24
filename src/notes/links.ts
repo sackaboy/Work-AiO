@@ -99,12 +99,34 @@ export function* proseLines(text: string): Generator<{ line: number; text: strin
     if (end > 0) from = end + 1;
   }
   let fence = "";
+  // Text that is moved in is code after a blank line, but in a list it belongs to its item.
+  let [afterBlank, inCode, inList] = [true, false, false];
   for (let index = from; index < lines.length; index += 1) {
-    const mark = /^[\s>]*(`{3,}(?!.*`)|~{3,})/.exec(lines[index])?.[1];
+    const line = lines[index];
     if (fence) {
-      if (mark && mark[0] === fence[0] && mark.length >= fence.length) fence = "";
-    } else if (mark) fence = mark;
-    else yield { line: index + 1, text: lines[index] };
+      const mark = /^[\s>]*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
+      if (mark && mark[0] === fence[0] && mark.length >= fence.length) {
+        fence = "";
+        afterBlank = true;
+      }
+      continue;
+    }
+    if (!line.trim()) afterBlank = true;
+    else {
+      const movedIn = /^ {0,3}(\t| {4})/.test(line);
+      inCode = !inList && movedIn && (afterBlank || inCode);
+      if (inCode) {
+        afterBlank = false;
+        continue;
+      }
+      if (/^[\s>]*([-*+]\s|\d{1,9}[.)]\s|\[\^)/.test(line)) inList = true;
+      else if (afterBlank && !/^\s/.test(line)) inList = false;
+      afterBlank = false;
+    }
+    // Code can begin right behind the mark of a list.
+    const mark = /^(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
+    if (mark) fence = mark;
+    else yield { line: index + 1, text: line };
   }
 }
 

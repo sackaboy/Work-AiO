@@ -73,6 +73,8 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
   let images = new Map<string, Promise<string>>();
   /** Set while tabs are opened again, which must not be remembered half done. */
   let restoring = false;
+  /** What the vault had open the last time, until it can be read. */
+  let waiting: Kept | null = null;
 
   // ---------- layout ----------
 
@@ -358,8 +360,23 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
       if ([...changed].some((path) => path !== pane.path())) pane.relink();
       void pane.refresh();
     }
-    draw();
+    if (waiting) openAgain(waiting, paths);
+    else draw();
     if (!search.element.hidden) search.refresh();
+  }
+
+  function openAgain(before: Kept, paths: Set<string>): void {
+    waiting = null;
+    const open = new Set(tabs.map((tab) => tab.pane?.path()));
+    for (const path of before.tabs) if (paths.has(path) && !open.has(path)) addTab(path);
+    restoring = false;
+    // Whoever has begun to write meanwhile goes on.
+    const last = active ? null : (tabs.find((tab) => tab.pane?.path() === before.active) ?? tabs[0]);
+    if (last) select(last);
+    else {
+      draw();
+      keepVault();
+    }
   }
 
   /** Nothing typed may get lost. False when a note could not be saved. */
@@ -386,18 +403,13 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
     keep();
     search.clear();
     const state = next ? remembered<Kept>(`carson-notes.vault:${next.id}`, { tabs: [], active: null, expanded: [] }) : null;
+    waiting = state;
     expanded = state?.expanded ?? [];
     tree.setExpanded(expanded);
     drawVault();
     draw();
+    restoring = next !== null;
     await refresh();
-    if (vault !== next) return;
-    const files = new Set(overview === null ? [] : (overview as Overview).entries.map((entry) => entry.path));
-    for (const path of state?.tabs ?? []) if (files.has(path)) addTab(path);
-    restoring = false;
-    const last = tabs.find((tab) => tab.pane?.path() === state?.active) ?? tabs[0] ?? null;
-    if (last) select(last);
-    else draw();
   }
 
   async function added(next: Vault | null): Promise<void> {

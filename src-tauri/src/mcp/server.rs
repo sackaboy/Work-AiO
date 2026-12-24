@@ -232,9 +232,11 @@ impl Server {
             }
             "update_note" => {
                 let path = with_ending(required("path")?);
-                let new = whole_text()?;
                 let version = required("version")?;
-                match vault::write_note(&one()?.path, &path, new, Some(version))? {
+                let vault = one()?;
+                let old = vault::read_note(&vault.path, &path)?;
+                let new = with_line_ends(whole_text()?, line_end(&old.text));
+                match vault::write_note(&vault.path, &path, &new, Some(version))? {
                     Some(version) => pretty(&json!({"path": path, "version": version})),
                     None => Err(
                         "the note has changed since that version; read it again and redo the change"
@@ -248,17 +250,13 @@ impl Server {
                 // Somebody may save it just now.
                 for _ in 0..3 {
                     let note = vault::read_note(&vault.path, &path)?;
-                    let end = if note.text.contains("\r\n") {
-                        "\r\n"
-                    } else {
-                        "\n"
-                    };
+                    let end = line_end(&note.text);
                     let gap = if note.text.is_empty() || note.text.ends_with('\n') {
                         ""
                     } else {
                         end
                     };
-                    let added = added.replace("\r\n", "\n").replace('\n', end);
+                    let added = with_line_ends(added, end);
                     let new = format!("{}{gap}{added}", note.text);
                     let saved = vault::write_note(&vault.path, &path, &new, Some(&note.version))?;
                     if let Some(version) = saved {
@@ -270,6 +268,14 @@ impl Server {
             _ => Err(format!("there is no tool `{name}`")),
         }
     }
+}
+
+fn line_end(text: &str) -> &'static str {
+    if text.contains("\r\n") { "\r\n" } else { "\n" }
+}
+
+fn with_line_ends(text: &str, end: &str) -> String {
+    text.replace("\r\n", "\n").replace('\n', end)
 }
 
 fn names(vaults: &[Vault]) -> String {

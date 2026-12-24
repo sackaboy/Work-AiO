@@ -187,6 +187,11 @@ pub fn prepare(
             request.headers.insert(0, header);
         }
     }
+    if let Some(depth) = types.stopped_at.get() {
+        notes.push(format!(
+            "The body would hold too many types, so it stops {depth} levels deep."
+        ));
+    }
     let missing = types.missing.borrow();
     if !missing.is_empty() {
         notes.push(format!(

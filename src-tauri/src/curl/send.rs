@@ -133,7 +133,7 @@ fn settings(request: &Outgoing) -> Result<String, String> {
         // Brackets in an address are no patterns.
         "globoff".to_owned(),
         "compressed".to_owned(),
-        "suppress-connect-headers".to_owned(),
+        // The headers of a proxy are printed too: `size_header` counts them in any case.
         option("proto", "=http,https"),
         option("connect-timeout", "30"),
         option(

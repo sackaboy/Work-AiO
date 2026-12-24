@@ -218,6 +218,17 @@ fn reads_finds_and_writes() {
         fs::read_to_string(vault.join("w.md")).unwrap(),
         "a\r\nb\r\nc\r\nd"
     );
+    let note = home.call("read_note", json!({"path": "w"})).unwrap();
+    let version = serde_json::from_str::<Value>(&note[0]).unwrap()["version"].clone();
+    home.call(
+        "update_note",
+        json!({"path": "w", "text": "x\ny\r\nz\n", "version": version}),
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(vault.join("w.md")).unwrap(),
+        "x\r\ny\r\nz\r\n"
+    );
     // Writing goes to the path that is named, and not to a note of that name elsewhere.
     assert!(
         home.call("append_note", json!({"path": "c", "text": "x"}))
@@ -300,7 +311,7 @@ if os.path.exists(os.path.join(os.environ["HOME"], name + "-fails")): sys.exit("
 if action == "add":
     if rest[0] in servers: sys.exit("already exists")
     servers[rest[0]] = {"command": rest[2], "args": rest[3:]}
-elif rest[0] not in servers: sys.exit("not found")
+elif rest[0] not in servers: sys.exit(f"Error: No MCP server named '{rest[0]}' found.")
 elif action == "remove": del servers[rest[0]]
 else: print(json.dumps({"transport": servers[rest[0]]}))
 json.dump({"mcpServers": servers, "other": "kept"}, open(place, "w"))
@@ -400,4 +411,23 @@ fn reports_what_failed_and_what_is_missing() {
     assert_eq!(reports.len(), 1);
     assert_eq!(reports[0].error.as_deref(), Some("no luck"));
     assert!(!home.path.join(".claude/skills/carson-notes").exists());
+}
+
+#[test]
+fn does_not_take_a_failure_of_codex_for_a_missing_server() {
+    let home = Home::new();
+    let setup = setup(&home.path, &["codex"]);
+    assert_eq!(setup.connect()[0].error, None);
+    let program = home.path.join("bin/codex");
+    fs::write(
+        &program,
+        "#!/bin/sh\necho 'unexpected argument --json' >&2\nexit 2\n",
+    )
+    .unwrap();
+    for reports in [setup.connect(), setup.disconnect()] {
+        assert_eq!(
+            reports[0].error.as_deref(),
+            Some("unexpected argument --json")
+        );
+    }
 }

@@ -10,6 +10,7 @@ use std::{
 };
 
 use serde::Serialize;
+use uuid::Uuid;
 
 use crate::files::{FileContent, move_to_trash, read, version_of};
 
@@ -107,9 +108,26 @@ pub fn write_note(
     if expected.is_some_and(|expected| version_of(&old) != expected) {
         return Ok(None);
     }
-    if let Err(error) = fs::write(&file, text) {
-        // The disk may be full. There was room for the old text, so it goes back.
-        let _ = fs::write(&file, old);
+    // One that is locked stays as it is, and a copy of it could not even be removed again.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .map_err(|error| error.to_string())?;
+    // Written next to it first: whenever the app goes down, one of both texts is there as a whole.
+    let unfinished = file.with_file_name(format!(".{}.tmp", Uuid::new_v4()));
+    // Begun as a copy, which keeps permissions, tags and the date it was made.
+    let written = fs::copy(&file, &unfinished)
+        .and_then(|_| {
+            let mut new = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&unfinished)?;
+            new.write_all(text.as_bytes())?;
+            new.sync_all()
+        })
+        .and_then(|()| fs::rename(&unfinished, &file));
+    if let Err(error) = written {
+        let _ = fs::remove_file(&unfinished);
         return Err(error.to_string());
     }
     Ok(Some(version_of(text.as_bytes())))

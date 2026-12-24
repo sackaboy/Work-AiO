@@ -153,6 +153,25 @@ describe("vaults", () => {
     expect(byId(root, "note-path").textContent).toBe("b");
   });
 
+  it("remembers the tabs of a vault that cannot be read just now", async () => {
+    const kept = { tabs: ["a.md", "b.md"], active: "b.md", expanded: [] };
+    localStorage.setItem("carson-notes.vault:1", JSON.stringify(kept));
+    const fake = fakeNotes({ 1: { "a.md": "", "b.md": "", "c.md": "" } });
+    const read = fake.api.readVault.getMockImplementation()!;
+    fake.api.readVault.mockImplementation(async () => {
+      throw "the folder is not there";
+    });
+    await start(fake);
+    expect(tabs()).toEqual([]);
+    expect(JSON.parse(localStorage.getItem("carson-notes.vault:1")!)).toEqual(kept);
+    fake.api.readVault.mockImplementation(read);
+    window.dispatchEvent(new Event("focus"));
+    await flush(12);
+    expect(tabs()).toEqual(["a", "b"]);
+    await open("c.md");
+    expect(JSON.parse(localStorage.getItem("carson-notes.vault:1")!).tabs).toEqual(["a.md", "b.md", "c.md"]);
+  });
+
   it("imports the chosen vaults and says what failed", async () => {
     const found = [
       { id: "x", name: "One", path: "/o/One", notes: 3, problem: null },

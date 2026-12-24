@@ -596,6 +596,64 @@ fn leaves_the_annotations_of_retrofit_alone() {
     assert_eq!(curl::run_points(&project.0, "src/Users.java", source), []);
 }
 
+#[test]
+fn stops_at_types_that_refer_to_each_other() {
+    let mut files = vec![(
+        "src/A.java".to_owned(),
+        "class A {\n  @PostMapping(\"/x\") void add(@RequestBody E0 e) {}\n}\n".to_owned(),
+    )];
+    for own in 0..9 {
+        let others = (0..9).filter(|other| *other != own);
+        let fields: String = others
+            .map(|other| format!("  E{other} f{other};\n"))
+            .collect();
+        files.push((
+            format!("src/E{own}.java"),
+            format!("class E{own} {{\n{fields}}}\n"),
+        ));
+    }
+    let files: Vec<_> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let project = Project::new("circles", &files);
+    let add = project.run("src/A.java", "add");
+    assert!(
+        add.request.body.len() < 300_000,
+        "{}",
+        add.request.body.len()
+    );
+    let body = body(&add);
+    // All fields are filled equally deep, not only the first ones.
+    for other in 1..9 {
+        assert!(body[format!("f{other}")].is_object());
+    }
+    assert!(add.notes[0].contains("too many types"), "{:?}", add.notes);
+}
+
+#[test]
+fn shows_all_of_a_wide_body() {
+    let wide = |name: &str, kind: &str| {
+        let fields: String = (0..18).map(|at| format!("  {kind} f{at};\n")).collect();
+        format!("class {name} {{\n{fields}}}\n")
+    };
+    let project = Project::new(
+        "wide",
+        &[
+            (
+                "src/A.java",
+                "class A {\n  @PostMapping(\"/x\") void add(@RequestBody Top e) {}\n}\n",
+            ),
+            ("src/Top.java", &wide("Top", "Middle")),
+            ("src/Middle.java", &wide("Middle", "Low")),
+            ("src/Low.java", "class Low { int last; }\n"),
+        ],
+    );
+    let add = project.run("src/A.java", "add");
+    assert!(add.notes.is_empty(), "{:?}", add.notes);
+    assert_eq!(body(&add)["f17"]["f17"], json!({ "last": 1 }));
+}
+
 // ---------- sending ----------
 
 /// Answers one request with `answer`, and gives back what it was sent.

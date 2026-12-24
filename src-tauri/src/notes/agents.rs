@@ -172,7 +172,9 @@ impl Setup {
                     let server: Value = serde_json::from_str(&server).unwrap_or_default();
                     server["transport"]["args"].clone()
                 }
-                Err(_) => return Ok(None),
+                // `No MCP server named 'carson-notes' found.` Anything else does not say that.
+                Err(error) if error.contains("No MCP server named") => return Ok(None),
+                Err(error) => return Err(error),
             },
         };
         Ok(Some(arguments == json!([SERVER_ARGUMENT])))

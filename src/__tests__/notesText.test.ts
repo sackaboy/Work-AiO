@@ -62,6 +62,9 @@ describe("links", () => {
     expect(sectionOf(text, "Three end")).toEqual({ from: 13, to: 15 });
     expect(sectionOf(text, "^id")).toEqual({ from: 11, to: 12 });
     expect(sectionOf(text, "code")).toBeNull();
+    const list = "- ```sh\n  # code\n  ```\n# One\n1. ~~~\n   # code\n   ~~~\n# Two\n```\n```js\n# code\n```\n# Three";
+    expect(headingsOf(list).map((heading) => heading.text)).toEqual(["One", "Two", "Three"]);
+    expect(headingsOf("text\n\n    ```\n    # code\n\n    # code\n# One\n- item\n\n      # Two\n").map((heading) => heading.text)).toEqual(["One"]);
   });
 });
 
@@ -70,6 +73,18 @@ describe("daily notes and templates", () => {
   it("write dates as Obsidian does", () => {
     expect(formatDate("YYYY-MM-DD", date)).toBe("2026-12-05");
     expect(formatDate("YYYY/MM/[Day] D dddd", date)).toBe("2026/12/Day 5 Saturday");
+    expect(formatDate("YYYY-MM-DD dd ddd d E", date)).toBe("2026-12-05 Sa Sat 6 6");
+    expect(formatDate("MMMM Do YYYY [Q]Q Mo DDD DDDD", date)).toBe("December 5th 2026 Q4 12th 339 339");
+    expect(formatDate("h:mm a A k s", date)).toBe("8:07 am AM 8 0");
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 30].map((day) => formatDate("Do", new Date(2026, 0, day)))).toEqual(
+      ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "30th"],
+    );
+    // Weeks begin on Sunday, and those of ISO on Monday; both can belong to another year than the day.
+    const weeks = (year: number, month: number, day: number) => formatDate("gggg-[W]ww w GGGG-[W]WW W", new Date(year, month, day));
+    expect(weeks(2026, 11, 24)).toBe("2026-W52 52 2026-W52 52");
+    expect(weeks(2026, 11, 31)).toBe("2027-W01 1 2026-W53 53");
+    expect(weeks(2027, 0, 3)).toBe("2027-W02 2 2026-W53 53");
+    expect(weeks(2027, 0, 4)).toBe("2027-W02 2 2027-W01 1");
     expect(fillTemplate("# {{title}}\n{{date}} {{time}} {{date:DD/MM}} {{other}}", "$& x", date)).toBe("# $& x\n2026-12-05 08:07 05/12 {{other}}");
   });
 });
@@ -299,6 +314,46 @@ describe("live preview", () => {
     const other = edit("---\nplain text\n\nend", 18);
     expect(other.view.contentDOM.querySelectorAll(".live-properties").length).toBe(0);
     expect(maybe(other.view.contentDOM, "task-box")).toBeNull();
+  });
+
+  it("reads all properties up to their end, whatever is between", () => {
+    for (const inside of ["tags:\n\n- a\n- b", "title: a\n\n# note\nb: 1", "Ghi chú: a", ""]) {
+      const doc = `---\n${inside}${inside && "\n"}---\nbody`;
+      const { view } = edit(doc, doc.length);
+      expect(view.contentDOM.querySelectorAll(".live-properties").length).toBe(doc.split("\n").length - 1);
+      expect(view.contentDOM.querySelector(".live-heading")).toBeNull();
+      view.destroy();
+    }
+  });
+
+  it("does not take a longer line far below for the end of properties", () => {
+    const start = "---\nk: v\n";
+    const doc = `${start}${"x".repeat(4000 - start.length - 4)}\n----\nbody`;
+    const state = EditorState.create({ doc, extensions: [noteLanguage()] });
+    expect(ensureSyntaxTree(state, doc.length, 5000)!.topNode.firstChild!.name).toBe("HorizontalRule");
+  });
+
+  it("takes only the start of a note for properties while they have no end", () => {
+    const doc = "---\nGhi chú: a **b** [[Note]]\nlast: c\n\nplain [[Note]]\n\n# Title\nend";
+    const { view, shown } = edit(doc, doc.length);
+    const properties = () => view.contentDOM.querySelectorAll(".live-properties").length;
+    expect(properties()).toBe(0);
+    expect(shown()).toEqual(["", "Ghi chú: a b Note", "last: c", "", "plain Note", "", "Title", "end"]);
+    // They are properties as soon as the end is written, and no more when it goes.
+    const place = doc.indexOf("\n\nplain");
+    for (const letter of ["\n", "-", "-", "-"]) {
+      const at = place + (letter === "\n" ? 0 : view.state.doc.lineAt(place + 1).length + 1);
+      view.dispatch({ changes: { from: at, insert: letter } });
+      ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    }
+    view.dispatch({ selection: { anchor: 0 } });
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    expect(view.state.doc.line(4).text).toBe("---");
+    expect(properties()).toBe(4);
+    view.dispatch({ changes: { from: place + 3, to: place + 4 } });
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    view.dispatch({ selection: { anchor: 0 } });
+    expect(properties()).toBe(0);
   });
 });
 

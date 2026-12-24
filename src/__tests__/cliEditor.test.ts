@@ -390,6 +390,9 @@ describe("Tabs with files and programs", () => {
   const file = (path: string) => ({ path, old_path: null, status: "modified", staged: false, unstaged: true });
   let panes: Array<{ tool: string; state: "idle" | "ended"; paste: ReturnType<typeof vi.fn>; setTitle(title: string): void }>;
   let root: HTMLElement;
+  let files: Array<ReturnType<typeof createFilePane>> = [];
+  // An editor keeps its draft a moment later, which must not reach the next test.
+  afterEach(() => files.splice(0).forEach((pane) => pane.dispose()));
 
   async function start(paths: string[], tools: string[]) {
     panes = [];
@@ -418,6 +421,10 @@ describe("Tabs with files and programs", () => {
         paste: pane.paste,
         dispose: () => element.remove(),
       };
+    }, (...given) => {
+      const pane = createFilePane(...given);
+      files.push(pane);
+      return pane;
     }).ready;
     await flush();
     for (const tool of tools) open(tool);

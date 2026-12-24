@@ -178,6 +178,33 @@ fn property(header: &str, names: &[&str]) -> Vec<String> {
     values
 }
 
+/// Without the marks of lists that a line starts with: code can begin right behind them.
+fn after_marks(line: &str) -> &str {
+    let mut rest = line;
+    loop {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        let mark = match rest.as_bytes().get(digits) {
+            Some(b'-' | b'*' | b'+') if digits == 0 => 1,
+            Some(b'.' | b')') if (1..=9).contains(&digits) => digits + 1,
+            _ => return rest,
+        };
+        if !rest[mark..].starts_with([' ', '\t']) {
+            return rest;
+        }
+        rest = rest[mark..].trim_start_matches([' ', '\t', '>']);
+    }
+}
+
+/// How far a line is moved in. A tab goes to the next multiple of four.
+fn indent(line: &str) -> usize {
+    line.bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .fold(0, |width, byte| match byte {
+            b' ' => width + 1,
+            _ => (width / 4 + 1) * 4,
+        })
+}
+
 /// The text with spaces in place of code, so that every other byte stays where it is.
 fn without_code(text: &str) -> String {
     let blank = |text: &str| -> String {
@@ -187,15 +214,44 @@ fn without_code(text: &str) -> String {
     };
     let mut prose = String::with_capacity(text.len());
     let mut fence: Option<(char, usize)> = None;
+    // Text that is moved in is code after a blank line, but in a list it belongs to its item.
+    // Neither is it between the properties, and nothing of them goes on below.
+    let header = header(text).end;
+    let mut at = 0;
+    let (mut after_blank, mut in_code, mut in_list) = (true, false, header > 0);
     for line in text.split_inclusive('\n') {
+        if at == header {
+            (fence, after_blank, in_list) = (None, true, false);
+        }
+        at += line.len();
         // Code can be in a quote, such as a callout.
-        let start = line.trim_start_matches([' ', '\t', '>']);
+        let mut start = line.trim_start_matches([' ', '\t', '>']);
+        if line.trim().is_empty() {
+            after_blank = true;
+        } else if fence.is_none() {
+            in_code = !in_list && indent(line) >= 4 && (after_blank || in_code);
+            if in_code {
+                after_blank = false;
+                prose.push_str(&blank(line));
+                continue;
+            }
+            let inner = after_marks(start);
+            if inner.len() < start.len() || start.starts_with("[^") {
+                in_list = true;
+            } else if after_blank && indent(line) == 0 {
+                in_list = false;
+            }
+            after_blank = false;
+            start = inner;
+        }
         let sign = start.chars().next().unwrap_or(' ');
         let run = start.chars().take_while(|other| *other == sign).count();
         match fence {
             Some((mark, length)) => {
                 if sign == mark && run >= length && start[run..].trim().is_empty() {
                     fence = None;
+                    // No text goes on behind it, just as after a blank line.
+                    after_blank = true;
                 }
                 prose.push_str(&blank(line));
             }
@@ -326,7 +382,9 @@ impl Places {
                 .filter(|path| fold(path).ends_with(&end))
                 .min_by_key(|path| {
                     let depth = path.matches('/').count();
-                    (parent(path) != parent(source), depth, path.len(), *path)
+                    // Counted as the window does.
+                    let length = path.encode_utf16().count();
+                    (parent(path) != parent(source), depth, length, *path)
                 });
             if best.is_some() {
                 return best.map(String::as_str);
@@ -417,6 +475,8 @@ pub struct Snapshot {
     pub version: String,
     pub entries: Vec<Entry>,
     pub notes: BTreeMap<String, Arc<Note>>,
+    /// Notes that could not be read, which are empty here.
+    pub unread: Vec<String>,
     pub places: Places,
 }
 
@@ -436,39 +496,42 @@ pub struct Backlink {
 pub struct Moved {
     /// Notes whose links were changed.
     pub updated: Vec<String>,
-    /// Notes whose links should have been changed, but could not be.
+    /// Notes whose links should have been changed, but could not be, or could not be read.
     pub failed: Vec<String>,
 }
 
 impl Index {
     pub fn read(&self, root: &Path) -> Result<Snapshot, String> {
         let entries = vault::list(root)?;
-        let mut hash = Sha256::new();
-        for entry in &entries {
-            hash.update(format!("{}\n{:?}\n", entry.path, entry.stamp));
-        }
         let mut vaults = self
             .vaults
             .lock()
             .map_err(|_| "the notes are locked".to_owned())?;
         let mut known = vaults.remove(root).unwrap_or_default();
         let mut next = Known::new();
+        let mut notes = BTreeMap::new();
+        let mut unread = Vec::new();
         for entry in entries.iter().filter(|e| !e.folder && is_note(&e.path)) {
             let note = match known.remove(&entry.path) {
                 Some((stamp, note)) if stamp == entry.stamp => note,
-                // One that cannot be read is still listed, only empty.
-                _ => Arc::new(
-                    vault::read_note(root, &entry.path)
-                        .map(|file| Note::parse(file.text))
-                        .unwrap_or_default(),
-                ),
+                _ => match vault::read_note(root, &entry.path) {
+                    Ok(file) => Arc::new(Note::parse(file.text)),
+                    // Still listed, only empty. The next time it may be there.
+                    Err(_) => {
+                        unread.push(entry.path.clone());
+                        notes.insert(entry.path.clone(), Arc::default());
+                        continue;
+                    }
+                },
             };
+            notes.insert(entry.path.clone(), note.clone());
             next.insert(entry.path.clone(), (entry.stamp, note));
         }
-        let notes = next
-            .iter()
-            .map(|(path, (_, note))| (path.clone(), note.clone()))
-            .collect();
+        let mut hash = Sha256::new();
+        for entry in &entries {
+            hash.update(format!("{}\n{:?}\n", entry.path, entry.stamp));
+        }
+        hash.update(format!("{unread:?}"));
         vaults.insert(root.to_owned(), next);
         let files = entries.iter().filter(|entry| !entry.folder);
         Ok(Snapshot {
@@ -476,6 +539,7 @@ impl Index {
             places: Places::new(files.map(|entry| entry.path.as_str())),
             entries,
             notes,
+            unread,
         })
     }
 
@@ -496,7 +560,10 @@ impl Index {
             .collect();
         let places = Places::new(files.iter().map(String::as_str));
 
-        let mut result = Moved::default();
+        let mut result = Moved {
+            updated: Vec::new(),
+            failed: before.unread.iter().map(|path| moved(path)).collect(),
+        };
         for (path, note) in &before.notes {
             let source = moved(path);
             let mut edits: Vec<(Range<usize>, String)> = Vec::new();

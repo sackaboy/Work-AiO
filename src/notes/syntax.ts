@@ -1,24 +1,52 @@
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { HighlightStyle, type LanguageSupport, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, Language, type LanguageSupport, syntaxHighlighting } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
-import type { MarkdownConfig } from "@lezer/markdown";
+import type { MarkdownConfig, MarkdownParser } from "@lezer/markdown";
 
 import { TAG } from "./reading";
 
 const HIGHLIGHT = { resolve: "Highlight", mark: "HighlightMark" };
 const isSpace = (code: number): boolean => code < 0 || code === 32 || code === 9 || code === 10;
 
+interface Source {
+  length: number;
+  read(from: number, to: number): string;
+}
+
+/** Whether a note starts with properties. A `---` that has no end is only a line. */
+function hasProperties(source: Source): boolean {
+  if (!/^---[ \t]*\n([\w\p{L}-][^:\n]*:|---[ \t]*(\n|$))/u.test(source.read(0, Math.min(source.length, 1000)))) return false;
+  // They are short: seldom more than the first part is read.
+  for (let size = 4000; ; size *= 4) {
+    const all = size >= source.length;
+    // Only the end of the note ends a line too, not the end of a part.
+    if ((all ? /\n---[ \t]*(\n|$)/ : /\n---[ \t]*\n/).test(source.read(0, all ? source.length : size))) return true;
+    if (all) return false;
+  }
+}
+
+/** By the parse that is under way, as its blocks see only a line at a time. */
+const withProperties = new WeakMap<object, boolean>();
+
 /** What Obsidian adds to Markdown: `[[links]]`, `![[embeds]]`, `==marks==`, `#tags` and properties. */
 const obsidian: MarkdownConfig = {
+  wrap(parse, input, fragments, ranges) {
+    const properties = hasProperties(input);
+    const [first] = fragments;
+    // Their end can be far from where the text changed, so what was read before may not hold any more.
+    const before = first?.from === 0 && first.offset === 0 ? first.tree.topNode.firstChild?.name === "Properties" : properties;
+    const next = before === properties ? parse : noteMarkdown.parser.startParse(input, [], ranges);
+    if (next === parse) withProperties.set(parse, properties);
+    return next;
+  },
   defineNodes: ["Properties", "WikiLink", "WikiEmbed", "Highlight", "HighlightMark", "Tag"],
   parseBlock: [
     {
       name: "Properties",
       before: "HorizontalRule",
       parse(context, line) {
-        // A line at the start can also be only a line.
-        if (context.lineStart !== 0 || line.text.trimEnd() !== "---" || !/^([\w-][^:]*:|---\s*$)/.test(context.peekLine())) return false;
+        if (context.lineStart !== 0 || !withProperties.get(context)) return false;
         while (context.nextLine() && line.text.trimEnd() !== "---") {
           // Until the second mark.
         }
@@ -65,8 +93,11 @@ const obsidian: MarkdownConfig = {
   ],
 };
 
+/** Without code blocks, whose own languages are wrapped around it. */
+const noteMarkdown: Language = new Language(markdownLanguage.data, (markdownLanguage.parser as MarkdownParser).configure(obsidian), [], "markdown");
+
 export function noteLanguage(): LanguageSupport {
-  return markdown({ base: markdownLanguage, codeLanguages: languages, extensions: [obsidian], completeHTMLTags: false });
+  return markdown({ base: noteMarkdown, codeLanguages: languages, completeHTMLTags: false });
 }
 
 export const noteHighlighting = syntaxHighlighting(
