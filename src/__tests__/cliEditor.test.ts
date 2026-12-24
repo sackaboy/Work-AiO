@@ -6,6 +6,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangedFile, CliApi, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
 import { createFilePane, keptDrafts, lineSeparatorOf, moveDrafts, selectedLines } from "../cli/editor";
+import { openFinder } from "../cli/finder";
+import { openMenu } from "../cli/menu";
+import { openDialog } from "../dialog";
 import { h } from "../dom";
 import { all, byId, click, flush, maybe } from "./helpers";
 
@@ -213,6 +216,162 @@ describe("Edits that were not saved when the app was closed", () => {
     await unread.start();
     unread.dispose();
     expect(keptDrafts([1])).toEqual(["src/App.txt"]);
+  });
+});
+
+// Without this WebKit scrolls the code to its first line.
+describe("Focus goes back to the code without scrolling it", () => {
+  const escape = () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  const item = { label: "Cut", testid: "cut", run: () => {} };
+
+  async function focusOptions(show: (host: HTMLElement, code: HTMLElement) => void, leave: () => void) {
+    const { view } = await openEditor("one\ntwo\n");
+    const host = h("div");
+    document.body.append(host);
+    view.focus();
+    show(host, view.contentDOM);
+    const focus = vi.spyOn(view.contentDOM, "focus");
+    leave();
+    expect(focus).toHaveBeenCalled();
+    expect(document.activeElement).toBe(view.contentDOM);
+    return focus.mock.calls.map(([options]) => options);
+  }
+
+  it.each<[string, () => void]>([
+    ["choosing an item", () => click(byId(document.body, "cut"))],
+    ["Escape", escape],
+    ["a click elsewhere", () => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }))],
+  ])("when a menu closes by %s", async (_how, leave) => {
+    const calls = await focusOptions((host, code) => openMenu(host, code, [item]), leave);
+    expect(calls.every((options) => options?.preventScroll)).toBe(true);
+  });
+
+  it("when the finder closes", async () => {
+    const calls = await focusOptions(
+      (host) => void openFinder(host, { title: "", placeholder: "", query: "", delay: 0, search: async () => ({ sections: [] }) }),
+      escape,
+    );
+    expect(calls).toEqual([{ preventScroll: true }]);
+  });
+
+  it("when a dialog closes", async () => {
+    const calls = await focusOptions(
+      (host) => void openDialog(host, { title: "", body: h("p"), submitLabel: "OK", onSubmit: async () => null }),
+      escape,
+    );
+    expect(calls).toEqual([{ preventScroll: true }]);
+  });
+});
+
+describe("Find in the file", () => {
+  // There is no layout where the tests run, and CodeMirror measures text when it scrolls.
+  beforeEach(() => {
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  });
+
+  async function openFind(text: string, selection = { anchor: 0, head: 0 }) {
+    const editor = await openEditor(text);
+    const { root, view } = editor;
+    view.dispatch({ selection });
+    press(view.contentDOM, "f", { ctrlKey: true });
+    const field = byId(root, "find-field") as HTMLInputElement;
+    const type = (value: string, testid = "find-field") => {
+      const input = byId(root, testid) as HTMLInputElement;
+      input.value = value;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const selected = () => [view.state.selection.main.from, view.state.selection.main.to];
+    const count = () => byId(root, "find-count").textContent;
+    return { ...editor, field, type, selected, count };
+  }
+  const press = (element: Element, key: string, init: KeyboardEventInit = {}) =>
+    element.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }));
+
+  it("goes to the match at the cursor while typing, and counts", async () => {
+    const { type, selected, count } = await openFind("foo bar\nFoo\nfob\n", { anchor: 1, head: 1 });
+    type("fo");
+    expect([selected(), count()]).toEqual([[8, 10], "2/3"]);
+    // More letters stay on the match that is shown.
+    type("foo");
+    expect([selected(), count()]).toEqual([[8, 11], "2/2"]);
+    type("bar");
+    expect([selected(), count()]).toEqual([[4, 7], "1/1"]);
+    type("nope");
+    expect(count()).toBe("No results");
+    type("");
+    expect(count()).toBe("");
+  });
+
+  it("goes forward and back with Enter, but not while a word is composed", async () => {
+    const { field, type, selected, count } = await openFind("a b a b a");
+    type("a");
+    press(field, "Enter");
+    expect([selected(), count()]).toEqual([[4, 5], "2/3"]);
+    press(field, "Enter", { isComposing: true });
+    expect(count()).toBe("2/3");
+    press(field, "Enter", { shiftKey: true });
+    press(field, "Enter", { shiftKey: true });
+    expect([selected(), count()]).toEqual([[8, 9], "3/3"]);
+  });
+
+  it("matches case, whole words and regular expressions", async () => {
+    const { root, type, count } = await openFind("cat Cat cats a\\nb");
+    type("cat");
+    expect(count()).toBe("1/3");
+    click(byId(root, "find-case"));
+    expect(count()).toBe("1/2");
+    click(byId(root, "find-word"));
+    expect(count()).toBe("1/1");
+    click(byId(root, "find-case"));
+    click(byId(root, "find-word"));
+    // What is typed is what is looked for, also with a backslash.
+    type("\\n");
+    expect(count()).toBe("1/1");
+    click(byId(root, "find-regexp"));
+    type("c.ts?");
+    expect(count()).toBe("1/3");
+    type("c(");
+    expect(count()).toBe("Invalid regex");
+  });
+
+  it("starts with the selected text, but not with several lines", async () => {
+    const one = await openFind("foo bar foo", { anchor: 8, head: 11 });
+    expect([one.field.value, one.count()]).toEqual(["foo", "2/2"]);
+    one.pane.dispose();
+    const lines = await openFind("foo\nbar\n", { anchor: 0, head: 7 });
+    expect([lines.field.value, lines.count(), lines.selected()]).toEqual(["", "", [0, 7]]);
+  });
+
+  it("replaces one and all, after the replace row is shown", async () => {
+    const { root, view, type, count } = await openFind("a b a b a");
+    type("a");
+    const row = byId(root, "find-replace-row");
+    expect(row.hidden).toBe(true);
+    click(byId(root, "find-toggle-replace"));
+    expect(row.hidden).toBe(false);
+    type("xy", "find-replace-field");
+    click(byId(root, "find-replace"));
+    expect([view.state.doc.toString(), count()]).toEqual(["xy b a b a", "1/2"]);
+    click(byId(root, "find-replace-all"));
+    expect([view.state.doc.toString(), count()]).toEqual(["xy b xy b xy", "No results"]);
+    // The next match is then past the end of the text as it was.
+    type("xy");
+    type("a longer text", "find-replace-field");
+    click(byId(root, "find-replace"));
+    click(byId(root, "find-replace"));
+    expect([view.state.doc.toString(), count()]).toEqual(["xy b a longer text b a longer text", "1/1"]);
+  });
+
+  it("counts again when the file changes, and closes on the match", async () => {
+    const { root, view, field, type, insert, selected, count } = await openFind("a b a");
+    type("a");
+    press(field, "Enter");
+    insert(0, "a ");
+    expect(count()).toBe("3/3");
+    press(field, "Escape");
+    expect(maybe(root, "find-field")).toBeNull();
+    expect(document.activeElement).toBe(view.contentDOM);
+    expect(selected()).toEqual([6, 7]);
   });
 });
 

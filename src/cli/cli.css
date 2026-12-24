@@ -1310,6 +1310,80 @@ input {
   border-radius: 0 0 10px 10px;
 }
 
+.find-panel {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 6px 12px 6px 8px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 13px;
+}
+
+.find-rows {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.find-box {
+  display: flex;
+  flex: 0 1 380px;
+  align-items: center;
+  min-width: 120px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+}
+
+.find-box:focus-within {
+  border-color: var(--accent);
+}
+
+.find-field {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 8px;
+  border: 0;
+  outline: none;
+  background: transparent;
+}
+
+.find-count {
+  flex: none;
+  padding-right: 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.find-count:empty {
+  display: none;
+}
+
+.find-count.none {
+  color: var(--danger);
+}
+
+.find-panel .finder-option {
+  flex: none;
+}
+
+.find-panel .finder-option:disabled {
+  opacity: 0.4;
+}
+
+.find-toggle[aria-expanded="true"] {
+  transform: rotate(90deg);
+}
+
 .button.small {
   padding: 3px 10px;
   font-size: 12px;

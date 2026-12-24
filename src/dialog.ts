@@ -56,7 +56,7 @@ export function openDialog(host: HTMLElement, options: DialogOptions): HTMLButto
     document.removeEventListener("keydown", onKey, true);
     overlay.remove();
     // A terminal or an editor has no key, but it is still the same element.
-    (findByFocusKey(host.parentElement ?? document, returnKey) ?? opener)?.focus();
+    (findByFocusKey(host.parentElement ?? document, returnKey) ?? opener)?.focus({ preventScroll: true });
   }
   function onKey(event: KeyboardEvent): void {
     if (event.key === "Escape") {

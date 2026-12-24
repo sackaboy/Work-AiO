@@ -44,7 +44,8 @@ export function openMenu(
     document.removeEventListener("mousedown", onMouseDown, true);
     document.removeEventListener("keydown", onKey, true);
     menu.remove();
-    before?.focus();
+    // The browser would scroll code to its first line.
+    before?.focus({ preventScroll: true });
   }
   function onMouseDown(event: MouseEvent): void {
     if (!menu.contains(event.target as Node)) close();
@@ -57,7 +58,7 @@ export function openMenu(
       buttons[(current + step + buttons.length) % buttons.length].focus();
     } else if (event.key === "Escape") {
       close();
-      anchor.focus();
+      anchor.focus({ preventScroll: true });
     } else return;
     event.preventDefault();
   }

@@ -88,7 +88,7 @@ export function openFinder(host: HTMLElement, options: FinderOptions): Finder {
     window.clearTimeout(timer);
     document.removeEventListener("keydown", onKey, true);
     overlay.remove();
-    if (back && before instanceof HTMLElement) before.focus();
+    if (back && before instanceof HTMLElement) before.focus({ preventScroll: true });
   }
 
   function open(item: FinderItem | undefined): void {

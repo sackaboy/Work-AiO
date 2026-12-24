@@ -11,6 +11,7 @@ import type { CliApi, Target } from "./api";
 import { isWithin } from "./files";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
+import { findInFile } from "./searchPanel";
 import type { TerminalPane } from "./terminal";
 
 export interface FilePane extends TerminalPane {
@@ -235,8 +236,9 @@ export function createFilePane(
       doc: text,
       extensions: [
         EditorState.lineSeparator.of(lineSeparatorOf(text)),
-        keymap.of([{ key: "Mod-s", preventDefault: true, run: () => (void save(), true) }]),
+        keymap.of([{ key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) }]),
         codeNavigation(onSymbol),
+        findInFile(),
         EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
         look,
