@@ -11,6 +11,7 @@ pub mod endpoints;
 pub mod files;
 pub mod git_branches;
 pub mod git_changes;
+pub mod git_history;
 pub mod git_host;
 pub mod live_sources;
 pub mod mcp;
@@ -148,6 +149,9 @@ pub fn run() {
             commands::cli::reorder_pins,
             commands::cli::list_changes,
             commands::cli::read_diff,
+            commands::cli::list_commits,
+            commands::cli::read_commit,
+            commands::cli::read_commit_diff,
             commands::cli::list_directory,
             commands::cli::list_branches,
             commands::cli::run_git,

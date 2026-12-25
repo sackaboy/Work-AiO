@@ -15,6 +15,7 @@ use crate::{
     files::{self, FileContent, Folder},
     git_branches::{self, Branches, GitAction},
     git_changes::{self, Changes, FileDiff, FileStatus},
+    git_history::{self, CommitDetails, CommitLog},
     git_host::{self, Account, PullRequest, Remote},
     repository::Repository,
     show_cli_window,
@@ -169,6 +170,46 @@ pub fn read_diff<R: Runtime>(
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     git_changes::read_diff(&directory, &path, status)
+}
+
+#[tauri::command(async)]
+pub fn list_commits<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    limit: u32,
+) -> Result<CommitLog, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_history::read_commits(&directory, limit)
+}
+
+#[tauri::command(async)]
+pub fn read_commit<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    id: String,
+) -> Result<CommitDetails, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_history::read_commit(&directory, &id)
+}
+
+#[tauri::command(async)]
+pub fn read_commit_diff<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    id: String,
+    path: String,
+) -> Result<FileDiff, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_history::read_commit_diff(&directory, &id, &path)
 }
 
 #[tauri::command(async)]

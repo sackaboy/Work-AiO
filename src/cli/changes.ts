@@ -1,6 +1,7 @@
 import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
 import type { ChangedFile, Changes, CliApi, FileDiff, FileStatus, Target } from "./api";
+import { diffRows } from "./diff";
 import type { SidePanel } from "./panel";
 
 const REFRESH_MS = 3000;
@@ -102,27 +103,7 @@ export function createChangesPanel(
 
   function renderDiff(): void {
     diffView.hidden = selected === null;
-    if (!diff) {
-      diffView.replaceChildren();
-      return;
-    }
-    const lines = diff.lines.map((line) =>
-      h(
-        "div",
-        { class: `diff-line ${line.kind}` },
-        h("span", { class: "diff-number", text: String(line.number ?? "") }),
-        h("span", { class: "diff-sign", text: line.kind === "added" ? "+" : line.kind === "removed" ? "-" : "" }),
-        h("span", { class: "diff-text", text: line.kind === "hunk" ? `⋯ ${line.text}` : line.text }),
-      ),
-    );
-    const text = diff.binary
-      ? "Binary file."
-      : diff.truncated
-        ? "The rest is too long to show."
-        : lines.length
-          ? null
-          : "No difference in the text from the last commit.";
-    diffView.replaceChildren(...lines, text ? h("p", { class: "changes-note", testid: "diff-note", text }) : "");
+    diffView.replaceChildren(...(diff ? diffRows(diff, "No difference in the text from the last commit.") : []));
   }
 
   function select(file: ChangedFile): void {

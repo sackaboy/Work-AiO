@@ -82,6 +82,31 @@ export interface FileDiff {
   lines: DiffLine[];
 }
 
+export interface Commit {
+  id: string;
+  short: string;
+  author: string;
+  date: string;
+  /** First line of the message. */
+  subject: string;
+}
+
+export interface CommitLog {
+  /** Newest first. */
+  commits: Commit[];
+  /** There are older ones. */
+  more: boolean;
+}
+
+export type CommitFile = Pick<ChangedFile, "path" | "old_path" | "status">;
+
+export interface CommitDetails {
+  message: string;
+  files: CommitFile[];
+  /** Can be more than `files` holds. */
+  total: number;
+}
+
 export interface FileContent {
   text: string;
   /** Changes whenever the content does. */
@@ -241,6 +266,11 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   listChanges(target: Target): Promise<Changes>;
   /** Difference between the last commit and the file on disk. */
   readDiff(target: Target, path: string, status: FileStatus): Promise<FileDiff>;
+  /** The last `limit` commits of the current branch. */
+  listCommits(target: Target, limit: number): Promise<CommitLog>;
+  readCommit(target: Target, id: string): Promise<CommitDetails>;
+  /** What a commit changed in one of its files. */
+  readCommitDiff(target: Target, id: string, path: string): Promise<FileDiff>;
   /** Lists a folder; null is the project itself. */
   listDirectory(target: Target, path: string | null): Promise<Folder>;
   readFile(target: Target, path: string): Promise<FileContent>;
@@ -315,6 +345,9 @@ export const tauriCliApi: CliApi = {
 
   listChanges: ({ spaceId, project }) => invoke("list_changes", { spaceId, project }),
   readDiff: ({ spaceId, project }, path, status) => invoke("read_diff", { spaceId, project, path, status }),
+  listCommits: ({ spaceId, project }, limit) => invoke("list_commits", { spaceId, project, limit }),
+  readCommit: ({ spaceId, project }, id) => invoke("read_commit", { spaceId, project, id }),
+  readCommitDiff: ({ spaceId, project }, id, path) => invoke("read_commit_diff", { spaceId, project, id, path }),
   listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
   writeFile: ({ spaceId, project }, path, text, version) =>

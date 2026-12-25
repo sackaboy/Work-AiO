@@ -56,6 +56,9 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::reorder_pins,
             cli::list_changes,
             cli::read_diff,
+            cli::list_commits,
+            cli::read_commit,
+            cli::read_commit_diff,
             cli::list_directory,
             cli::list_branches,
             cli::run_git,
@@ -192,6 +195,12 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         (
             "read_diff",
             json!({ "spaceId": 1, "path": "a", "status": "modified" }),
+        ),
+        ("list_commits", json!({ "spaceId": 1, "limit": 1 })),
+        ("read_commit", json!({ "spaceId": 1, "id": "a" })),
+        (
+            "read_commit_diff",
+            json!({ "spaceId": 1, "id": "a", "path": "a" }),
         ),
         ("terminal_busy", json!({ "id": 99 })),
         (
@@ -383,6 +392,13 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let diff = read(
         "read_diff",
         json!({ "spaceId": id, "project": null, "path": "a.txt", "status": "untracked" }),
+    );
+    assert_eq!(
+        read(
+            "list_commits",
+            json!({ "spaceId": id, "project": null, "limit": 100 })
+        ),
+        json!({ "commits": [], "more": false })
     );
     let place = json!({ "spaceId": id, "project": null });
     let entries = json!([{ "name": "a.txt", "path": "a.txt", "folder": false }]);

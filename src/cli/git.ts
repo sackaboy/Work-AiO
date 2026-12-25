@@ -4,6 +4,7 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { formatDateTime, formatRelative } from "../format";
 import type { Account, Branch, Branches, CliApi, GitAction, PullRequest, Target } from "./api";
 import { createCommitView } from "./commit";
+import { createLogView } from "./log";
 import type { SidePanel } from "./panel";
 
 const REFRESH_MS = 3000;
@@ -24,7 +25,7 @@ const plural = (count: number, word: string): string => `${count} ${word}${count
 export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => void): SidePanel {
   let target: Target | null = null;
   let open = false;
-  let view: "branches" | "pulls" | "commit" = "branches";
+  let view: "branches" | "pulls" | "commit" | "history" = "branches";
   let data: Branches | null = null;
   let pulls: PullRequest[] | null = null;
   let pullsError: string | null = null;
@@ -80,6 +81,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
   const list = h("div", { class: "side-list", testid: "git-list" });
   const footer = h("div", { class: "git-footer" });
   const commit = createCommitView(api, (action) => run(action, "Committing…"));
+  const log = createLogView(api);
   const element = h(
     "section",
     { class: "side-view git", "aria-label": "Git", testid: "git", hidden: true },
@@ -89,6 +91,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     filterRow,
     list,
     commit.element,
+    log.element,
     footer,
     h("label", { class: "git-account" }, h("span", { text: "Account" }), accountSelect),
   );
@@ -307,7 +310,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
         action("pull-refresh", "Refresh", () => void loadPulls()),
       ];
     }
-    if (view === "commit" || !data.current) return [];
+    if (view !== "branches" || !data.current) return [];
     if (merging) {
       return [h("span", { class: "git-hint", text: `Choose the branch to merge into ${data.current}` }), action("merge-cancel", "Cancel", toggleMerge)];
     }
@@ -347,6 +350,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
           render();
           if (name === "pulls" && !pulls) void loadPulls();
           if (name === "commit") void commit.load();
+          if (name === "history") void log.load();
         },
       },
     });
@@ -385,10 +389,11 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       sideTab("branches", "Branches"),
       sideTab("pulls", "Pull Requests"),
       sideTab("commit", data?.changed ? `Commit ${data.changed}` : "Commit"),
+      sideTab("history", "History"),
     );
-    const committing = usable && view === "commit";
-    commit.element.hidden = !committing;
-    list.hidden = committing;
+    commit.element.hidden = !usable || view !== "commit";
+    log.element.hidden = !usable || view !== "history";
+    list.hidden = !commit.element.hidden || !log.element.hidden;
     commit.setState({ branch: current, merging: data?.merging === true, busy: busy !== null });
     filterRow.hidden = !usable || view !== "branches";
     newBranch.disabled = busy !== null;
@@ -423,6 +428,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       if (!same) render();
       if (view === "pulls" && !pulls && !pullsError && !pullsLoading) void loadPulls();
       if (view === "commit") void commit.load();
+      if (view === "history") void log.load();
     } catch (thrown) {
       if (mine !== turn) return;
       readError = errorMessage(thrown);
@@ -475,6 +481,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       merging = false;
       filter.value = "";
       commit.show(next);
+      log.show(next);
       render();
       void load();
     },

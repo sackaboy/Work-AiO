@@ -100,6 +100,8 @@ sidebar of the Jira and wiki window.
   create, merge, fetch, pull, push, and check out a pull request. *Commit* takes the
   ticked files as they are on disk; what else is staged stays staged. A merge is committed with
   what it brought and nothing else. A rebase that a pull began is continued or aborted here too.
+  *History* lists the commits of the current branch. Click one to see its message and files,
+  and a file to see what the commit changed in it.
 
 - **DB** (right) – databases, see [below](#databases).
 - **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).

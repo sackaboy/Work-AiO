@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// More would only slow the window down; the list says how many there are.
-const MAX_FILES: usize = 500;
+pub(crate) const MAX_FILES: usize = 500;
 const MAX_LINES: usize = 3000;
 const MAX_LINE_LENGTH: usize = 2000;
 const MAX_DIFF_BYTES: u64 = 4 * 1024 * 1024;
@@ -102,7 +102,22 @@ pub fn read_diff(directory: &Path, path: &str, status: FileStatus) -> Result<Fil
     else {
         return Ok(FileDiff::default());
     };
-    let mut command = git(&root);
+    let mut command = diff_command(&root);
+    if file.status == FileStatus::Untracked {
+        // A folder is listed only when it is a repository of its own.
+        if path.ends_with('/') {
+            return Ok(FileDiff::default());
+        }
+        command.args(["--no-index", "--", "/dev/null", path]);
+    } else {
+        command.args(["-M", &commit_or_empty(&root, "HEAD")?, "--"]);
+        command.args(&file.old_path).arg(path);
+    }
+    limited_diff(command)
+}
+
+pub(crate) fn diff_command(root: &Path) -> Command {
+    let mut command = git(root);
     command.args([
         // Only here: git hands this on to the hooks of other commands.
         "--literal-pathspecs",
@@ -112,30 +127,29 @@ pub fn read_diff(directory: &Path, path: &str, status: FileStatus) -> Result<Fil
         "--no-color",
         "--submodule=short",
     ]);
-    if file.status == FileStatus::Untracked {
-        // A folder is listed only when it is a repository of its own.
-        if path.ends_with('/') {
-            return Ok(FileDiff::default());
-        }
-        command.args(["--no-index", "--", "/dev/null", path]);
-    } else {
-        command.args(["-M", &last_commit(&root)?, "--"]);
-        command.args(&file.old_path).arg(path);
-    }
+    command
+}
+
+pub(crate) fn limited_diff(command: Command) -> Result<FileDiff, String> {
     let (output, cut) = limited_output(command)?;
     let mut diff = parse_diff(&String::from_utf8_lossy(&output));
     diff.truncated |= cut;
     Ok(diff)
 }
 
-/// `HEAD`, or git's empty tree in a repository without commits.
-fn last_commit(root: &Path) -> Result<String, String> {
-    let head = git(root)
-        .args(["rev-parse", "--verify", "--quiet", "HEAD"])
+pub(crate) fn commit_exists(root: &Path, name: &str) -> Result<bool, String> {
+    let output = git(root)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("{name}^{{commit}}"))
         .output()
         .map_err(|error| error.to_string())?;
-    if head.status.success() {
-        return Ok("HEAD".to_owned());
+    Ok(output.status.success())
+}
+
+/// The commit, or git's empty tree when there is none, such as before the first one.
+pub(crate) fn commit_or_empty(root: &Path, name: &str) -> Result<String, String> {
+    if commit_exists(root, name)? {
+        return Ok(name.to_owned());
     }
     let mut empty_tree = git(root);
     empty_tree.args(["hash-object", "-t", "tree", "/dev/null"]);
@@ -158,7 +172,7 @@ pub(crate) fn git(root: &Path) -> Command {
     command
 }
 
-fn checked_output(mut command: Command) -> Result<Vec<u8>, String> {
+pub(crate) fn checked_output(mut command: Command) -> Result<Vec<u8>, String> {
     let output = command.output().map_err(|error| error.to_string())?;
     if output.status.success() {
         Ok(output.stdout)

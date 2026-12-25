@@ -1,0 +1,180 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { Branches, CliApi, Commit, CommitDetails, CommitLog, FileDiff } from "../cli/api";
+import { createGitPanel } from "../cli/git";
+import { h } from "../dom";
+import { all, byId, click, flush, maybe } from "./helpers";
+
+const REPOSITORY: Branches = {
+  repository: true,
+  current: "main",
+  default: "main",
+  branches: [],
+  has_remote: false,
+  published: false,
+  ahead: 0,
+  behind: 0,
+  merging: false,
+  changed: 0,
+};
+const commit = (id: string): Commit => ({
+  id,
+  short: id.slice(0, 7),
+  author: "alex",
+  date: "2026-12-20T03:00:00+00:00",
+  subject: `Subject of ${id}`,
+});
+const DETAILS: CommitDetails = {
+  message: "Subject\n\nWhy it was done",
+  files: [
+    { path: "src/a.ts", old_path: null, status: "modified" },
+    { path: "b.ts", old_path: "old.ts", status: "renamed" },
+  ],
+  total: 2,
+};
+const DIFF: FileDiff = { binary: false, truncated: false, lines: [{ kind: "added", number: 3, text: "let a;" }] };
+
+beforeEach(() => {
+  document.body.innerHTML = "";
+  localStorage.clear();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+});
+afterEach(() => vi.useRealTimers());
+
+async function start(initial: CommitLog = { commits: [commit("aaaaaaaa1"), commit("bbbbbbbb2")], more: false }) {
+  const git = { log: initial };
+  const api = {
+    listBranches: vi.fn(async () => structuredClone(REPOSITORY)),
+    listCommits: vi.fn(async (): Promise<CommitLog> => structuredClone(git.log)),
+    readCommit: vi.fn(async () => structuredClone(DETAILS)),
+    readCommitDiff: vi.fn(async () => structuredClone(DIFF)),
+  };
+  const panel = createGitPanel(api as unknown as CliApi, h("div"), vi.fn());
+  const root = h("div", {}, panel.element);
+  document.body.append(root);
+  panel.setOpen(true);
+  panel.show({ spaceId: 1, project: null });
+  await flush();
+  click(byId(root, "git-history"));
+  await flush();
+  return { git, api, panel, root };
+}
+
+const subjects = (root: HTMLElement) => all(root, "log-commit").map((row) => row.querySelector(".agent-title")!.textContent);
+const note = (root: HTMLElement) => byId(root, "log-note").textContent;
+async function press(element: HTMLElement): Promise<void> {
+  click(element);
+  await flush();
+}
+/** The panel looks again on its own. */
+async function wait(): Promise<void> {
+  vi.advanceTimersByTime(3000);
+  await flush();
+}
+
+describe("Git history", () => {
+  it("lists commits only while History is open", async () => {
+    const { root, api } = await start();
+    expect(subjects(root)).toEqual(["Subject of aaaaaaaa1", "Subject of bbbbbbbb2"]);
+    expect(all(root, "log-commit")[0].textContent).toContain("alex · aaaaaaa");
+    expect(byId(root, "git-history").getAttribute("aria-selected")).toBe("true");
+    expect(byId(root, "git-list").hidden).toBe(true);
+    expect(maybe(root, "log-more")).toBeNull();
+    await press(byId(root, "git-branches"));
+    expect(byId(root, "log-view").hidden).toBe(true);
+    api.listCommits.mockClear();
+    await wait();
+    expect(api.listCommits).not.toHaveBeenCalled();
+  });
+
+  it("shows the message and files of a commit, and the difference of a file", async () => {
+    const { root, api } = await start();
+    await press(all(root, "log-commit")[0]);
+    expect(api.readCommit).toHaveBeenCalledWith({ spaceId: 1, project: null }, "aaaaaaaa1");
+    expect(byId(root, "log-message").textContent).toBe("Subject\n\nWhy it was done");
+    expect(all(root, "log-file").map((row) => row.textContent)).toEqual(["Ma.tssrc/", "Rb.ts"]);
+    expect(byId(root, "log-diff").hidden).toBe(true);
+
+    await press(all(root, "log-file")[0]);
+    expect(api.readCommitDiff).toHaveBeenCalledWith({ spaceId: 1, project: null }, "aaaaaaaa1", "src/a.ts");
+    expect(byId(root, "log-diff").textContent).toContain("let a;");
+    await press(all(root, "log-file")[0]);
+    expect(byId(root, "log-diff").hidden).toBe(true);
+
+    await press(all(root, "log-file")[0]);
+    await press(all(root, "log-commit")[0]);
+    expect(maybe(root, "log-message")).toBeNull();
+    expect(byId(root, "log-diff").hidden).toBe(true);
+  });
+
+  it("reads more commits on demand", async () => {
+    const { root, git, api } = await start({ commits: [commit("aaaaaaaa1")], more: true });
+    expect(api.listCommits).toHaveBeenLastCalledWith({ spaceId: 1, project: null }, 100);
+    git.log = { commits: [commit("aaaaaaaa1"), commit("bbbbbbbb2")], more: false };
+    await press(byId(root, "log-more"));
+    expect(api.listCommits).toHaveBeenLastCalledWith({ spaceId: 1, project: null }, 200);
+    expect(subjects(root)).toHaveLength(2);
+    expect(maybe(root, "log-more")).toBeNull();
+  });
+
+  it("follows new commits, keeps what is open, and draws nothing again without need", async () => {
+    const { root, git } = await start();
+    await press(all(root, "log-commit")[1]);
+    const row = all(root, "log-commit")[1];
+    await wait();
+    expect(all(root, "log-commit")[1]).toBe(row);
+
+    git.log = { commits: [commit("cccccccc3"), ...git.log.commits], more: false };
+    await wait();
+    expect(subjects(root)).toHaveLength(3);
+    expect(byId(root, "log-message").textContent).toContain("Why it was done");
+
+    // The open commit may not exist on another branch.
+    git.log = { commits: [commit("cccccccc3")], more: false };
+    await wait();
+    expect(maybe(root, "log-message")).toBeNull();
+  });
+
+  it("drops answers for a commit or project that is no longer shown", async () => {
+    const { root, api, panel } = await start();
+    let answer!: (details: CommitDetails) => void;
+    api.readCommit.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await press(all(root, "log-commit")[0]);
+    await press(all(root, "log-commit")[1]);
+    answer({ message: "late", files: [], total: 0 });
+    await flush();
+    expect(byId(root, "log-message").textContent).toContain("Why it was done");
+
+    let list!: (log: CommitLog) => void;
+    api.listCommits.mockReturnValueOnce(new Promise((resolve) => (list = resolve)));
+    await wait();
+    api.listCommits.mockResolvedValue({ commits: [commit("dddddddd4")], more: false });
+    panel.show({ spaceId: 2, project: null });
+    await flush();
+    list({ commits: [commit("eeeeeeee5")], more: false });
+    await flush();
+    expect(subjects(root)).toEqual(["Subject of dddddddd4"]);
+    expect(maybe(root, "log-message")).toBeNull();
+  });
+
+  it("says when there are no commits, and what went wrong", async () => {
+    const { root, api } = await start({ commits: [], more: false });
+    expect(note(root)).toBe("No commits yet.");
+    api.listCommits.mockRejectedValueOnce("git failed");
+    await wait();
+    expect(note(root)).toBe("git failed");
+    api.listCommits.mockResolvedValue({ commits: [commit("aaaaaaaa1")], more: false });
+    await wait();
+    expect(maybe(root, "log-note")).toBeNull();
+
+    api.readCommit.mockRejectedValueOnce("bad object");
+    await press(all(root, "log-commit")[0]);
+    expect(note(root)).toBe("bad object");
+    await press(all(root, "log-commit")[0]);
+    await press(all(root, "log-commit")[0]);
+    api.readCommitDiff.mockRejectedValueOnce("no difference");
+    await press(all(root, "log-file")[0]);
+    expect(byId(root, "log-diff").textContent).toBe("no difference");
+  });
+});
