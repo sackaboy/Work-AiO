@@ -51,20 +51,27 @@ Giai đoạn 2 sửa các lỗi trung bình và thấp trong những file mà b�
 
 ## 4. Checklist
 
-- [ ] Giai đoạn 1: 10 lỗi cần sửa trước
-  - [ ] Nhánh Databases: test, sửa, verify, commit
-  - [ ] Nhánh Git và editor: test, sửa, verify, commit
-  - [ ] Nhánh Jira và Curl: test, sửa, verify, commit
-  - [ ] Hợp nhất ba nhánh vào `main`, chạy lại verify
-- [ ] Giai đoạn 2: lỗi trung bình và thấp
-  - [ ] Carson CLI
-  - [ ] Jira & Wiki
-  - [ ] Carson Notes
-  - [ ] Databases
-  - [ ] CarsonCurl
-  - [ ] Hợp nhất vào `main`, chạy lại verify
+- [x] Giai đoạn 1: 10 lỗi cần sửa trước
+  - [x] Nhánh Databases: test, sửa, verify, commit
+  - [x] Nhánh Git và editor: test, sửa, verify, commit
+  - [x] Nhánh Jira và Curl: test, sửa, verify, commit
+  - [x] Hợp nhất ba nhánh vào `main`, chạy lại verify
+- [x] Giai đoạn 2: lỗi trung bình và thấp
+  - [x] Carson CLI
+  - [x] Jira & Wiki
+  - [x] Carson Notes
+  - [x] Databases
+  - [x] CarsonCurl
+  - [x] Hợp nhất vào `main`, chạy lại verify
 
-## 5. Ý tưởng thêm (không làm khi chưa được yêu cầu)
+## 5. Khác với kế hoạch ban đầu
+
+- Quét lịch sử assignment: nâng giới hạn từ 200 lên 2.000 ticket thay vì chia nhỏ khoảng thời gian, vì đơn giản hơn và chỉ phải quét dài một lần.
+- Hai mục "chưa chắc chắn" đã kiểm chứng: MariaDB có từ chối ghi khi chỉ đọc (không phải lỗi); nhiều query dài làm nghẽn nút Stop là lỗi thật, đã sửa.
+- Thêm chặn điều hướng cho mọi cửa sổ, và báo lỗi khi Jira/Confluence trả lời sai định dạng.
+- Thêm hai thư viện Rust: `encoding_rs` (đọc EUC-KR…) và `tokio` (đã có sẵn qua Tauri, nay khai báo trực tiếp).
+
+## 6. Ý tưởng thêm (không làm khi chưa được yêu cầu)
 
 - Nút chọn "bản của mình / bản của họ" cho conflict nhị phân ngay trong app.
 - Khi import OpenAPI chỉ có server production, cũng không chọn sẵn.

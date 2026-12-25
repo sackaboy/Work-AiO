@@ -159,8 +159,9 @@ CarsonCurl tab; nothing is sent before you press *Send* (`Cmd+Enter`).
   `http://localhost:8080`, with the paths of the class and the method put together.
 - **Clients** are those with `@FeignClient`, `@RegisterRestClient` or `@HttpExchange`. Their address comes from the
   `application` and `bootstrap` files of the project (`.yml`, `.yaml`, `.properties`): choose one of the profiles
-  as the environment. The last choice is kept, unless it is production. Headers that take their value from
-  these files change with the environment, but not over what you typed.
+  as the environment. The last choice is kept, unless it is production. When only production has an address, nothing
+  is chosen, and nothing can be sent before you do. Paths and headers that take their value from these files change
+  with the environment, but not over what you typed.
 
 Parameters, headers and the JSON body are filled in from the parameters of the method and the fields of its types,
 with the names that Jackson gives them. Those that can be left out are not ticked. Types of libraries are not part of
@@ -235,7 +236,7 @@ only be read.
   used when the server says that something changed, or keeps rows locked. `UPDATE` and
   `DELETE` without `WHERE`, `DROP` and `TRUNCATE` ask first. MySQL and MariaDB commit statements
   such as `ALTER TABLE` by themselves, together with everything that waits and also when the
-  statement fails.
+  statement fails. `USE` and `SET search_path` change the database or schema that is chosen above.
 
 Changing a connection starts its open tabs anew, so a tab never writes to another server than
 the one it names. Changes that are not submitted or committed are lost when you quit.
@@ -285,8 +286,8 @@ use the same files. The name at the top left lists the vaults:
   can hold keys.
 - *Take … off the list* leaves the files where they are.
 
-What you type is saved by itself. When another program changed the note meanwhile, you choose which
-text to keep. *Delete* moves to the Trash. Drag a note or a folder in the tree to move it; links that
+What you type is saved by itself. When another program changed or removed the note meanwhile, you
+choose which text to keep. A note can have up to 2 MB. *Delete* moves to the Trash. Drag a note or a folder in the tree to move it; links that
 would no longer lead there are changed in all notes.
 
 **Live Preview** shows formatting while you write, and its signs where the cursor is. **Reading** and
