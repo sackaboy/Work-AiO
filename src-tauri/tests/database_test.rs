@@ -316,6 +316,14 @@ fn tells_what_a_statement_does_and_warns_before_it_is_too_late() {
         (Mysql, "SELECT `update` FROM a", Kind::Read),
         (Mysql, "SELECT 'delete'", Kind::Read),
         (Mysql, "SELECT * FROM a FOR UPDATE", Kind::Write),
+        (Mysql, "SELECT * FROM a FOR SHARE", Kind::Write),
+        (Mysql, "SELECT * FROM a LOCK IN SHARE MODE", Kind::Write),
+        (Postgresql, "SELECT * FROM a FOR KEY SHARE", Kind::Write),
+        (
+            Postgresql,
+            "SELECT substring(b FROM 1 FOR 2) FROM a",
+            Kind::Read,
+        ),
         (Mysql, "INSERT INTO a VALUES (1)", Kind::Change),
         (Mysql, "REPLACE INTO a VALUES (1)", Kind::Change),
         (Mysql, "CALL a()", Kind::Change),
@@ -391,6 +399,7 @@ fn quotes_and_comments_end_where_the_server_ends_them() {
     for (engine, sql) in [
         (Postgresql, r"SELECT E'\''; COMMIT; DELETE FROM t; --'"),
         (Postgresql, r"SELECT e'\''; COMMIT; DELETE FROM t; --'"),
+        (Postgresql, r"SELECT E'a''b\''; COMMIT; DELETE FROM t; --'"),
         (
             Postgresql,
             "SELECT 1 /* /* */ ' */; COMMIT; DELETE FROM t; --'",
@@ -772,6 +781,30 @@ fn a_long_query_can_be_stopped_and_holds_up_no_other_tab() {
 }
 
 /// A property of an item in the details of a table.
+/// Commands run on as many threads as there are processors. Stop is one of them.
+#[test]
+fn many_long_queries_do_not_hold_up_other_commands() {
+    let folder = TestFolder::new("many");
+    let Some(bridge) = start_h2(&folder) else {
+        return;
+    };
+    let bridge = Arc::new(bridge);
+    let sql = "SELECT COUNT(*) FROM SYSTEM_RANGE(1, 100000) A, SYSTEM_RANGE(1, 100000) B";
+    let count = thread::available_parallelism().unwrap().get() + 1;
+    for number in 0..count {
+        let bridge = bridge.clone();
+        tauri::async_runtime::spawn(async move {
+            bridge.call(&number.to_string(), "query", &["", sql, "5"])
+        });
+    }
+    thread::sleep(Duration::from_secs(1));
+    let (sender, answer) = std::sync::mpsc::channel();
+    tauri::async_runtime::spawn(async move { sender.send(()) });
+    let answer = answer.recv_timeout(Duration::from_secs(5));
+    bridge.stop();
+    assert!(answer.is_ok(), "every thread waits for a query");
+}
+
 fn detail(parts: &[Part], part: &str, item: &str, label: &str) -> String {
     let part = parts.iter().find(|found| found.name == part).unwrap();
     assert_eq!(part.error, None, "{}", part.name);
@@ -998,7 +1031,10 @@ fn a_console_of_a_server_goes_on_where_the_user_went() {
     // The driver is in the folder, so that has to stay.
     let (bridge, _folder, _databases, ..) = connect_server("place", user, false);
     let run = |schema: &str, sql: &str| run_at(&bridge, engine, schema, sql);
+    let with_tables = if is_postgresql { "CASCADE" } else { "" };
     for schema in ["place_a", "place_b"] {
+        // Those of an earlier run.
+        run("", &format!("DROP SCHEMA IF EXISTS {schema} {with_tables}"));
         run("", &format!("CREATE SCHEMA {schema}"));
         run(schema, "CREATE TABLE here (name VARCHAR(20))");
         run(schema, &format!("INSERT INTO here VALUES ('{schema}')"));

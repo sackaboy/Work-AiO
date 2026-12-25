@@ -205,7 +205,8 @@ impl Bridge {
         line.push('\n');
         // When this fails the program has ended, and whoever waits is told so.
         let _ = lock(&self.input).write_all(line.as_bytes());
-        answer.recv().map_err(|_| closed())?
+        // Commands share a few threads, and one that waits here must not keep Stop from running.
+        tokio::task::block_in_place(|| answer.recv()).map_err(|_| closed())?
     }
 
     pub fn is_running(&self) -> bool {

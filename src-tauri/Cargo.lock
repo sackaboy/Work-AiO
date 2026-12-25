@@ -4984,6 +4984,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tauri-plugin-opener",
+ "tokio",
  "unicode-normalization",
  "url",
  "uuid",

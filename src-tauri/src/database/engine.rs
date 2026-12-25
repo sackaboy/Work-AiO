@@ -374,6 +374,8 @@ impl Engine {
             "SET" | "USE" | "RESET" => Kind::Session,
             // It only tells what would happen.
             "EXPLAIN" if !has("ANALYZE") => Kind::Read,
+            // Such as `FOR SHARE`: nothing changes, but the rows are to stay locked.
+            word if READS.contains(&word) && locks_rows(&words) => Kind::Write,
             // Such as `WITH … DELETE`, `EXPLAIN ANALYZE UPDATE` or `SELECT … INTO`.
             word if READS.contains(&word)
                 && !["INSERT", "UPDATE", "DELETE", "MERGE", "INTO"]
@@ -456,9 +458,12 @@ impl Engine {
                         && !(at > 1 && is_name(bytes[at - 2]));
                     let has_escapes = is_e || (is_mysql && quote != b'`');
                     let mut end = at + 1;
-                    while end < bytes.len() && bytes[end] != quote {
-                        let escaped = has_escapes && bytes[end] == b'\\';
-                        end += if escaped { 2 } else { 1 };
+                    // Twice the quote stands for itself, and the text goes on.
+                    while end < bytes.len()
+                        && (bytes[end] != quote || bytes.get(end + 1) == Some(&quote))
+                    {
+                        let is_pair = bytes[end] == quote || (has_escapes && bytes[end] == b'\\');
+                        end += if is_pair { 2 } else { 1 };
                     }
                     end + 1
                 }
@@ -569,6 +574,16 @@ fn words_of(code: &str) -> Vec<(usize, String)> {
         }
     }
     words
+}
+
+/// Whether rows that are read are to stay as they are, as with `FOR SHARE`.
+fn locks_rows(words: &[(usize, String)]) -> bool {
+    words.windows(2).any(|pair| {
+        matches!(
+            (pair[0].1.as_str(), pair[1].1.as_str()),
+            ("FOR", "SHARE" | "KEY") | ("LOCK", "IN")
+        )
+    })
 }
 
 /// Whether an `UPDATE` or a `DELETE` has no `WHERE` of its own. One in a subquery does
