@@ -1,34 +1,228 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
-use tauri::{Runtime, State, WebviewWindow};
-
-use super::cli::{Repo, require_cli};
-use crate::{
-    curl::send::Requests,
-    plugins::{CURL, Plugin},
+use tauri::{
+    Runtime, State, WebviewWindow,
+    ipc::{Channel, InvokeResponseBody},
 };
 
-#[tauri::command]
+use super::cli::{Repo, require_cli, start_terminal};
+use crate::{
+    curl::send::Requests,
+    plugins::{
+        CURL, Plugin, Plugins,
+        install::Preview,
+        run::{Done, Problem},
+    },
+    repository::Repository,
+    terminal::{Size, Terminals, program_command},
+};
+
+type Installed<'a> = State<'a, Arc<Plugins>>;
+
+/// For what can take long: other commands of the app share the threads that these start on.
+async fn aside<T: Send + 'static>(
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    work: impl FnOnce(&Repository, &Plugins) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let (repository, plugins) = (repository.inner().clone(), plugins.inner().clone());
+    tauri::async_runtime::spawn_blocking(move || work(&repository, &plugins))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn directory_of(
+    repository: &Repository,
+    space_id: i64,
+    project: Option<&str>,
+) -> Result<PathBuf, String> {
+    repository.space(space_id)?.directory(project)
+}
+
+#[tauri::command(async)]
 pub fn list_plugins<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
+    plugins: Installed<'_>,
 ) -> Result<Vec<Plugin>, String> {
     require_cli(&window)?;
-    repository.list_plugins()
+    plugins.list(&repository)
 }
 
 #[tauri::command]
 pub fn set_plugin_enabled<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
+    plugins: Installed<'_>,
     running: State<'_, Arc<Requests>>,
     id: String,
     enabled: bool,
 ) -> Result<(), String> {
     require_cli(&window)?;
     repository.set_plugin_enabled(&id, enabled)?;
-    if id == CURL && !enabled {
-        running.stop_all();
+    if !enabled {
+        plugins.stop(&id);
+        if id == CURL {
+            running.stop_all();
+        }
     }
     Ok(())
+}
+
+/// Downloads a plugin, for the user to see what it does before it is installed.
+#[tauri::command]
+pub async fn prepare_plugin<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    source: String,
+) -> Result<Preview, String> {
+    require_cli(&window)?;
+    aside(repository, plugins, move |repository, plugins| {
+        plugins.prepare(repository, &source)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn install_plugin<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    token: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    plugins.install(&repository, &token)
+}
+
+#[tauri::command(async)]
+pub fn remove_plugin<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    id: String,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    plugins.remove(&repository, &id)
+}
+
+/// Runs a command of a plugin in a terminal, in the folder of the project. `path` is the file
+/// that it is for.
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+pub fn open_plugin_command<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    terminals: State<'_, Arc<Terminals>>,
+    plugin: String,
+    command: String,
+    space_id: i64,
+    project: Option<String>,
+    path: Option<String>,
+    line: Option<usize>,
+    rows: u16,
+    cols: u16,
+    on_event: Channel<InvokeResponseBody>,
+) -> Result<u32, String> {
+    require_cli(&window)?;
+    let directory = directory_of(&repository, space_id, project.as_deref())?;
+    let arguments = plugins.command(
+        &repository,
+        &plugin,
+        &command,
+        &directory,
+        path.as_deref(),
+        line,
+    )?;
+    let command = program_command(&arguments, &directory);
+    start_terminal(&terminals, command, Size { rows, cols }, on_event)
+}
+
+#[tauri::command]
+pub async fn run_plugin_check<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+    check: String,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+) -> Result<Vec<Problem>, String> {
+    require_cli(&window)?;
+    aside(repository, plugins, move |repository, plugins| {
+        let directory = directory_of(repository, space_id, project.as_deref())?;
+        plugins.run_check(repository, &plugin, &check, &directory, &path)
+    })
+    .await
+}
+
+#[tauri::command(async)]
+pub fn read_plugin_icons<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+) -> Result<BTreeMap<String, String>, String> {
+    require_cli(&window)?;
+    plugins.icons(&repository, &plugin)
+}
+
+/// The address of a panel, for the frame that shows it.
+#[tauri::command]
+pub fn open_plugin_panel<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+    panel: String,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    plugins.open_panel(&repository, &plugin, &panel)
+}
+
+/// Runs a command for a panel, in the background.
+#[tauri::command]
+pub async fn run_plugin_task<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+    command: String,
+    space_id: i64,
+    project: Option<String>,
+    input: String,
+) -> Result<Done, String> {
+    require_cli(&window)?;
+    aside(repository, plugins, move |repository, plugins| {
+        let directory = directory_of(repository, space_id, project.as_deref())?;
+        plugins.run_task(repository, &plugin, &command, &directory, input)
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn get_plugin_data<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+    key: String,
+) -> Result<Option<String>, String> {
+    require_cli(&window)?;
+    plugins.data(&repository, &plugin, &key)
+}
+
+#[tauri::command]
+pub fn set_plugin_data<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+    key: String,
+    value: Option<String>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    plugins.set_data(&repository, &plugin, &key, value.as_deref())
 }

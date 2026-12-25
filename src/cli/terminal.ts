@@ -7,7 +7,8 @@ import { h } from "../dom";
 import { createActivity } from "./activity";
 import type { CliApi, Target, Tool } from "./api";
 import { createInputQueue, cursorKeys, newLineKey, pastedImage, typedText } from "./input";
-import { terminalTheme } from "./theme";
+import type { StartCommand } from "./plugins/installed";
+import { onLook, terminalColors } from "./plugins/look";
 
 const FONT = '"JetBrains Mono"';
 /** One text per bundled font file: Latin and Vietnamese letters are in separate files. */
@@ -54,6 +55,8 @@ export function createTerminalPane(
   onTitle: (title: string) => void,
   /** An earlier chat to go on with. */
   chat?: string,
+  /** Starts the command of a plugin instead of the tool. */
+  command?: StartCommand,
 ): TerminalPane {
   const element = h("div", { class: "terminal-pane", testid: "terminal" });
   const term = new Terminal({
@@ -63,8 +66,9 @@ export function createTerminalPane(
     fontSize: 13,
     lineHeight: 1.25,
     scrollback: 10_000,
-    theme: terminalTheme,
+    theme: terminalColors(),
   });
+  const stopLook = onLook(() => (term.options.theme = terminalColors()));
   const fit = new FitAddon();
   let id: number | null = null;
   let disposed = false;
@@ -87,9 +91,8 @@ export function createTerminalPane(
     let drawn = 0;
     ended = false;
     try {
-      const opened = await api.openTerminal(
-        target,
-        tool,
+      const start: StartCommand = command ?? ((size, events) => api.openTerminal(target, tool, size, events, chat));
+      const opened = await start(
         { rows: term.rows, cols: term.cols },
         {
           output: (bytes) => {
@@ -108,7 +111,6 @@ export function createTerminalPane(
             if (!disposed) notice(`Process ended with code ${code}. Press Enter to start again.`);
           },
         },
-        chat,
       );
       if (disposed) {
         // Closed while it was starting.
@@ -227,7 +229,7 @@ export function createTerminalPane(
     focus: () => term.focus(),
     async isBusy() {
       if (id === null) return false;
-      return tool !== "shell" || api.terminalBusy(id);
+      return command !== undefined || tool !== "shell" || api.terminalBusy(id);
     },
     state: () => (ended ? "ended" : activity.working() ? "working" : "idle"),
     async chat() {
@@ -239,6 +241,7 @@ export function createTerminalPane(
     },
     dispose() {
       disposed = true;
+      stopLook();
       observer.disconnect();
       window.clearTimeout(resizing);
       if (id !== null) void api.closeTerminal(id).catch(() => {});

@@ -13,6 +13,7 @@ use work_noti::{
     commands::{cli, curl, database, plugins},
     curl::send::Requests,
     database::Databases,
+    plugins::Plugins,
     repository::Repository,
     spaces::SpaceKind,
     terminal::Terminals,
@@ -45,6 +46,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         .manage(Arc::new(Requests::default()))
         .manage(spaces.clone())
         .manage(Arc::new(Databases::new(std::env::temp_dir())))
+        .manage(Arc::new(Plugins::new(&std::env::temp_dir())))
         .invoke_handler(tauri::generate_handler![
             cli::list_spaces,
             cli::add_space,
@@ -120,7 +122,17 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::save_curl_folder,
             curl::delete_curl_folder,
             plugins::list_plugins,
-            plugins::set_plugin_enabled
+            plugins::set_plugin_enabled,
+            plugins::prepare_plugin,
+            plugins::install_plugin,
+            plugins::remove_plugin,
+            plugins::open_plugin_command,
+            plugins::run_plugin_check,
+            plugins::read_plugin_icons,
+            plugins::open_plugin_panel,
+            plugins::run_plugin_task,
+            plugins::get_plugin_data,
+            plugins::set_plugin_data
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -295,6 +307,28 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         (
             "set_plugin_enabled",
             json!({ "id": "curl", "enabled": false }),
+        ),
+        ("prepare_plugin", json!({ "source": "github.com/a/b" })),
+        ("install_plugin", json!({ "token": "a" })),
+        ("remove_plugin", json!({ "id": "a" })),
+        (
+            "open_plugin_command",
+            json!({ "plugin": "a", "spaceId": 1, "command": "a", "rows": 24, "cols": 80, "onEvent": "__CHANNEL__:1" }),
+        ),
+        (
+            "run_plugin_check",
+            json!({ "plugin": "a", "spaceId": 1, "check": "a", "path": "a" }),
+        ),
+        ("read_plugin_icons", json!({ "plugin": "a" })),
+        ("open_plugin_panel", json!({ "plugin": "a", "panel": "a" })),
+        (
+            "run_plugin_task",
+            json!({ "plugin": "a", "spaceId": 1, "command": "a", "input": "" }),
+        ),
+        ("get_plugin_data", json!({ "plugin": "a", "key": "a" })),
+        (
+            "set_plugin_data",
+            json!({ "plugin": "a", "key": "a", "value": "a" }),
         ),
     ];
 

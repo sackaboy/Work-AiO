@@ -2,6 +2,7 @@ import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
 import type { CliApi, Entry, Folder, Target } from "./api";
 import type { SidePanel } from "./panel";
+import { fileIcon, onLook } from "./plugins/look";
 
 const FOLLOW_KEY = "carson-cli.follow";
 const REFRESH_MS = 3000;
@@ -109,7 +110,8 @@ export function createFilesPanel(
         },
       },
       h("span", { class: "file-arrow", text: entry.folder ? (isOpen ? "▾" : "▸") : "" }),
-      h("span", { class: `file-icon ${entry.folder ? "folder" : "file"}`, "aria-hidden": "true" }),
+      (!entry.folder && fileIcon(entry.path)) ||
+        h("span", { class: `file-icon ${entry.folder ? "folder" : "file"}`, "aria-hidden": "true" }),
       h("span", { class: "file-name", text: entry.name }),
     );
   }
@@ -190,6 +192,7 @@ export function createFilesPanel(
   window.setInterval(() => {
     if (!document.hidden) void load();
   }, REFRESH_MS);
+  onLook(render);
   render();
 
   return {

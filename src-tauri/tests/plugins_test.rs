@@ -12,7 +12,7 @@ use tauri::{
 use work_noti::{
     commands::{curl, plugins},
     curl::send::Requests,
-    plugins::CURL,
+    plugins::{CURL, Plugins},
     repository::Repository,
 };
 
@@ -76,6 +76,7 @@ fn curl_does_nothing_while_it_is_off_but_keeps_its_requests() {
     let app = mock_builder()
         .manage(Arc::new(Requests::default()))
         .manage(Arc::new(Repository::in_memory().unwrap()))
+        .manage(Arc::new(Plugins::new(&std::env::temp_dir())))
         .invoke_handler(tauri::generate_handler![
             plugins::list_plugins,
             plugins::set_plugin_enabled,

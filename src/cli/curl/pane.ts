@@ -1,7 +1,6 @@
 import { LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { Compartment, EditorState, type Extension } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 
@@ -14,6 +13,7 @@ import { newSession } from "../database/api";
 import { look } from "../editor";
 import { findInFile } from "../searchPanel";
 import type { TerminalPane } from "../terminal";
+import { codeColors } from "../theme";
 import type { Answer, CodeSource, CurlApi, CurlField, CurlRequest, PreparedRequest } from "./api";
 import { formatJson } from "./json";
 
@@ -197,7 +197,7 @@ export function createCurlPane(
           findInFile(),
           basicSetup,
           look,
-          oneDark,
+          codeColors,
           EditorView.lineWrapping,
           EditorView.contentAttributes.of({ "aria-label": label }),
           json.of([]),

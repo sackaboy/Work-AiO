@@ -551,7 +551,7 @@ fn succeeds(command: &mut Command) -> bool {
     output_of(command).is_ok_and(|output| output.status.success())
 }
 
-fn text(command: &mut Command) -> Result<String, String> {
+pub(crate) fn text(command: &mut Command) -> Result<String, String> {
     let output = output_of(command)?;
     let text = String::from_utf8_lossy(&output.stdout).into_owned();
     finish(output).map(|()| text)
@@ -630,13 +630,18 @@ fn output_with(
 }
 
 /// Collects what a program prints.
-struct Reader {
+pub(crate) struct Reader {
     bytes: Arc<Mutex<Vec<u8>>>,
     ended: Receiver<()>,
 }
 
 impl Reader {
-    fn start(mut stream: impl Read + Send + 'static) -> Self {
+    pub(crate) fn start(stream: impl Read + Send + 'static) -> Self {
+        Self::limited(stream, usize::MAX)
+    }
+
+    /// Keeps only the start of what is printed, but reads all of it.
+    pub(crate) fn limited(mut stream: impl Read + Send + 'static, limit: usize) -> Self {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let (end, ended) = channel();
         let target = bytes.clone();
@@ -644,7 +649,8 @@ impl Reader {
             let mut buffer = [0; 16 * 1024];
             while let Ok(count @ 1..) = stream.read(&mut buffer) {
                 let mut target = target.lock().unwrap_or_else(PoisonError::into_inner);
-                target.extend_from_slice(&buffer[..count]);
+                let room = limit.saturating_sub(target.len());
+                target.extend_from_slice(&buffer[..count.min(room)]);
             }
             let _ = end.send(());
         });
@@ -653,7 +659,7 @@ impl Reader {
 
     /// Call once the program has ended. Something that a git hook left running
     /// may still hold the pipe, so this does not wait for its end for long.
-    fn finish(self) -> Vec<u8> {
+    pub(crate) fn finish(self) -> Vec<u8> {
         let _ = self.ended.recv_timeout(Duration::from_secs(1));
         std::mem::take(&mut *self.bytes.lock().unwrap_or_else(PoisonError::into_inner))
     }

@@ -1,8 +1,12 @@
 import { h } from "../dom";
 import type { Target, Tool } from "./api";
+import { fileIcon } from "./plugins/look";
 
-/** What a tab holds: a program, a file in the editor, the list of past chats, something of a database, or an HTTP request. */
-export type TabKind = Tool | "file" | "history" | "table" | "console" | "curl";
+/**
+ * What a tab holds: a program, a file in the editor, the list of past chats, something of a
+ * database, an HTTP request, or a command of a plugin.
+ */
+export type TabKind = Tool | "file" | "history" | "table" | "console" | "curl" | "task";
 
 export const TOOLS: Record<TabKind, { label: string; icon: string; color: string }> = {
   shell: { label: "Terminal", icon: "❯", color: "#8be36b" },
@@ -16,12 +20,15 @@ export const TOOLS: Record<TabKind, { label: string; icon: string; color: string
   table: { label: "Table", icon: "▦", color: "#8fc7d4" },
   console: { label: "Console", icon: "⌗", color: "#e0c58a" },
   curl: { label: "CarsonCurl", icon: "⇄", color: "#ff9f6b" },
+  task: { label: "Command", icon: "▶", color: "#8be36b" },
 };
 
 export interface TabView {
   id: number;
   tool: TabKind;
   title: string | null;
+  /** The file in the editor. */
+  path?: string | null;
   /** Set when it is pinned and shown in every project: the one it goes back to. */
   home?: Target;
 }
@@ -86,7 +93,7 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
               title,
               on: { click: () => props.select(tab.id) },
             },
-            toolIcon(tab.tool),
+            (tab.path && fileIcon(tab.path)) || toolIcon(tab.tool),
             h("span", { class: "tab-title", text: title }),
             tab.home ? h("span", { class: "tab-pin", testid: "tab-pin", title: "Pinned in all projects", text: "📌" }) : null,
           ),

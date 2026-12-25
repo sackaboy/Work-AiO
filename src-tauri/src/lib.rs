@@ -51,6 +51,7 @@ use crate::{
     models::EventKind,
     notes::index::Index,
     notify::{ClickAction, Notifier, TauriNotifier, click_action},
+    plugins::{Plugins, page},
     repository::Repository,
     scheduler::Scheduler,
     sync::SyncEngine,
@@ -71,9 +72,25 @@ pub fn run() {
         ))
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("own-pages")
-                .on_navigation(|_, url| is_own_page(url))
+                .on_navigation(|webview, url| {
+                    // Also the frames in a page come by here. Only Carson CLI has some.
+                    let is_plugin = url.scheme() == page::SCHEME && webview.label() == CLI_WINDOW;
+                    is_plugin || is_own_page(url)
+                })
                 .build(),
         )
+        .register_uri_scheme_protocol(page::SCHEME, |context, request| {
+            let app = context.app_handle();
+            let ready = app
+                .try_state::<Arc<Repository>>()
+                .zip(app.try_state::<Arc<Plugins>>());
+            match ready {
+                Some((repository, plugins)) if context.webview_label() == CLI_WINDOW => {
+                    plugins.page(&repository, request.uri().path())
+                }
+                _ => page::missing(),
+            }
+        })
         // Closing the window keeps syncing from the menu bar; Quit really exits.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -218,7 +235,17 @@ pub fn run() {
             commands::curl::save_curl_folder,
             commands::curl::delete_curl_folder,
             commands::plugins::list_plugins,
-            commands::plugins::set_plugin_enabled
+            commands::plugins::set_plugin_enabled,
+            commands::plugins::prepare_plugin,
+            commands::plugins::install_plugin,
+            commands::plugins::remove_plugin,
+            commands::plugins::open_plugin_command,
+            commands::plugins::run_plugin_check,
+            commands::plugins::read_plugin_icons,
+            commands::plugins::open_plugin_panel,
+            commands::plugins::run_plugin_task,
+            commands::plugins::get_plugin_data,
+            commands::plugins::set_plugin_data
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Work-AiO")
@@ -231,6 +258,7 @@ pub fn run() {
             RunEvent::Exit => {
                 app.state::<Arc<Terminals>>().close_all();
                 app.state::<Arc<Requests>>().stop_all();
+                app.state::<Arc<Plugins>>().stop_all();
                 stop_background_sync(app);
             }
             _ => {}
@@ -284,6 +312,7 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
     ));
 
     app.manage(repository);
+    app.manage(Arc::new(Plugins::new(&data_dir)));
     app.manage(Arc::new(Databases::new(data_dir)));
     app.manage(notifier);
     app.manage(engine);
@@ -405,6 +434,7 @@ pub(crate) fn show_cli_window(app: &AppHandle) -> tauri::Result<()> {
         .hidden_title(true)
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 420.0)
+        .initialization_script_for_all_frames(page::FRAME_SCRIPT)
         // A reload forgets the terminals on screen; do not leave them running unseen.
         .on_page_load(|window, page| {
             if page.event() == PageLoadEvent::Started {

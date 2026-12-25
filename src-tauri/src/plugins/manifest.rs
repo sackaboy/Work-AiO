@@ -1,0 +1,406 @@
+//! `plugin.json`: what a plugin adds to the app. It is checked as a whole before anything of it
+//! is used, so the rest of the app can rely on it.
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::{Component, Path},
+    sync::LazyLock,
+};
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::files;
+
+/// The newest version of `plugin.json` that this app knows.
+pub const API: u64 = 1;
+
+const MAX_TEXT: usize = 200;
+const MAX_ITEMS: usize = 200;
+const MAX_ICON: u64 = 64 * 1024;
+
+const UI_COLORS: [&str; 8] = [
+    "bg", "panel", "raised", "border", "text", "muted", "accent", "danger",
+];
+const EDITOR_COLORS: [&str; 10] = [
+    "keyword", "name", "function", "constant", "text", "type", "operator", "comment", "string",
+    "invalid",
+];
+const TERMINAL_COLORS: [&str; 21] = [
+    "background",
+    "foreground",
+    "cursor",
+    "cursorAccent",
+    "selectionBackground",
+    "black",
+    "red",
+    "green",
+    "yellow",
+    "blue",
+    "magenta",
+    "cyan",
+    "white",
+    "brightBlack",
+    "brightRed",
+    "brightGreen",
+    "brightYellow",
+    "brightBlue",
+    "brightMagenta",
+    "brightCyan",
+    "brightWhite",
+];
+
+static COLOR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$").expect("a valid pattern")
+});
+static ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("^[a-z0-9][a-z0-9-]{0,49}$").expect("a valid pattern"));
+/// A file name, or `*` and how it ends.
+static FILES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\*?[\w.+-]+$").expect("a valid pattern"));
+/// Also what the address of a page may be made of.
+static PATH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$").expect("a valid pattern"));
+pub(super) static VARIABLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\$\{(\w*)\}").expect("a valid pattern"));
+
+type Colors = BTreeMap<String, String>;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub api: u64,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub themes: Vec<Theme>,
+    /// An SVG file of the plugin for each file name, or for each ending such as `*.go`.
+    #[serde(default)]
+    pub icons: BTreeMap<String, String>,
+    #[serde(default)]
+    pub commands: Vec<Command>,
+    #[serde(default)]
+    pub menus: Vec<Menu>,
+    #[serde(default)]
+    pub checks: Vec<Check>,
+    #[serde(default)]
+    pub panels: Vec<Panel>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Theme {
+    pub name: String,
+    #[serde(default)]
+    pub ui: Colors,
+    #[serde(default)]
+    pub editor: Colors,
+    #[serde(default)]
+    pub terminal: Colors,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Run,
+    Debug,
+    Task,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Command {
+    pub id: String,
+    pub title: String,
+    pub kind: Kind,
+    /// The program and its arguments. No shell reads them.
+    pub run: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Project,
+    File,
+    Code,
+    Tab,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Menu {
+    #[serde(rename = "in")]
+    pub place: Place,
+    pub command: String,
+    /// All files when it is empty.
+    #[serde(default)]
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    pub id: String,
+    pub title: String,
+    pub run: Vec<String>,
+    pub files: Vec<String>,
+    /// Finds a problem in a line of what the program prints, with the groups `line` and
+    /// `message`, and if there are any `file`, `column` and `severity`.
+    pub pattern: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    pub id: String,
+    pub title: String,
+    /// An HTML file of the plugin.
+    pub page: String,
+}
+
+impl Manifest {
+    /// Reads and checks the one in the folder of a plugin.
+    pub fn read(folder: &Path) -> Result<Self, String> {
+        let place = folder.join("plugin.json");
+        if !place.is_file() {
+            return Err("there is no plugin.json at the top of this repository".to_owned());
+        }
+        parse(&files::read(&place)?, folder).map_err(|error| format!("plugin.json: {error}"))
+    }
+
+    /// What the plugin can start, with its title: this is shown before it is installed.
+    pub fn programs(&self) -> Vec<(&str, &[String])> {
+        let commands = self.commands.iter().map(|item| (&item.title, &item.run));
+        let checks = self.checks.iter().map(|item| (&item.title, &item.run));
+        commands
+            .chain(checks)
+            .map(|(title, run)| (title.as_str(), run.as_slice()))
+            .collect()
+    }
+
+    fn check(&self, folder: &Path) -> Result<(), String> {
+        check_text("name", &self.name)?;
+        if !self.description.is_empty() {
+            check_text("description", &self.description)?;
+        }
+        let counts = [
+            self.themes.len(),
+            self.commands.len(),
+            self.menus.len(),
+            self.checks.len(),
+            self.panels.len(),
+        ];
+        if counts.iter().any(|count| *count > MAX_ITEMS) {
+            return Err(format!("no list can have more than {MAX_ITEMS} items"));
+        }
+        check_unique("theme", self.themes.iter().map(|theme| &theme.name))?;
+        for theme in &self.themes {
+            check_text("name of a theme", &theme.name)?;
+            check_colors("ui", &theme.ui, &UI_COLORS)?;
+            check_colors("editor", &theme.editor, &EDITOR_COLORS)?;
+            check_colors("terminal", &theme.terminal, &TERMINAL_COLORS)?;
+        }
+        for (name, file) in &self.icons {
+            check_files(std::slice::from_ref(name))?;
+            check_file(folder, file, ".svg")?;
+            let icon = folder.join(file).metadata();
+            if icon.is_ok_and(|icon| icon.len() > MAX_ICON) {
+                return Err(format!("{file} is too large for an icon"));
+            }
+        }
+        self.check_commands()?;
+        self.check_checks()?;
+        let panels = self.panels.iter().map(|item| (&item.id, &item.title));
+        check_ids("panel", panels)?;
+        for panel in &self.panels {
+            check_file(folder, &panel.page, ".html")?;
+        }
+        Ok(())
+    }
+
+    fn check_commands(&self) -> Result<(), String> {
+        let commands = self.commands.iter().map(|item| (&item.id, &item.title));
+        check_ids("command", commands)?;
+        for command in &self.commands {
+            check_run(&command.run)?;
+        }
+        for menu in &self.menus {
+            let id = &menu.command;
+            let command = self
+                .commands
+                .iter()
+                .find(|command| command.id == *id)
+                .ok_or_else(|| format!("a menu names the command {id}, which is not there"))?;
+            let lacks_file = menu.place == Place::Project && uses(&command.run, "file");
+            let lacks_line = menu.place != Place::Code && uses(&command.run, "line");
+            if lacks_file || lacks_line {
+                return Err(format!(
+                    "the command {id} needs a file or a line, which its menu does not have"
+                ));
+            }
+            check_files(&menu.files)?;
+        }
+        Ok(())
+    }
+
+    fn check_checks(&self) -> Result<(), String> {
+        let checks = self.checks.iter().map(|item| (&item.id, &item.title));
+        check_ids("check", checks)?;
+        for check in &self.checks {
+            let id = &check.id;
+            check_run(&check.run)?;
+            if uses(&check.run, "line") {
+                return Err(format!("the check {id} cannot use ${{line}}"));
+            }
+            if check.files.is_empty() {
+                return Err(format!("the check {id} names no files"));
+            }
+            check_files(&check.files)?;
+            let pattern = Regex::new(&check.pattern)
+                .map_err(|error| format!("the pattern of the check {id}: {error}"))?;
+            for group in ["line", "message"] {
+                if !pattern.capture_names().flatten().any(|name| name == group) {
+                    return Err(format!(
+                        "the pattern of the check {id} has no group (?<{group}>…)"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn parse(bytes: &[u8], folder: &Path) -> Result<Manifest, String> {
+    let value: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+    // Looked at first: a newer one can have fields that are not known here.
+    match value.get("api").and_then(serde_json::Value::as_u64) {
+        Some(1..=API) => {}
+        Some(newer) if newer > API => {
+            return Err(format!(
+                "it needs a newer version of Work-AiO (api {newer}, this one knows {API})"
+            ));
+        }
+        _ => return Err(format!("\"api\" must be {API}")),
+    }
+    let manifest: Manifest = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    manifest.check(folder)?;
+    Ok(manifest)
+}
+
+fn uses(run: &[String], name: &str) -> bool {
+    run.iter()
+        .any(|part| VARIABLE.captures_iter(part).any(|found| &found[1] == name))
+}
+
+fn check_text(what: &str, text: &str) -> Result<(), String> {
+    if text.trim().is_empty() || text.chars().count() > MAX_TEXT {
+        return Err(format!("the {what} must have 1 to {MAX_TEXT} characters"));
+    }
+    if text.chars().any(is_hidden) {
+        return Err(format!("the {what} has characters that cannot be shown"));
+    }
+    Ok(())
+}
+
+/// Characters that are not seen, or that change the order of others: what the user
+/// is asked to agree to must be what is there.
+fn is_hidden(character: char) -> bool {
+    character.is_control()
+        || matches!(character,
+            '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{180e}' | '\u{3164}'
+            | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e0fff}')
+}
+
+fn check_ids<'a>(
+    what: &str,
+    items: impl Iterator<Item = (&'a String, &'a String)> + Clone,
+) -> Result<(), String> {
+    for (id, title) in items.clone() {
+        if !ID.is_match(id) {
+            return Err(format!(
+                "the {what} id \"{}\" can only have a-z, 0-9 and -",
+                id.escape_debug()
+            ));
+        }
+        check_text(&format!("title of a {what}"), title)?;
+    }
+    check_unique(what, items.map(|(id, _)| id))
+}
+
+fn check_unique<'a>(what: &str, names: impl Iterator<Item = &'a String>) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return Err(format!("there are two {what}s \"{}\"", name.escape_debug()));
+        }
+    }
+    Ok(())
+}
+
+fn check_colors(group: &str, colors: &Colors, known: &[&str]) -> Result<(), String> {
+    for (name, color) in colors {
+        if !known.contains(&name.as_str()) {
+            return Err(format!(
+                "{group} has no color \"{}\"; it has {}",
+                name.escape_debug(),
+                known.join(", ")
+            ));
+        }
+        if !COLOR.is_match(color) {
+            return Err(format!("the color {group}.{name} must be like #1c1e24"));
+        }
+    }
+    Ok(())
+}
+
+fn check_files(files: &[String]) -> Result<(), String> {
+    match files.iter().find(|name| !FILES.is_match(name)) {
+        Some(name) => Err(format!(
+            "\"{}\" must be a file name or an ending such as *.go",
+            name.escape_debug()
+        )),
+        None => Ok(()),
+    }
+}
+
+fn check_run(run: &[String]) -> Result<(), String> {
+    let Some(program) = run.first() else {
+        return Err("a command without a program".to_owned());
+    };
+    check_text("program of a command", program)?;
+    for part in run {
+        if part.chars().any(is_hidden) {
+            return Err("a command has characters that cannot be shown".to_owned());
+        }
+        for found in VARIABLE.captures_iter(part) {
+            if !["project", "file", "line", "plugin"].contains(&&found[1]) {
+                return Err(format!("{} is not known", &found[0]));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Only names that need no change in an address, and that do not lead out of the plugin.
+pub(super) fn is_inside(path: &str) -> bool {
+    PATH.is_match(path)
+        && Path::new(path)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+}
+
+fn check_file(folder: &Path, path: &str, ending: &str) -> Result<(), String> {
+    let shown = path.escape_debug();
+    if !is_inside(path) || !path.ends_with(ending) {
+        return Err(format!(
+            "\"{shown}\" must be the path of a {ending} file in the plugin"
+        ));
+    }
+    if !folder.join(path).is_file() {
+        return Err(format!("the file {shown} is not there"));
+    }
+    Ok(())
+}

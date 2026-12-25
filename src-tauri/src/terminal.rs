@@ -236,6 +236,22 @@ pub fn shell_command(script: &str, directory: &Path) -> CommandBuilder {
     terminal_command(command, directory)
 }
 
+/// Runs a program with these arguments, with the same profile as a terminal. The shell gets them
+/// apart from its script, so nothing in them means anything to it.
+pub fn program_command(arguments: &[String], directory: &Path) -> CommandBuilder {
+    let shell = CommandBuilder::new_default_prog().get_shell();
+    let mut command = CommandBuilder::new(&shell);
+    command.args(["-l", "-i", "-c"]);
+    if shell.ends_with("/fish") {
+        command.arg("exec $argv");
+    } else {
+        // The first one after the script is the name of the shell itself.
+        command.args([r#"exec "$@""#, "work-aio"]);
+    }
+    command.args(arguments);
+    terminal_command(command, directory)
+}
+
 fn terminal_command(mut command: CommandBuilder, directory: &Path) -> CommandBuilder {
     command.cwd(directory);
     command.env("TERM", "xterm-256color");

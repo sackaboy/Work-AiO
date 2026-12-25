@@ -104,7 +104,8 @@ sidebar of the Jira and wiki window.
 - **DB** (right) – databases, see [below](#databases).
 - **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).
 
-The buttons at the top right switch between these five; the active one hides the side.
+The buttons at the top right switch between these five, and those that [plugins](#plugins) add; the
+active one hides the side. `⚙` next to them opens the settings of Carson CLI.
 
 **Account** in Git chooses who signs in to the server. *Automatic* takes `glab` for
 GitLab, also self-hosted, and GitHub Desktop for GitHub. Carson CLI stores no token of
@@ -153,7 +154,7 @@ the wiki, cannot.
 
 ### CarsonCurl
 
-Open a `.java` or `.kt` file with HTTP annotations, and each of them has a `▶`. It opens the request in a
+CarsonCurl is a [plugin](#plugins) that comes with the app and is on. Open a `.java` or `.kt` file with HTTP annotations, and each of them has a `▶`. It opens the request in a
 CarsonCurl tab; nothing is sent before you press *Send* (`Cmd+Enter`).
 
 - **Controllers** of Spring (`@GetMapping`, `@RequestMapping`…) and Quarkus (`@GET`, `@Path`…) are called at
@@ -269,6 +270,27 @@ Passwords are kept in the app's own database, which only your account can read; 
 
 The tests against real servers are left out by default; `src-tauri/tests/database_test.rs`
 says how to run them.
+
+### Plugins
+
+`⚙` at the top right lists the plugins of Carson CLI and turns them on and off. What a plugin adds is gone while
+it is off: *Curl*, the one that comes with the app, then has no list, no `▶` and no tabs, and keeps your requests.
+
+Others are installed from GitHub: enter `github.com/owner/repo`, or `github.com/owner/repo@v1.2.0` for a certain
+version. A plugin can add themes, file icons, commands to run or debug code, checks that mark problems in it, and
+panels. Before it is installed you see its version and every program that it can start. These programs can do
+whatever you can, so install only what you trust; the app starts nothing else of a plugin, and nothing while it
+is installed. The page of a panel has no access to the app and can neither load nor send anything over the network, but
+it can start the commands of its plugin, and it can make this Mac connect to a server whose name it chooses.
+
+*Update…* shows a new version in the same way. The app remembers the commit of each version, and refuses one that
+its author changed later. *Remove…* also deletes what the panels of the plugin saved.
+
+Commands are in the menus of projects, files, tabs and selected code, and run in a tab. Debuggers run there too;
+there are no breakpoints in the editor. *Check file* in the menu of a tab marks the problems that a plugin finds.
+To check files whenever they are saved, turn that on in `⚙` for each project: a check can run code of the project.
+
+[docs/plugins.md](docs/plugins.md) tells how to write a plugin.
 
 ## Carson Notes
 

@@ -942,7 +942,9 @@ input {
 /* ---------- settings ---------- */
 
 .dialog:has(.plugins) {
-  width: min(560px, calc(100vw - 32px));
+  width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
 }
 
 .plugins h3 {
@@ -976,6 +978,82 @@ input {
   margin-top: 8px;
   color: var(--danger);
   overflow-wrap: anywhere;
+}
+
+.plugin-actions,
+.plugin-source {
+  display: flex;
+  gap: 8px;
+}
+
+.plugin-actions {
+  margin-top: 8px;
+}
+
+.plugin-source {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.plugin-source input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.plugin-origin {
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 10px 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-offer p {
+  margin: 0;
+}
+
+.plugin-programs li {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 0;
+}
+
+.plugin-programs code {
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.plugin-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 10px;
+}
+
+.plugin-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+}
+
+.file-picture {
+  flex: none;
+  width: 16px;
+  height: 16px;
 }
 
 /* ---------- resizing ---------- */

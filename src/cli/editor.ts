@@ -1,7 +1,7 @@
 import { type LanguageSupport, LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
+import { setDiagnostics } from "@codemirror/lint";
 import { Compartment, EditorState, type Extension, type Text, Transaction } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 
@@ -11,8 +11,10 @@ import type { CliApi, Target } from "./api";
 import { isWithin } from "./files";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
+import type { Problem } from "./plugins/api";
 import { findInFile } from "./searchPanel";
 import type { TerminalPane } from "./terminal";
+import { codeColors } from "./theme";
 
 export interface FilePane extends TerminalPane {
   /** Shows what others wrote to the file, unless there are unsaved edits. */
@@ -27,12 +29,16 @@ export interface FilePane extends TerminalPane {
   text(): string | null;
   /** A plugin was turned on or off. */
   refreshPlugins(): void;
+  /** Marks what checks found in the file as it is on disk, in place of what they found before. */
+  showProblems(problems: Problem[]): void;
 }
 
 /** A right click on selected code. */
 export interface CodeMenu {
   /** What is selected now: `src/App.ts:3-7`, or `src/App.ts:3` for a single line. */
   reference(): string;
+  /** The first line that is selected. */
+  line: number;
   anchor: HTMLElement;
   point: { x: number; y: number };
   /** What the system menu would offer for the selection. */
@@ -170,6 +176,8 @@ export function createFilePane(
   let saved: Text | null = null;
   let error: string | null = null;
   let saving = false;
+  /** What the last check came to, until the file is edited. */
+  let checked = "";
   let disposed = false;
   let key = draftKey(target, path);
   let draftTimer = 0;
@@ -180,7 +188,7 @@ export function createFilePane(
   function update(): void {
     const dirty = isDirty();
     onTitle(dirty ? `${name} ●` : name);
-    status.textContent = error ?? (saving ? "Saving…" : dirty ? "Unsaved" : "");
+    status.textContent = error ?? (saving ? "Saving…" : dirty ? "Unsaved" : checked);
     status.classList.toggle("error", error !== null);
     saveButton.disabled = !dirty || saving;
   }
@@ -228,6 +236,7 @@ export function createFilePane(
     });
     const shown = onCodeMenu({
       reference: () => selectedLines(editor.state, path),
+      line: editor.state.doc.lineAt(from).number,
       anchor: editor.contentDOM,
       point: { x: event.clientX, y: event.clientY },
       edit: [
@@ -265,10 +274,11 @@ export function createFilePane(
         EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
         look,
-        oneDark,
+        codeColors,
         language.of(support ?? []),
         EditorView.updateListener.of((change) => {
           if (!change.docChanged) return;
+          checked = "";
           update();
           window.clearTimeout(draftTimer);
           draftTimer = window.setTimeout(keepDraft, DRAFT_MS);
@@ -365,6 +375,22 @@ export function createFilePane(
       reveal();
     },
     text: () => view?.state.sliceDoc() ?? null,
+    showProblems(problems) {
+      // The lines would not be right any more.
+      if (!view || isDirty()) return;
+      const { doc } = view.state;
+      const diagnostics = problems.map(({ line: number, column, severity, message }) => {
+        const line = doc.line(Math.max(1, Math.min(doc.lines, number)));
+        const from = Math.min(line.to, line.from + (column || 1) - 1);
+        // Without a column the whole line is meant, else the word that is there.
+        const word = column ? view!.state.wordAt(from) : null;
+        return { from, to: Math.max(from, word?.to ?? line.to), severity, message };
+      });
+      view.dispatch(setDiagnostics(view.state, diagnostics));
+      const count = problems.length;
+      checked = count ? `${count} problem${count > 1 ? "s" : ""}` : "No problems";
+      update();
+    },
     refreshPlugins: () => view?.dispatch({ effects: plugins.reconfigure(extras(() => path)) }),
     async refresh() {
       if (!isDirty()) await load();

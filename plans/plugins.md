@@ -50,7 +50,7 @@ Bản này chỉ làm **lõi**. Plugin duy nhất đi kèm là **Curl**. Plugin 
 | `checks` | Lệnh kiểm tra code và mẫu để đọc lỗi | Gạch chân lỗi trong editor |
 | `panels` | Panel mới bên phải, như Curl | Trang riêng trong khung cách ly (chặng 4) |
 
-- Lệnh là danh sách tham số, ví dụ `["go", "run", "${file}"]`, không ghép thành chuỗi shell. Biến: `${project}`, `${file}`, `${line}`.
+- Lệnh là danh sách tham số, ví dụ `["go", "run", "${file}"]`, không ghép thành chuỗi shell. Biến: `${project}`, `${file}`, `${line}`, và `${plugin}` để gọi script nằm trong plugin.
 - **Manual run**: chọn từ menu. **Auto run**: `checks` chạy khi lưu file, nhưng mặc định tắt; bật theo từng project, vì lệnh build có thể chạy code của project.
 - **Debug** ở bản này mở trình debug dòng lệnh (`dlv`, `jdb`) trong terminal. Breakpoint bấm ngay trong editor cần giao thức DAP, là một tính năng lớn riêng, xem mục 5.
 
@@ -62,15 +62,16 @@ Bản này chỉ làm **lõi**. Plugin duy nhất đi kèm là **Curl**. Plugin 
 ## 3. Các file thay đổi
 
 **Rust**
-- `src-tauri/migrations/014_plugins.sql` (mới), `src/repository.rs`: bảng plugin (id, bật/tắt). Phiên bản, commit, theme, icon và auto run thêm bằng migration riêng ở chặng 2 và 3.
-- `src-tauri/src/plugins/` (mới): `mod.rs` (danh sách, plugin đi kèm, bật/tắt), `manifest.rs` (đọc và kiểm tra `plugin.json`), `install.rs` (địa chỉ, tag, tải, cập nhật, gỡ), `run.rs` (điền biến, chạy lệnh và `checks`, đọc lỗi).
+- `src-tauri/migrations/014_plugins.sql` (mới), `src/repository.rs`: bảng plugin (id, bật/tắt).
+- `src-tauri/migrations/015_installed_plugins.sql` (mới): phiên bản, commit của từng tag, dữ liệu của panel. Theme, icon và project bật auto run nằm trong `localStorage` như các tùy chọn khác của Carson CLI.
+- `src-tauri/src/plugins/` (mới): `mod.rs` (danh sách, plugin đi kèm, bật/tắt), `manifest.rs` (đọc và kiểm tra `plugin.json`), `install.rs` (địa chỉ, tag, tải, cập nhật, gỡ), `run.rs` (điền biến, chạy lệnh và `checks`, đọc lỗi), `page.rs` (trang của panel).
 - `src-tauri/src/commands/plugins.rs` (mới), `commands/mod.rs`, `lib.rs`: lệnh cho giao diện.
 - `src-tauri/src/commands/curl.rs`: từ chối khi Curl tắt, sau bước kiểm tra cửa sổ.
 - `src-tauri/src/terminal.rs`: mở terminal với một lệnh của plugin.
 - `src-tauri/tests/plugins_test.rs` (mới), `tests/cli_window_test.rs`: test.
 
 **Frontend**
-- `src/cli/plugins/` (mới): `api.ts`, `registry.ts` (panel, menu, nút trong editor của plugin đang bật), `settings.ts` (hộp thoại Settings), `theme.ts` (áp màu và icon), `checks.ts` (lỗi trong editor).
+- `src/cli/plugins/` (mới): `api.ts`, `registry.ts` (panel, menu, nút trong editor của plugin đang bật), `settings.ts` (hộp thoại Settings), `look.ts` (áp màu và icon), `installed.ts` (menu, lệnh, `checks`), `panel.ts` (khung cách ly).
 - `src/cli/curl/plugin.ts` (mới): chuyển phần Curl trong `app.ts` sang đây, giữ nguyên hành vi.
 - `src/cli/app.ts`, `api.ts`, `tabs.ts`, `files.ts`: lấy panel, menu, icon từ registry; nút `⚙`; tab chạy lệnh plugin không bị tính là agent.
 - `src/cli/editor.ts`, `terminal.ts`, `theme.ts`, `curl/pane.ts`, `database/consoleTab.ts`: màu lấy từ một chỗ; bật/tắt ▶ và lỗi code không phải mở lại file.
@@ -89,22 +90,26 @@ Bản này chỉ làm **lõi**. Plugin duy nhất đi kèm là **Curl**. Plugin 
   - [x] Bảng plugin, danh sách, bật/tắt
   - [x] Nút `⚙` và mục Plugins
   - [x] Chuyển Curl thành plugin; toàn bộ test Curl cũ vẫn qua mà không sửa
-- [ ] **Chặng 2: manifest và cài từ GitHub**
-  - [ ] Đọc, kiểm tra `plugin.json` và phiên bản API
-  - [ ] Cài, cập nhật, gỡ; test bằng repo git tạm trên máy
-  - [ ] Màn hình xác nhận nguồn, phiên bản và lệnh
-  - [ ] Thử với một repo GitHub thật
-- [ ] **Chặng 3: các điểm mở rộng**
-  - [ ] Theme và icon
-  - [ ] Lệnh và menu
-  - [ ] `checks`: đọc lỗi, gạch chân, auto run theo project
-  - [ ] Thử bằng plugin mẫu trong thư mục test (không phát hành)
-- [ ] **Chặng 4: panel của plugin**
-  - [ ] Thử trước: khung cách ly không gọi được lệnh Tauri. Không chặn được thì dừng và báo lại
-  - [ ] Panel, lưu dữ liệu riêng của plugin, gọi lệnh đã khai báo
-- [ ] **Hoàn tất**
-  - [ ] Đổi phiên bản, `README.md`, `docs/plugins.md`
-  - [ ] `npm run verify`, dùng thử trên app đã build
+- [x] **Chặng 2: manifest và cài từ GitHub**
+  - [x] Đọc, kiểm tra `plugin.json` và phiên bản API
+  - [x] Cài, cập nhật, gỡ; test bằng repo git tạm trên máy
+  - [x] Màn hình xác nhận nguồn, phiên bản và lệnh
+  - [x] Thử với một repo GitHub thật: tải được, từ chối vì không có `plugin.json`
+  - [ ] Cài trọn vẹn một plugin thật từ GitHub (chưa có repo plugin nào)
+- [x] **Chặng 3: các điểm mở rộng**
+  - [x] Theme và icon
+  - [x] Lệnh và menu
+  - [x] `checks`: đọc lỗi, gạch chân, auto run theo project
+  - [x] Thử bằng plugin mẫu trong thư mục test (không phát hành)
+- [x] **Chặng 4: panel của plugin**
+  - [x] Thử trước: khung cách ly không gọi được lệnh Tauri. Không chặn được thì dừng và báo lại
+  - [x] Panel, lưu dữ liệu riêng của plugin, gọi lệnh đã khai báo
+  - [x] Chặn WebRTC, vì CSP không quản được nó (đo trên app thật: trước 8 gói tin, sau 0)
+  - [ ] Còn hở: `<link rel="preconnect">` vẫn mở kết nối trống tới máy chủ mà trang chọn
+- [x] **Hoàn tất**
+  - [x] Đổi phiên bản, `README.md`, `docs/plugins.md`
+  - [x] `npm run verify`; thử bản build riêng với plugin mẫu
+  - [ ] Dùng thử trên app cài thật
 
 ## 5. Ý tưởng thêm (không làm nếu chưa yêu cầu)
 

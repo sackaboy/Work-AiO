@@ -2,7 +2,6 @@ import { MariaSQL, MSSQL, MySQL, PLSQL, PostgreSQL, sql, type SQLDialect } from 
 import { ensureSyntaxTree, LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
 import { Compartment, EditorState, type Extension, Prec } from "@codemirror/state";
-import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
 
@@ -10,6 +9,7 @@ import { openConfirmDialog } from "../../bookmarkDialogs";
 import { h } from "../../dom";
 import { look } from "../editor";
 import type { TerminalPane } from "../terminal";
+import { codeColors } from "../theme";
 import {
   canWrite,
   type DatabaseApi,
@@ -130,7 +130,7 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
         Prec.highest(keymap.of([{ key: "Mod-Enter", preventDefault: true, run: () => (void execute(), true) }])),
         basicSetup,
         look,
-        oneDark,
+        codeColors,
         language.of(languageOf()),
         EditorView.updateListener.of((change) => {
           if (change.docChanged) localStorage.setItem(textKey, change.state.sliceDoc());

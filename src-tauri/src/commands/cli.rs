@@ -1,5 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
+use portable_pty::CommandBuilder;
 use tauri::{
     AppHandle, Runtime, State, WebviewWindow,
     ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
@@ -470,7 +471,6 @@ pub fn delete_chat<R: Runtime>(
 }
 
 /// `project` names a repository inside a folder space, and `chat` an earlier chat to go on with.
-/// Sends output as raw bytes and the end of the session as `{"exit": code}`.
 #[tauri::command(async)]
 pub fn open_terminal<R: Runtime>(
     window: WebviewWindow<R>,
@@ -493,7 +493,17 @@ pub fn open_terminal<R: Runtime>(
         }
         None => tool.command(&directory),
     };
-    terminals.open(command, Size { rows, cols }, move |event| {
+    start_terminal(&terminals, command, Size { rows, cols }, on_event)
+}
+
+/// Sends output as raw bytes and the end of the session as `{"exit": code}`.
+pub(super) fn start_terminal(
+    terminals: &Terminals,
+    command: CommandBuilder,
+    size: Size,
+    on_event: Channel<InvokeResponseBody>,
+) -> Result<u32, String> {
+    terminals.open(command, size, move |event| {
         // Sending fails only when the window is gone.
         let _ = on_event.send(match event {
             TerminalEvent::Output(bytes) => InvokeResponseBody::Raw(bytes),

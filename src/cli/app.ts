@@ -18,6 +18,9 @@ import { openImportDialog } from "./importChats";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
+import type { Plugin } from "./plugins/api";
+import { createInstalled, isChecked, setChecked, type StartCommand } from "./plugins/installed";
+import { applyLook, chooseLook, chosenLook, onLook } from "./plugins/look";
 import { createRegistry } from "./plugins/registry";
 import { openSettings } from "./plugins/settings";
 import { reorder } from "./reorder";
@@ -28,13 +31,15 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
   chat?: string;
   /** What an agent did when it was last asked for its chat. */
   asked?: PaneState;
+  /** The plugin whose command it runs. */
+  plugin?: string;
   /** The table or the console of a database, or the request of CarsonCurl. */
   place?: string;
   /** The connection to that database. */
@@ -79,7 +84,7 @@ const FILE_REFRESH_MS = 3000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
-const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console", "curl"].includes(tab.tool);
+const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console", "curl", "task"].includes(tab.tool);
 
 function targetOf(key: string): Target {
   const slash = key.indexOf("/");
@@ -215,6 +220,18 @@ export function createCliApp(
   });
   const builtIn = [curl];
   const plugins = createRegistry(builtIn);
+  const installed = createInstalled(api, {
+    open: openCommand,
+    showProblems(target, path, problems) {
+      groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path)?.pane.showProblems?.(problems);
+    },
+    report(message) {
+      error = message;
+      render();
+    },
+    nameOf: (target) => findProject(spaces, target)?.name ?? target.project ?? "",
+    addPanel: (element) => right.append(element),
+  });
   const coreViews: RightView[] = [
     { id: "files", label: "Files", panel: files },
     { id: "changes", label: "Changes", panel: changes },
@@ -222,7 +239,7 @@ export function createCliApp(
     { id: "databases", label: "DB", panel: databases },
   ];
   /** Without those of plugins that are off. */
-  const rightViews = (): RightView[] => [...coreViews, ...plugins.enabled()];
+  const rightViews = (): RightView[] => [...coreViews, ...plugins.enabled(), ...installed.views()];
   const right = h(
     "aside",
     { class: "changes", "aria-label": "Project", hidden: true },
@@ -259,28 +276,81 @@ export function createCliApp(
     // It can be the one of a plugin that is off by now.
     rightView = next === null || rightViews().some(({ id }) => id === next) ? next : "changes";
     right.hidden = rightView === null;
-    for (const { id, panel } of [...coreViews, ...builtIn]) panel.setOpen(id === rightView);
+    for (const { id, panel } of [...coreViews, ...builtIn, ...installed.views()]) panel.setOpen(id === rightView);
   }
 
   async function loadPlugins(): Promise<void> {
+    let list: Plugin[];
     try {
-      plugins.update(await api.listPlugins());
+      list = await api.listPlugins();
     } catch {
       // They stay as they were, which is on at the start. Settings says what is wrong.
+      return;
     }
+    plugins.update(list);
+    installed.update(list);
+    await applyLook(api, list);
   }
 
-  async function turnPlugin(id: string, enabled: boolean): Promise<void> {
-    await api.setPluginEnabled(id, enabled);
+  /** Shows the window with the plugins as they are now. */
+  async function refreshPlugins(): Promise<void> {
     await loadPlugins();
-    if (!enabled) removeTabs(allTabs().filter((tab) => tab.tool === id));
     for (const tab of allTabs()) tab.pane.refreshPlugins?.();
     showRight(rightView);
     render();
   }
 
+  /** The tabs that a plugin has, whether it came with the app or was installed. */
+  const tabsOf = (id: string): Tab[] => allTabs().filter((tab) => tab.tool === id || tab.plugin === id);
+
+  async function turnPlugin(id: string, enabled: boolean): Promise<void> {
+    await api.setPluginEnabled(id, enabled);
+    if (!enabled) removeTabs(tabsOf(id));
+    await refreshPlugins();
+  }
+
+  async function removePlugin(id: string): Promise<void> {
+    await api.removePlugin(id);
+    removeTabs(tabsOf(id));
+    await refreshPlugins();
+  }
+
+  async function installPlugin(token: string): Promise<void> {
+    await api.installPlugin(token);
+    await refreshPlugins();
+  }
+
+  function showSettings(): void {
+    const project = findProject(spaces, selected);
+    openSettings(host, {
+      list: api.listPlugins,
+      unsaved: unsavedOf,
+      turn: turnPlugin,
+      prepare: api.preparePlugin,
+      install: installPlugin,
+      remove: removePlugin,
+      look: chosenLook,
+      async choose(look) {
+        chooseLook(look);
+        await refreshPlugins();
+      },
+      checks: () =>
+        project && installed.hasChecks()
+          ? { project: project.name, on: isChecked(project.path), turn: (on) => setChecked(project.path, on) }
+          : null,
+    });
+  }
+
+  /** Runs the command of a plugin in a tab of its own. */
+  function openCommand(target: Target, plugin: string, title: string, start: StartCommand): void {
+    error = null;
+    const tab = addTab(target, "task", null, () => createPane(api, target, "shell", () => {}, undefined, start));
+    Object.assign(tab, { plugin, title });
+    render();
+  }
+
   async function unsavedOf(id: string): Promise<string[]> {
-    const tabs = allTabs().filter((tab) => tab.tool === id);
+    const tabs = tabsOf(id);
     const busy = await Promise.all(tabs.map((tab) => tab.pane.isBusy()));
     return tabs.filter((_, index) => busy[index]).map((tab) => tabTitle(tab).replace(/ ●$/, ""));
   }
@@ -406,7 +476,8 @@ export function createCliApp(
               renderSidebar();
             },
             pin: (target, pinned) => void pin(target, pinned),
-            menu: (target, anchor, point) => openMenu(host, anchor, toolItems(target), point),
+            menu: (target, anchor, point) =>
+              openMenu(host, anchor, [...toolItems(target), ...installed.menu("project", target)], point),
             edit: editMenu,
             arranging,
             arrange() {
@@ -475,7 +546,7 @@ export function createCliApp(
           title: "Settings",
           "aria-label": "Settings",
           text: "⚙",
-          on: { click: () => openSettings(host, { list: api.listPlugins, unsaved: unsavedOf, turn: turnPlugin }) },
+          on: { click: showSettings },
         }),
       ),
     );
@@ -657,13 +728,17 @@ export function createCliApp(
     const open = currentGroup()?.tabs.find((tab) => tab.path === path);
     if (open) selectTab(open.id);
     else {
-      addTab(target, "file", path, (setTitle) =>
+      const tab = addTab(target, "file", path, (setTitle) =>
         createFile(
           api,
           target,
           path,
           setTitle,
-          () => void changes.refresh(),
+          () => {
+            void changes.refresh();
+            const project = findProject(spaces, target);
+            if (tab.path && project && isChecked(project.path)) void installed.check(target, tab.path);
+          },
           // The file may have been renamed since.
           (goal, symbol) => void goTo(goal, currentTab()?.path ?? path, symbol),
           (menu) => codeMenu(target, menu),
@@ -784,6 +859,7 @@ export function createCliApp(
         { label: "Delete…", testid: "file-delete", run: attempt(() => deleteEntry(place, entry.folder)) },
         { label: "Reload from Disk", testid: "file-reload", run: attempt(() => reloadEntry(place)) },
         { label: "Reveal in Finder", testid: "file-reveal", run: attempt(() => api.revealEntry(place)) },
+        ...(entry.folder ? [] : installed.menu("file", target, entry)),
       ],
       point,
     );
@@ -856,12 +932,14 @@ export function createCliApp(
     });
   }
 
-  /** Offers selected code to the agents that are open in the project. */
-  function codeMenu(target: Target, { reference, anchor, point, edit }: CodeMenu): boolean {
+  /** Offers selected code to the agents that are open in the project, and to plugins. */
+  function codeMenu(target: Target, { reference, line, anchor, point, edit }: CodeMenu): boolean {
     const running = (groups.get(keyOf(target))?.tabs ?? []).filter(
       (tab) => isAgent(tab) && !tab.asleep && tab.pane.state() !== "ended",
     );
-    if (!running.length) return false;
+    const path = currentTab()?.path;
+    const more = path ? [...installed.menu("code", target, { path, line }), ...installed.checkMenu(target, path)] : [];
+    if (!running.length && !more.length) return false;
     const send = running.map((tab) => ({
       label: `Send to ${TOOLS[tab.tool].label}${tab.title ? ` · ${tab.title}` : ""}`,
       icon: toolIcon(tab.tool),
@@ -874,7 +952,7 @@ export function createCliApp(
         tab.pane.paste?.(` ${text} `);
       },
     }));
-    openMenu(host, anchor, [...send, ...edit], point);
+    openMenu(host, anchor, [...send, ...more, ...edit], point);
     return true;
   }
 
@@ -1009,7 +1087,7 @@ export function createCliApp(
       });
       return;
     }
-    if (tab.tool === "shell") {
+    if (tab.tool === "shell" || tab.tool === "task") {
       openConfirmDialog(host, {
         title: "Close terminal?",
         message: `A command is still running in this terminal of ${project}. Closing the tab stops it.`,
@@ -1102,6 +1180,7 @@ export function createCliApp(
     const { label } = TOOLS.history;
     openMenu(host, anchor, [
       ...toolItems(target),
+      ...installed.menu("project", target),
       { label, icon: toolIcon("history"), testid: "open-history", run: () => openHistory(target) },
     ]);
   }
@@ -1123,6 +1202,10 @@ export function createCliApp(
     }
     if (group && tab.tool === "file" && files > 1) {
       items.push({ label: "Close other code tabs", testid: "close-other-files", run: () => void closeFiles(group, tab) });
+    }
+    if (found.group && tab.path) {
+      const { target } = found.group;
+      items.push(...installed.menu("tab", target, { path: tab.path }), ...installed.checkMenu(target, tab.path));
     }
     if (items.length) openMenu(host, anchor, items, point);
   }
@@ -1267,6 +1350,8 @@ export function createCliApp(
     const typing = document.activeElement instanceof HTMLInputElement;
     if (!host.hasChildNodes() && !typing) currentTab()?.pane.focus();
   });
+
+  onLook(render);
 
   async function boot(): Promise<void> {
     await loadPlugins();

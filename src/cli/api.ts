@@ -1,8 +1,8 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
 import { type CurlApi, tauriCurlApi } from "./curl/api";
 import { type DatabaseApi, tauriDatabaseApi } from "./database/api";
-import { type PluginsApi, tauriPluginsApi } from "./plugins/api";
+import { type PluginsApi, tauriPluginsApi, terminalChannel } from "./plugins/api";
 
 export type SpaceKind = "project" | "folder";
 
@@ -341,11 +341,7 @@ export const tauriCliApi: CliApi = {
   importChats: ({ spaceId, project }, ids) => invoke("import_chats", { spaceId, project, ids }),
   deleteChat: ({ spaceId, project }, id) => invoke("delete_chat", { spaceId, project, id }),
   openTerminal: ({ spaceId, project }, tool, { rows, cols }, events, chat) => {
-    const onEvent = new Channel<ArrayBuffer | { exit: number }>((message) => {
-      if (message instanceof ArrayBuffer) events.output(new Uint8Array(message));
-      else events.exit(message.exit);
-    });
-    return invoke("open_terminal", { spaceId, project, tool, chat, rows, cols, onEvent });
+    return invoke("open_terminal", { spaceId, project, tool, chat, rows, cols, onEvent: terminalChannel(events) });
   },
   writeTerminal: (id, data) => invoke("write_terminal", { id, data }),
   resizeTerminal: (id, { rows, cols }) => invoke("resize_terminal", { id, rows, cols }),

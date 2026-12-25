@@ -1,4 +1,34 @@
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import type { Extension } from "@codemirror/state";
+import { color, oneDarkHighlightStyle, oneDarkTheme } from "@codemirror/theme-one-dark";
 import type { ITheme } from "@xterm/xterm";
+
+/** The names that plugins have for the colours of code. */
+const CODE_COLORS = new Map([
+  [color.violet, "keyword"],
+  [color.coral, "name"],
+  [color.malibu, "function"],
+  [color.whiskey, "constant"],
+  [color.ivory, "text"],
+  [color.chalky, "type"],
+  [color.cyan, "operator"],
+  [color.stone, "comment"],
+  [color.sage, "string"],
+  [color.invalid, "invalid"],
+]);
+
+/** One Dark, unless the theme of a plugin sets `--code-…`. Open files then change with it. */
+export const codeColors: Extension = [
+  oneDarkTheme,
+  syntaxHighlighting(
+    HighlightStyle.define(
+      oneDarkHighlightStyle.specs.map((spec) => {
+        const name = CODE_COLORS.get(spec.color as string);
+        return name ? { ...spec, color: `var(--code-${name}, ${spec.color})` } : spec;
+      }),
+    ),
+  ),
+];
 
 export const terminalTheme: ITheme = {
   background: "#24262d",
