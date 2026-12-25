@@ -2,6 +2,7 @@
 //! the user's own git, so its settings and hooks apply.
 
 use std::{
+    collections::BTreeMap,
     io::{Read, Write},
     path::Path,
     process::{Command, Output, Stdio},
@@ -267,7 +268,14 @@ fn commit(
         .into_iter()
         // A path that ends with a slash is a repository of its own.
         .filter(|file| !file.path.ends_with('/'))
-        .filter(|file| merging || paths.is_none_or(|paths| paths.contains(&file.path)))
+        .filter(|file| {
+            if merging {
+                // Git begins a merge only when nothing is staged, so this is what it brought.
+                file.staged
+            } else {
+                paths.is_none_or(|paths| paths.contains(&file.path))
+            }
+        })
         .collect();
     if files.is_empty() && !merging {
         return Err("the chosen files have no changes any more".to_owned());
@@ -281,6 +289,13 @@ fn commit(
         return Err(format!(
             "Still has conflict markers: {}",
             unresolved.join(", ")
+        ));
+    }
+    let undecided = undecided(root)?;
+    if !undecided.is_empty() {
+        return Err(format!(
+            "Git cannot join both sides of: {}. Choose what to keep, then run “git add” or “git rm” for it in a terminal.",
+            undecided.join(", ")
         ));
     }
 
@@ -326,6 +341,28 @@ fn path_list(files: &[&ChangedFile]) -> String {
         .flat_map(|file| file.old_path.iter().chain([&file.path]))
         .map(|path| format!(":(top,literal){path}\0"))
         .collect()
+}
+
+/// Files with a conflict that shows no markers, as one side deleted the file or it is
+/// not text. One that is gone from the disk was decided on.
+fn undecided(root: &Path) -> Result<Vec<String>, String> {
+    let entries = text(git(root).args(["ls-files", "--unmerged", "-z"]))?;
+    let mut sides: BTreeMap<&str, usize> = BTreeMap::new();
+    for entry in entries.split('\0') {
+        // `100644 <hash> 2<tab>path`, where 1 is what both sides began with.
+        if let Some((about, path)) = entry.split_once('\t') {
+            *sides.entry(path).or_default() += usize::from(!about.ends_with(" 1"));
+        }
+    }
+    Ok(sides
+        .into_iter()
+        .filter(|(path, sides)| {
+            let file = root.join(path);
+            file.symlink_metadata().is_ok()
+                && (*sides < 2 || std::fs::read(file).is_ok_and(|bytes| bytes.contains(&0)))
+        })
+        .map(|(path, _)| path.to_owned())
+        .collect())
 }
 
 fn has_markers(file: &Path) -> bool {

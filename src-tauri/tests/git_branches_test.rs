@@ -480,3 +480,62 @@ fn commits_first_and_reports_what_a_hook_says() {
     assert!(error.contains("Kiểm tra: a.txt"), "{error}");
     assert_eq!(world.read().changed, 2);
 }
+
+#[test]
+fn a_merge_takes_nothing_that_is_not_part_of_it() {
+    let world = World::new("merge-only");
+    world.commit("mine", "own.txt", "own\n");
+    world.run(create("clash")).unwrap();
+    world.commit("mine", "a.txt", "clash\n");
+    world.commit("mine", "new.txt", "new\n");
+    world.run(switch("main")).unwrap();
+    world.commit("mine", "a.txt", "main\n");
+    let mine = world.0.join("mine");
+    fs::write(mine.join("own.txt"), "not ready\n").unwrap();
+    fs::write(mine.join("notes.txt"), "mine\n").unwrap();
+    world.run(merge("clash")).unwrap_err();
+
+    fs::write(mine.join("a.txt"), "both\n").unwrap();
+    world.run(commit_files(None, "Merge", "")).unwrap();
+    assert_eq!(
+        world.git("mine", &["diff", "--name-only", "HEAD^1", "HEAD"]),
+        "a.txt\nnew.txt"
+    );
+    assert_eq!(
+        world.git("mine", &["status", "--porcelain"]),
+        "M own.txt\n?? notes.txt"
+    );
+}
+
+#[test]
+fn a_merge_never_chooses_a_side_by_itself() {
+    let world = World::new("merge-sides");
+    let mine = world.0.join("mine");
+    world.commit("mine", "logo.bin", "\0base");
+    world.commit("mine", "old.txt", "old\n");
+    world.run(create("clash")).unwrap();
+    world.commit("mine", "logo.bin", "\0theirs");
+    fs::remove_file(mine.join("old.txt")).unwrap();
+    world.commit("mine", "c.txt", "c\n");
+    world.run(switch("main")).unwrap();
+    world.commit("mine", "logo.bin", "\0ours");
+    world.commit("mine", "old.txt", "changed\n");
+    world.run(merge("clash")).unwrap_err();
+
+    let error = world.run(commit_files(None, "Merge", "")).unwrap_err();
+    assert!(
+        error.contains("logo.bin") && error.contains("old.txt"),
+        "{error}"
+    );
+    assert!(world.read().merging);
+
+    // A file that is gone was decided on, and so was one that is staged.
+    fs::remove_file(mine.join("old.txt")).unwrap();
+    let error = world.run(commit_files(None, "Merge", "")).unwrap_err();
+    assert!(!error.contains("old.txt"), "{error}");
+    world.git("mine", &["checkout", "--theirs", "logo.bin"]);
+    world.git("mine", &["add", "logo.bin"]);
+    world.run(commit_files(None, "Merge", "")).unwrap();
+    assert!(!world.read().merging && !mine.join("old.txt").exists());
+    assert_eq!(fs::read(mine.join("logo.bin")).unwrap(), b"\0theirs");
+}

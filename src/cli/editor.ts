@@ -85,6 +85,9 @@ export function lineSeparatorOf(text: string): string {
   return /\r\n/.test(text) && !/(^|[^\r])\n/.test(text) ? "\r\n" : "\n";
 }
 
+/** Pasted lines end like those of the file. */
+const withLineEnds = (pasted: string, { lineBreak }: EditorState): string => pasted.replace(/\r\n?|\n/g, lineBreak);
+
 /** The one change that makes `before` into `after`, as small as it can be. */
 export function difference(before: Text, after: Text): { from: number; to: number; insert: Text } {
   const [from, to] = [before.toString(), after.toString()];
@@ -239,7 +242,7 @@ export function createFilePane(
         }),
         item("Paste", "code-paste", async () => {
           const text = await navigator.clipboard.readText();
-          if (text) editor.dispatch(editor.state.replaceSelection(text), { userEvent: "input.paste" });
+          if (text) editor.dispatch(editor.state.replaceSelection(withLineEnds(text, editor.state)), { userEvent: "input.paste" });
         }),
       ],
     });
@@ -252,6 +255,7 @@ export function createFilePane(
       doc: text,
       extensions: [
         EditorState.lineSeparator.of(lineSeparatorOf(text)),
+        EditorView.clipboardInputFilter.of(withLineEnds),
         keymap.of([{ key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) }]),
         codeNavigation(onSymbol),
         findInFile(),

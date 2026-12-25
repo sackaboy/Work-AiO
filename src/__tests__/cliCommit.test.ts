@@ -134,11 +134,15 @@ describe("Commit", () => {
   it("finishes a merge as a whole", async () => {
     const { git, panel, root, button, summary } = await start();
     git.merging = true;
+    // What the merge brought is staged; the others were changed before it and stay as they are.
+    git.files[0].staged = true;
     await panel.refresh();
     await flush();
     expect(button().textContent).toBe("Commit merge");
     expect(summary().value).toBe("Merge into main");
-    expect(all<HTMLInputElement>(root, "commit-file").every((box) => box.checked && box.disabled)).toBe(true);
+    const boxes = all<HTMLInputElement>(root, "commit-file");
+    expect(boxes.map((box) => box.checked)).toEqual([true, false, false]);
+    expect(boxes.every((box) => box.disabled)).toBe(true);
     expect(button().disabled).toBe(false);
   });
 

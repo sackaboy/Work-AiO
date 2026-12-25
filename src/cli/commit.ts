@@ -72,8 +72,8 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
   }
 
   const files = (): ChangedFile[] => (changes?.files ?? []).filter(committable);
-  /** A merge is committed as a whole. */
-  const chosen = (): ChangedFile[] => files().filter((file) => state.merging || !draft().excluded.has(fileKey(file)));
+  /** A merge is committed as a whole, and with nothing else. What it brought is staged. */
+  const chosen = (): ChangedFile[] => files().filter((file) => (state.merging ? file.staged : !draft().excluded.has(fileKey(file))));
 
   function typed(): void {
     draft().summary = summary.value;

@@ -82,6 +82,21 @@ describe("File editor", () => {
     expect(lineSeparatorOf("\r\na\nb")).toBe("\n");
   });
 
+  it("ends pasted lines like those of the file", async () => {
+    const paste = (view: EditorView, text: string): void => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.assign(event, { clipboardData: { getData: (type: string) => (type === "text/plain" ? text : "") } });
+      view.contentDOM.dispatchEvent(event);
+    };
+    for (const [end, other] of [["\r\n", "\n"], ["\n", "\r\n"]]) {
+      const { disk, view, save } = await openEditor(`a${end}b${end}`);
+      paste(view, `x${other}y${other}`);
+      expect(view.state.doc.lines).toBe(5);
+      await save();
+      expect(disk.text).toBe(["x", "y", "a", "b", ""].join(end));
+    }
+  });
+
   it("follows other programs while there are no edits, and keeps the cursor", async () => {
     const { disk, pane, view, root } = await openEditor("one\ntwo\nthree\n");
     view.dispatch({ selection: { anchor: 10 } });
