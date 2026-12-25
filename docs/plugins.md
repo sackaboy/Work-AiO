@@ -88,7 +88,8 @@ Checks and the commands of panels get the PATH of the user's terminal, but not o
 
 Colors are `#rgb`, `#rrggbb` or `#rrggbbaa`. What is left out stays as it is.
 
-- `ui`: `bg`, `panel`, `raised`, `border`, `text`, `muted`, `accent`, `danger`
+- `ui`: `bg`, `panel`, `raised`, `border`, `text`, `muted`, `accent`, `danger`, `file` (names of files), `folder`
+  (icons of folders), `hover` (rows and tabs under the mouse), `field` (the search field and the tabs on the left)
 - `editor`: `keyword`, `name`, `function`, `constant`, `text`, `type`, `operator`, `comment`, `string`, `invalid`
 - `terminal`: `background`, `foreground`, `cursor`, `cursorAccent`, `selectionBackground`, the eight colors `black`
   to `white`, and `brightBlack` to `brightWhite`

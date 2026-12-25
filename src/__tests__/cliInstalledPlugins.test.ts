@@ -25,7 +25,7 @@ const space = { id: 1, kind: "project", missing: false, name: "one", path: "~/on
 const manifest: Manifest = {
   name: "Go",
   description: "For Go",
-  themes: [{ name: "Night", ui: { bg: "#010203" }, editor: { keyword: "#040506" }, terminal: { background: "#070809" } }],
+  themes: [{ name: "Night", ui: { bg: "#010203", file: "#0a0b0c" }, editor: { keyword: "#040506" }, terminal: { background: "#070809" } }],
   icons: { "*.go": "go.svg", "go.mod": "mod.svg" },
   commands: [
     { id: "build", title: "Go: Build", kind: "task", run: ["go", "build", "./..."] },
@@ -209,7 +209,7 @@ describe("Themes and icons", () => {
     icons.value = ID;
     icons.dispatchEvent(new Event("change"));
     await flush();
-    expect([color("--bg"), color("--code-keyword")]).toEqual(["#010203", "#040506"]);
+    expect([color("--bg"), color("--file"), color("--code-keyword")]).toEqual(["#010203", "#0a0b0c", "#040506"]);
     const pictures = (): Array<string | null> =>
       ["main.go", "go.mod", "a.txt"].map((name) => row(name).querySelector("img")?.getAttribute("src") ?? null);
     expect(pictures()).toEqual(["data:go", "data:mod", null]);
@@ -217,7 +217,7 @@ describe("Themes and icons", () => {
     byId<HTMLInputElement>(root, "plugin-toggle").click();
     await flush();
     expect(api.setPluginEnabled).toHaveBeenCalledWith(ID, false);
-    expect([color("--bg"), color("--code-keyword")]).toEqual(["", ""]);
+    expect([color("--bg"), color("--file"), color("--code-keyword")]).toEqual(["", "", ""]);
     expect(pictures()).toEqual([null, null, null]);
 
     // The choice is still there when the plugin comes back.

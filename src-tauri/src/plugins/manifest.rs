@@ -21,8 +21,9 @@ const MAX_ITEMS: usize = 200;
 const MAX_ICONS: usize = 500;
 const MAX_ICON: u64 = 64 * 1024;
 
-const UI_COLORS: [&str; 8] = [
-    "bg", "panel", "raised", "border", "text", "muted", "accent", "danger",
+const UI_COLORS: [&str; 12] = [
+    "bg", "panel", "raised", "border", "text", "muted", "accent", "danger", "file", "folder",
+    "hover", "field",
 ];
 const EDITOR_COLORS: [&str; 10] = [
     "keyword", "name", "function", "constant", "text", "type", "operator", "comment", "string",

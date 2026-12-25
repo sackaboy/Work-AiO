@@ -269,7 +269,7 @@ fn a_manifest_is_checked_before_it_is_used() {
     };
     let whole = json!({
         "api": 1, "name": "Go", "description": "For Go",
-        "themes": [{ "name": "Night", "ui": { "bg": "#000" }, "editor": { "keyword": "#ff0000" }, "terminal": { "brightRed": "#ff000080" } }],
+        "themes": [{ "name": "Night", "ui": { "bg": "#000", "file": "#111", "folder": "#222", "hover": "#333", "field": "#444" }, "editor": { "keyword": "#ff0000" }, "terminal": { "brightRed": "#ff000080" } }],
         "icons": { "*.go": "icons/go.svg", "go.mod": "icons/go.svg" },
         "commands": [
             { "id": "run", "title": "Run", "kind": "run", "run": ["go", "run", "${file}"] },

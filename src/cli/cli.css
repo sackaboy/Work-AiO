@@ -7,6 +7,7 @@
   --muted: #9ca0b0;
   --accent: #6ea8ff;
   --danger: #ff8fa0;
+  /* Only themes of plugins set --file, --folder, --hover and --field. */
   color-scheme: dark;
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
@@ -77,7 +78,7 @@ input {
   margin: 0 0 8px 8px;
   padding: 2px;
   border-radius: 8px;
-  background: #292b33;
+  background: var(--field, #292b33);
 }
 
 .side-tab {
@@ -94,7 +95,7 @@ input {
 }
 
 .side-tab.active {
-  background: #424552;
+  background: var(--border);
   color: var(--text);
 }
 
@@ -123,7 +124,7 @@ input {
   padding: 0 10px;
   border: 1px solid transparent;
   border-radius: 8px;
-  background: #292b33;
+  background: var(--field, #292b33);
   -webkit-appearance: none;
   appearance: none;
 }
@@ -216,7 +217,7 @@ input {
 }
 
 .space-link:hover:not(:disabled) {
-  background: #292b33;
+  background: var(--hover, #292b33);
 }
 
 .space-link.active {
@@ -1148,7 +1149,7 @@ input {
 }
 
 .tab:hover {
-  background: #292b33;
+  background: var(--hover, #292b33);
 }
 
 .tab.active {
@@ -1795,7 +1796,7 @@ input {
 }
 
 .change:hover {
-  background: #2d2f38;
+  background: var(--hover, #2d2f38);
 }
 
 .change.active {
@@ -1825,6 +1826,7 @@ input {
 }
 
 .change-name {
+  color: var(--file, inherit);
   flex: 0 1 auto;
   min-width: 40%;
   overflow: hidden;
@@ -1927,6 +1929,10 @@ input {
   font-size: 11px;
 }
 
+.file-name {
+  color: var(--file, inherit);
+}
+
 .file-name,
 .git-name {
   flex: 1;
@@ -1948,7 +1954,7 @@ input {
 
 .file-icon.folder {
   --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4.2c0-.7.5-1.2 1.2-1.2h2.9l1.5 1.7h5.2c.7 0 1.2.5 1.2 1.2v5.9c0 .7-.5 1.2-1.2 1.2H3.2c-.7 0-1.2-.5-1.2-1.2z'/%3E%3C/svg%3E");
-  color: #8fc7d4;
+  color: var(--folder, #8fc7d4);
 }
 
 .file-icon.file {
@@ -2261,7 +2267,7 @@ input {
 }
 
 .finder-row:hover {
-  background: #2d2f38;
+  background: var(--hover, #2d2f38);
 }
 
 .finder-row[aria-selected="true"] {
