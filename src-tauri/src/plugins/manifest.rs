@@ -87,6 +87,9 @@ pub struct Manifest {
     pub menus: Vec<Menu>,
     #[serde(default)]
     pub checks: Vec<Check>,
+    /// Commands that find code which is not in the project.
+    #[serde(default)]
+    pub sources: Vec<Source>,
     #[serde(default)]
     pub panels: Vec<Panel>,
 }
@@ -153,6 +156,15 @@ pub struct Check {
     pub pattern: String,
 }
 
+/// The command reads a question and answers with the code; see docs/plugins.md.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub command: String,
+    /// The files that names are looked up from.
+    pub files: Vec<String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -195,6 +207,7 @@ impl Manifest {
             self.commands.len(),
             self.menus.len(),
             self.checks.len(),
+            self.sources.len(),
             self.panels.len(),
         ];
         if counts.iter().any(|count| *count > MAX_ITEMS) {
@@ -220,6 +233,7 @@ impl Manifest {
         }
         self.check_commands()?;
         self.check_checks()?;
+        self.check_sources()?;
         let panels = self.panels.iter().map(|item| (&item.id, &item.title));
         check_ids("panel", panels)?;
         for panel in &self.panels {
@@ -249,6 +263,27 @@ impl Manifest {
                 ));
             }
             check_files(&menu.files)?;
+        }
+        Ok(())
+    }
+
+    fn check_sources(&self) -> Result<(), String> {
+        for source in &self.sources {
+            let id = &source.command;
+            let command = self
+                .commands
+                .iter()
+                .find(|command| command.id == *id)
+                .ok_or_else(|| format!("sources name the command {id}, which is not there"))?;
+            if uses(&command.run, "file") || uses(&command.run, "line") {
+                return Err(format!(
+                    "the command {id} of sources cannot have ${{file}} or ${{line}}: it reads what is asked"
+                ));
+            }
+            if source.files.is_empty() {
+                return Err(format!("the source {id} names no files"));
+            }
+            check_files(&source.files)?;
         }
         Ok(())
     }

@@ -3,7 +3,7 @@ import { h } from "../../dom";
 import type { CliApi, Target, TerminalEvents, TerminalSize } from "../api";
 import type { MenuItem } from "../menu";
 import type { SidePanel } from "../panel";
-import type { Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, FoundProblem } from "./api";
+import type { FoundProblem, Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, SourceAnswer, SourceQuestion } from "./api";
 import { keyOf } from "../spaces";
 import { matchesFile } from "./look";
 import { createPluginPanel, type PagePanel } from "./panel";
@@ -36,6 +36,8 @@ export interface Installed {
   checkMenu(target: Target, path: string): MenuItem[];
   check(target: Target, path: string): Promise<void>;
   hasChecks(): boolean;
+  /** Code of a library that a name in this file leads to, or null when no plugin knows it. */
+  findSource(target: Target, file: string, question: SourceQuestion): Promise<(SourceAnswer & { plugin: string }) | null>;
   isOn(plugin: string): boolean;
 }
 
@@ -153,6 +155,22 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
     checkMenu: (target, path) =>
       checksOf(path).length ? [{ label: "Check file", testid: "check-file", run: () => void checkNow(target, path) }] : [],
     check,
+    async findSource(target, file, question) {
+      for (const { id, manifest } of plugins) {
+        for (const { command, files } of manifest.sources) {
+          if (!matchesFile(files, file)) continue;
+          const { code, output, error } = await api.runPluginTask(id, command, target, JSON.stringify(question));
+          if (code !== 0) throw new Error(error.trim() || `${manifest.name} was stopped.`);
+          if (!output.trim()) continue;
+          const { title, key, line, text } = JSON.parse(output) as Partial<SourceAnswer>;
+          if (typeof title !== "string" || typeof key !== "string" || typeof line !== "number" || typeof text !== "string") {
+            throw new Error(`${manifest.name} gave an answer that cannot be shown.`);
+          }
+          return { plugin: id, title, key, line, text };
+        }
+      }
+      return null;
+    },
     isOn: (plugin) => plugins.some(({ id }) => id === plugin),
     hasChecks: () => plugins.some(({ manifest }) => manifest.checks.length > 0),
   };

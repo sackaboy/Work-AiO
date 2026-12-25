@@ -18,7 +18,7 @@ import { openImportDialog } from "./importChats";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
-import type { Plugin } from "./plugins/api";
+import type { Plugin, SourceAnswer } from "./plugins/api";
 import { createInstalled, isChecked, setChecked, type StartCommand } from "./plugins/installed";
 import { applyLook, chooseLook, chosenLook, onLook } from "./plugins/look";
 import { createRegistry } from "./plugins/registry";
@@ -38,8 +38,10 @@ interface Tab extends TabView {
   chat?: string;
   /** What an agent did when it was last asked for its chat. */
   asked?: PaneState;
-  /** The plugin whose command it runs. */
+  /** The plugin whose command it runs, or that found its code. */
   plugin?: string;
+  /** What that plugin calls the code of a library in it. */
+  library?: string;
   /** The table or the console of a database, or the request of CarsonCurl. */
   place?: string;
   /** The connection to that database. */
@@ -974,6 +976,12 @@ export function createCliApp(
       if (target !== selected || currentTab()?.path !== path || host.hasChildNodes()) return;
       const [first] = result.definitions;
       const isHere = result.definitions.some((hit) => hit.path === path && hit.line === line);
+      if (goal === "definition" && !isHere && !(first && result.certain)) {
+        const text = currentTab()?.pane.text?.() ?? null;
+        const source = await installed.findSource(target, path, { name, line, qualifier, path, text, key: null });
+        if (target !== selected || currentTab()?.path !== path || host.hasChildNodes()) return;
+        if (source) return openLibrary(target, source);
+      }
       if (goal === "implementations" && result.implementations.length) {
         const [only, ...others] = result.implementations;
         if (others.length) openSymbolList(host, name, result, ["implementations"], openFile);
@@ -989,6 +997,36 @@ export function createCliApp(
       error = errorMessage(thrown);
       render();
     }
+  }
+
+  /** Shows code that a plugin found outside of the project. */
+  function openLibrary(target: Target, { plugin, title, key, line, text }: SourceAnswer & { plugin: string }): void {
+    error = null;
+    const open = currentGroup()?.tabs.find((tab) => tab.plugin === plugin && tab.library === key);
+    if (open) selectTab(open.id);
+    else {
+      const source = { ...api, readFile: async () => ({ text, version: key }) };
+      const tab = addTab(target, "file", null, (setTitle) =>
+        createFile(source, target, title, setTitle, () => {}, (_goal, symbol) => void goOn(tab, title, symbol), undefined, undefined, true),
+      );
+      Object.assign(tab, { plugin, library: key });
+    }
+    currentTab()?.pane.reveal?.(line);
+  }
+
+  /** From a name in the code of a library to where that leads. */
+  async function goOn(tab: Tab, title: string, { name, line, qualifier }: SymbolAt): Promise<void> {
+    const target = selected;
+    if (!target) return;
+    try {
+      const source = await installed.findSource(target, title, { name, line, qualifier, path: null, text: null, key: tab.library ?? null });
+      if (target !== selected || currentTab() !== tab) return;
+      if (source) return openLibrary(target, source);
+      error = `No code was found for ${name}.`;
+    } catch (thrown) {
+      error = errorMessage(thrown);
+    }
+    render();
   }
 
   function searchText(): void {

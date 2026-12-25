@@ -274,13 +274,15 @@ fn a_manifest_is_checked_before_it_is_used() {
         "commands": [
             { "id": "run", "title": "Run", "kind": "run", "run": ["go", "run", "${file}"] },
             { "id": "test", "title": "Test", "kind": "debug", "run": ["dlv", "test", "${file}:${line}"] },
+            { "id": "find", "title": "Find", "kind": "task", "run": ["find-source"] },
         ],
         "menus": [{ "in": "file", "command": "run", "files": ["*.go"] }, { "in": "code", "command": "test" }],
+        "sources": [{ "command": "find", "files": ["*.go"] }],
         "checks": [{ "id": "vet", "title": "Vet", "run": ["go", "vet"], "files": ["*.go"], "pattern": "(?<line>\\d+): (?<message>.+)" }],
         "panels": [{ "id": "main", "title": "Go", "page": "page.html" }, { "id": "other", "title": "Other", "page": "page.html", "first": true }],
     });
     let manifest = read(&whole).unwrap();
-    assert_eq!(manifest.programs().len(), 3);
+    assert_eq!(manifest.programs().len(), 4);
     let first: Vec<bool> = manifest.panels.iter().map(|panel| panel.first).collect();
     assert_eq!(first, [false, true]);
 
@@ -309,6 +311,9 @@ fn a_manifest_is_checked_before_it_is_used() {
         ("/menus/1/in", json!("tab"), "needs a file or a line"),
         ("/menus/0/command", json!("no"), "is not there"),
         ("/checks/0/files", json!([]), "names no files"),
+        ("/sources/0/files", json!([]), "names no files"),
+        ("/sources/0/command", json!("no"), "is not there"),
+        ("/sources/0/command", json!("run"), "cannot have ${file}"),
         ("/checks/0/pattern", json!("(?<line>\\d+)"), "no group"),
         ("/checks/0/pattern", json!("("), "the pattern of"),
         ("/panels/0/page", json!("/etc/hosts"), "in the plugin"),

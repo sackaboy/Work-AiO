@@ -37,6 +37,35 @@ export interface PluginPanel {
   first: boolean;
 }
 
+/** A command that finds code which is not in the project. */
+export interface PluginSource {
+  command: string;
+  files: string[];
+}
+
+/** What such a command reads. */
+export interface SourceQuestion {
+  name: string;
+  line: number;
+  /** `service` in `service.create()`. */
+  qualifier: string | null;
+  /** The file in the project that the name is in, and its text on screen. */
+  path: string | null;
+  text: string | null;
+  /** Or the code of a library, as the command named it. */
+  key: string | null;
+}
+
+/** What it answers. */
+export interface SourceAnswer {
+  /** Looks like a path: its end is the name of the tab, and tells the language. */
+  title: string;
+  /** Names this code when something in it is looked up. */
+  key: string;
+  line: number;
+  text: string;
+}
+
 /** What an installed plugin declares in its `plugin.json`. */
 export interface Manifest {
   name: string;
@@ -46,6 +75,7 @@ export interface Manifest {
   commands: PluginCommand[];
   menus: PluginMenu[];
   checks: PluginCheck[];
+  sources: PluginSource[];
   panels: PluginPanel[];
 }
 

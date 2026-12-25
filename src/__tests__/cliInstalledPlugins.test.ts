@@ -37,6 +37,7 @@ const manifest: Manifest = {
     { in: "tab", command: "run", files: ["*.go"] },
   ],
   checks: [{ id: "vet", title: "Go vet", run: ["go", "vet", "my file"], files: ["*.go"] }],
+  sources: [],
   panels: [{ id: "main", title: "Go panel", first: false }],
 };
 const goPlugin = (more: Partial<Plugin> = {}): Plugin => ({
@@ -80,6 +81,7 @@ async function openApp(plugins: Plugin[] = [goPlugin()]) {
     removePlugin: vi.fn(async (id: string) => {
       plugins.splice(plugins.findIndex((plugin) => plugin.id === id), 1);
     }),
+    findSymbol: vi.fn(async () => ({ definitions: [], certain: false, implementations: [], usages: [], total: 0 })),
     openPluginCommand: vi.fn(async (..._args: unknown[]) => 7),
     runPluginCheck: vi.fn(async (..._args: unknown[]): Promise<Problem[]> => []),
     readPluginIcons: vi.fn(async () => ({ "*.go": "data:go", "go.mod": "data:mod" })),
@@ -379,6 +381,60 @@ describe("Checks", () => {
     expect(byId(root, "notice").textContent).toContain("could not be started");
     expect(diagnosticCount(view.state)).toBe(1);
     expect(byId(root, "editor-status").textContent).toBe("1 problem");
+  });
+});
+
+describe("Code of libraries", () => {
+  const sources = [{ command: "build", files: ["*.go"] }];
+  const found = { title: "fmt/print.go", key: "fmt.Println", line: 2, text: "package fmt\nfunc Println() {}\n" };
+  const shown = (): string => root.querySelector(".editor-pane:not([hidden]) .cm-content")!.textContent!;
+  const goTo = async (view: EditorView, position: number): Promise<void> => {
+    view.dispatch({ selection: { anchor: position } });
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "b", code: "KeyB", ctrlKey: true, bubbles: true }));
+    await flush();
+  };
+
+  it("is asked from a plugin when the project has no such name, and can only be read", async () => {
+    const { api } = await openApp([goPlugin({ manifest: { ...manifest, sources } })]);
+    const view = await openFile("main.go");
+    api.runPluginTask.mockResolvedValueOnce({ code: 0, output: JSON.stringify(found), error: "" });
+    await goTo(view, 20);
+    const [plugin, command, target, input] = api.runPluginTask.mock.calls[0];
+    expect([plugin, command, target]).toEqual([ID, "build", TARGET]);
+    expect(JSON.parse(input as string)).toEqual({ name: "main", line: 3, qualifier: null, path: "main.go", key: null, text: view.state.sliceDoc() });
+    expect(titles()).toEqual(["main.go", "print.go"]);
+    expect(shown()).toContain("Println");
+    const library = EditorView.findFromDOM(root.querySelector<HTMLElement>(".editor-pane:not([hidden])")!)!;
+    expect(library.state.readOnly).toBe(true);
+    expect(library.state.doc.lineAt(library.state.selection.main.head).number).toBe(2);
+    expect(root.querySelector<HTMLElement>(".editor-pane:not([hidden]) [data-testid=editor-save]")!.hidden).toBe(true);
+
+    // On from there, to what is open already.
+    api.runPluginTask.mockResolvedValueOnce({ code: 0, output: JSON.stringify({ ...found, line: 1 }), error: "" });
+    await goTo(library, 18);
+    expect(JSON.parse(api.runPluginTask.mock.calls[1][3] as string)).toMatchObject({ name: "Println", path: null, key: "fmt.Println", text: null });
+    expect(titles()).toEqual(["main.go", "print.go"]);
+    expect(library.state.doc.lineAt(library.state.selection.main.head).number).toBe(1);
+
+    await openSettings();
+    byId<HTMLInputElement>(root, "plugin-toggle").click();
+    await flush();
+    expect(titles()).toEqual(["main.go"]);
+  });
+
+  it("is not asked for what the project has, and its failure is told", async () => {
+    const { api } = await openApp([goPlugin({ manifest: { ...manifest, sources } })]);
+    const view = await openFile("main.go");
+    const hit = { path: "go.mod", line: 1, column: 1, text: "main" };
+    api.findSymbol.mockResolvedValueOnce({ definitions: [hit], certain: true, implementations: [], usages: [], total: 0 } as never);
+    await goTo(view, 20);
+    expect(api.runPluginTask).not.toHaveBeenCalled();
+    expect(titles()).toEqual(["main.go", "go.mod"]);
+
+    click(all(root, "tab")[0]);
+    api.runPluginTask.mockResolvedValueOnce({ code: 1, output: "", error: "There is no Java." });
+    await goTo(view, 20);
+    expect(byId(root, "notice").textContent).toContain("There is no Java.");
   });
 });
 

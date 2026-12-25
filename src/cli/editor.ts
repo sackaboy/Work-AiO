@@ -132,6 +132,8 @@ export function createFilePane(
   onCodeMenu: (menu: CodeMenu) => boolean = () => false,
   /** What plugins add. The path can change later. */
   extras: (path: () => string) => Extension = () => [],
+  /** For code that is not a file of the project. */
+  readOnly = false,
 ): FilePane {
   let name = path.slice(path.lastIndexOf("/") + 1);
   const status = h("span", { class: "editor-status", testid: "editor-status" });
@@ -141,6 +143,7 @@ export function createFilePane(
     testid: "editor-save",
     title: "Save (⌘S)",
     text: "Save",
+    hidden: readOnly,
     on: { click: () => void save() },
   });
   const conflict = h(
@@ -271,6 +274,7 @@ export function createFilePane(
       doc: text,
       extensions: [
         EditorState.lineSeparator.of(lineSeparatorOf(text)),
+        EditorState.readOnly.of(readOnly),
         EditorView.clipboardInputFilter.of(withLineEnds),
         keymap.of([{ key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) }]),
         codeNavigation(onSymbol),

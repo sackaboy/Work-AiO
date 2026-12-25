@@ -81,6 +81,19 @@ the user sees what it printed. It is stopped after 2 minutes.
 
 Checks and the commands of panels get the PATH of the user's terminal, but not other variables of the profile.
 
+### sources
+
+```json
+"sources": [{ "command": "find-source", "files": ["*.go"] }]
+```
+
+Finds code that is not in the project. When the user goes to the declaration of a name in one of these files, and the
+project does not surely have it, the command runs in the background and reads one line of JSON:
+`{ "name", "line", "qualifier", "path", "text", "key" }`. `path` and `text` are the file and what is on screen, or
+`key` is the code that an earlier answer opened. It prints `{ "title", "key", "line", "text" }`, which is opened in a
+tab that cannot be edited, or nothing when it does not know the name. With another exit code than 0 the user sees what
+it wrote to its error output. The command cannot use `${file}` or `${line}`.
+
 ### themes
 
 ```json

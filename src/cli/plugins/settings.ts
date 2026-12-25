@@ -24,13 +24,14 @@ const button = (testid: string, text: string, click: () => void): HTMLButtonElem
 /** As it would be typed; what has spaces in it is put between quotes. */
 const lineOf = (run: string[]): string => run.map((part) => (/^[^\s"'\\]+$/.test(part) ? part : JSON.stringify(part))).join(" ");
 
-function contentsOf({ themes, icons, commands, checks, panels }: Manifest): string {
+function contentsOf({ themes, icons, commands, checks, sources, panels }: Manifest): string {
   const count = (number: number, name: string): string[] => (number ? [`${number} ${name}${number > 1 ? "s" : ""}`] : []);
   return [
     ...count(themes.length, "theme"),
     ...(Object.keys(icons).length ? ["icons"] : []),
     ...count(commands.length, "command"),
     ...count(checks.length, "check"),
+    ...(sources.length ? ["code of libraries"] : []),
     ...count(panels.length, "panel"),
   ].join(", ");
 }
