@@ -362,6 +362,9 @@ impl Engine {
             "COMMIT" => Kind::Commit,
             // Back to a savepoint the transaction goes on.
             "ROLLBACK" if !has("TO") => Kind::Rollback,
+            // PostgreSQL has another word for both.
+            "END" if self == Self::Postgresql => Kind::Commit,
+            "ABORT" if self == Self::Postgresql => Kind::Rollback,
             "BEGIN" | "START" => {
                 return Err("a transaction starts by itself with the first change".to_owned());
             }

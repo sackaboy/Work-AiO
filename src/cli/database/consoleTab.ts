@@ -180,12 +180,13 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
         const waits = pending ? " · Not committed yet" : "";
         if ("error" in result) entry.fail(result.error + waits);
         else {
+          if (result.schema !== undefined) follow(result.schema ?? "");
           if (result.columns) {
             answer = result;
             if (answer.columns.length) grid.show(answer);
           }
           const text = [
-            waited && !pending && !result.columns ? (/^rollback/i.test(sql.trim()) ? "Rolled back" : "Committed") : null,
+            waited && !pending && !result.columns ? (/^(rollback|abort)/i.test(sql.trim()) ? "Rolled back" : "Committed") : null,
             result.columns ? countOf(result) : null,
             result.columns ? `${result.ms} ms` : null,
             result.note,
@@ -214,6 +215,16 @@ export function createConsolePane(api: DatabaseApi, host: HTMLElement, source: D
       ...names.map((name) => h("option", { value: name, text: schemaLabel(family, name) })),
     );
     schema.value = current ?? "";
+  }
+
+  /** `USE` and the like choose a schema too. The next statement runs in the one that is shown. */
+  function follow(name: string): void {
+    if (name === schema.value) return;
+    if (!Array.from(schema.options).some((option) => option.value === name)) {
+      schema.append(h("option", { value: name, text: schemaLabel(family, name) }));
+    }
+    schema.value = name;
+    void complete();
   }
 
   /** Offers the names of the chosen schema while typing. */

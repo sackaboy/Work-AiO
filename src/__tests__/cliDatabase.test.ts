@@ -638,6 +638,22 @@ describe("Changing rows", () => {
     expect(byId<HTMLButtonElement>(root, "db-submit").disabled).toBe(false);
   });
 
+  it("writes nothing twice when the rows cannot be read again", async () => {
+    const readDbRows = vi.fn(async () => page([["1", null], ["2", "b"], ["3", "c"]]));
+    const { submitted } = await openRows({ readDbRows });
+    click(byId(root, "db-add-row"));
+    field().value = "9";
+    key("Enter");
+    readDbRows.mockRejectedValueOnce("the connection was closed");
+    click(byId(root, "db-submit"));
+    await flush();
+    await submit();
+    expect(submitted).toHaveLength(1);
+    expect(said()).toContain("the connection was closed");
+    expect(visible("db-submit")).toBe(false);
+    expect(texts()).toHaveLength(3);
+  });
+
   it("forgets a change that is taken back", async () => {
     await openRows();
     write(1, 1, "x");
@@ -1121,6 +1137,21 @@ describe("Console", () => {
       click(byId(root, "tab-close"));
       await flush();
       expect(all(root, "tab")).toHaveLength(0);
+    });
+
+    it("goes on where USE led to, also when the list does not have it", async () => {
+      const runDbQuery = vi.fn<CliApi["runDbQuery"]>(async () => ({ ...none, updated: 0, pending: false }));
+      await openConsole(runDbQuery);
+      const place = () => byId<HTMLSelectElement>(root, "db-console-schema").value;
+      for (const schema of ["stats", "made_just_now"]) {
+        runDbQuery.mockResolvedValueOnce({ ...none, updated: 0, pending: false, schema });
+        click(byId(root, "db-run"));
+        await flush();
+        expect(place()).toBe(schema);
+        click(byId(root, "db-run"));
+        await flush();
+        expect(runDbQuery.mock.lastCall![2]).toMatchObject({ schema });
+      }
     });
 
     it("runs a dangerous statement only after a second yes", async () => {

@@ -351,6 +351,9 @@ export function createDataPane(
         try {
           await api.submitDbChanges(connection, session, changes);
           entry.done(`${what} written`);
+          // Also when the rows cannot be read again: nothing may be written twice.
+          draft = null;
+          grid.show(rows);
         } catch (thrown) {
           // Also here, for when the dialog was closed meanwhile.
           entry.fail(thrown);

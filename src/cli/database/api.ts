@@ -112,6 +112,8 @@ export interface Rows {
 export interface Answer extends Rows {
   /** Rows that the statement changed. */
   updated?: number;
+  /** Where tables are looked for now, after a statement such as `USE`. */
+  schema?: string | null;
   /** Changes wait for Commit. */
   pending: boolean;
 }

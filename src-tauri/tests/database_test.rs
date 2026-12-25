@@ -322,6 +322,8 @@ fn tells_what_a_statement_does_and_warns_before_it_is_too_late() {
         // It may announce something, of which nothing tells.
         (Postgresql, "CALL a()", Kind::Write),
         (Postgresql, "NOTIFY a", Kind::Write),
+        (Postgresql, "end;", Kind::Commit),
+        (Postgresql, "ABORT", Kind::Rollback),
         (Mysql, "CREATE TEMPORARY TABLE a (b INT)", Kind::Write),
         (Mysql, "create table a (b int)", Kind::Commits),
         (Mysql, "SET @a = 1", Kind::Session),
@@ -955,6 +957,72 @@ fn a_console_keeps_changes_open_until_they_are_committed() {
     );
     assert_eq!(lost["pending"], false);
     assert_eq!(count(), "2");
+}
+
+/// Runs a statement in a console where `schema` is chosen.
+fn run_at(bridge: &Bridge, engine: Engine, schema: &str, sql: &str) -> Value {
+    let statement = engine.statement(sql, false).unwrap();
+    let arguments = [
+        schema,
+        &statement.sql,
+        "5",
+        statement.kind.as_str(),
+        "false",
+    ];
+    let answer = bridge.call("place", "run", &arguments).unwrap();
+    assert_eq!(answer["error"], Value::Null, "{sql}");
+    answer
+}
+
+#[test]
+fn a_console_tells_where_the_user_went() {
+    let folder = TestFolder::new("place");
+    let Some(bridge) = start_h2(&folder) else {
+        return;
+    };
+    let run = |schema: &str, sql: &str| run_at(&bridge, Engine::Postgresql, schema, sql);
+    run("PUBLIC", "CREATE SCHEMA B");
+    assert_eq!(run("PUBLIC", "SET SCHEMA B")["schema"], "B");
+    assert_eq!(run("B", "SELECT SCHEMA()")["rows"][0][0], "B");
+    assert_eq!(run("PUBLIC", "SELECT 1")["schema"], Value::Null);
+}
+
+/// Started like `changes_rows_of_a_server`.
+#[test]
+#[ignore = "needs a server"]
+fn a_console_of_a_server_goes_on_where_the_user_went() {
+    let value = std::env::var("CARSON_TEST_SERVER").expect("engine:port:password");
+    let engine = Engine::parse(value.split(':').next().unwrap()).unwrap();
+    let is_postgresql = engine == Engine::Postgresql;
+    let user = if is_postgresql { "postgres" } else { "root" };
+    // The driver is in the folder, so that has to stay.
+    let (bridge, _folder, _databases, ..) = connect_server("place", user, false);
+    let run = |schema: &str, sql: &str| run_at(&bridge, engine, schema, sql);
+    for schema in ["place_a", "place_b"] {
+        run("", &format!("CREATE SCHEMA {schema}"));
+        run(schema, "CREATE TABLE here (name VARCHAR(20))");
+        run(schema, &format!("INSERT INTO here VALUES ('{schema}')"));
+        if is_postgresql {
+            run("", "COMMIT");
+        }
+    }
+    let here = |schema: &str| run(schema, "SELECT name FROM here")["rows"][0][0].clone();
+    assert_eq!(here("place_a"), "place_a");
+    let go = if is_postgresql {
+        "SET search_path TO place_b, place_a"
+    } else {
+        "USE place_b"
+    };
+    assert_eq!(run("place_a", go)["schema"], "place_b");
+    assert_eq!(here("place_b"), "place_b");
+    if is_postgresql {
+        // The rest of the path is kept, until another schema is chosen.
+        let path = |schema| run(schema, "SHOW search_path")["rows"][0][0].clone();
+        assert_eq!(path("place_b"), "place_b, place_a");
+        assert_eq!(path("place_a"), "place_a");
+        assert_eq!(path("place_b"), "place_b");
+    }
+    assert_eq!(here("place_a"), "place_a");
 }
 
 /// Changes a table that it makes itself on a real server. Started like

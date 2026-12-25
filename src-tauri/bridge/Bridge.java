@@ -83,6 +83,9 @@ public class Bridge {
     private volatile Statement running;
     /** Changes of a console wait to be committed. */
     private boolean pending;
+    /** The schema that the user went to with a statement, and in PostgreSQL all of the search path. */
+    private String place;
+    private String path;
 
     @Override
     Object perform(String command, String[] arguments) throws SQLException {
@@ -216,6 +219,7 @@ public class Bridge {
               case "write" -> pending = true;
               case "session" -> {
                 if (!pending) connection.commit();
+                answer.put("schema", findPlace(connection));
               }
               default -> {}
             }
@@ -384,12 +388,41 @@ public class Bridge {
       return statement;
     }
 
+    private void goTo(Connection connection, String schema) throws SQLException {
+      if (catalogs) {
+        connection.setCatalog(schema);
+        return;
+      }
+      if (!schema.equals(place)) path = null;
+      if (path == null) {
+        connection.setSchema(schema);
+        return;
+      }
+      try (PreparedStatement statement =
+          connection.prepareStatement("SELECT pg_catalog.set_config('search_path', ?, false)")) {
+        statement.setString(1, path);
+        statement.execute();
+      }
+    }
+
+    /** Where a statement such as `USE` or `SET search_path` led to, for the page to show. */
+    private String findPlace(Connection connection) throws SQLException {
+      if (catalogs) return ask(connection, "SELECT DATABASE()");
+      place = connection.getSchema();
+      if (url.startsWith("jdbc:postgresql:")) path = ask(connection, "SELECT pg_catalog.current_setting('search_path')");
+      return place;
+    }
+
+    private static String ask(Connection connection, String sql) throws SQLException {
+      try (Statement statement = connection.createStatement();
+          ResultSet result = statement.executeQuery(sql)) {
+        return result.next() ? result.getString(1) : null;
+      }
+    }
+
     private Map<String, Object> query(Connection connection, String schema, String sql, int limit, int timeout)
         throws SQLException {
-      if (!schema.isEmpty()) {
-        if (catalogs) connection.setCatalog(schema);
-        else connection.setSchema(schema);
-      }
+      if (!schema.isEmpty()) goTo(connection, schema);
       long started = System.nanoTime();
       try (Statement statement = connection.createStatement()) {
         // Oracle's {escapes} and the like are not for what a user types.
