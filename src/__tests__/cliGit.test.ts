@@ -128,6 +128,30 @@ describe("Git branches", () => {
     expect(maybe(root, "merge-choose")).not.toBeNull();
   });
 
+  it("offers to continue or abort a rebase that stopped", async () => {
+    const { api, root } = await start({ rebasing: true, current: null });
+    expect(byId(root, "git-message").textContent).toContain("A rebase is not finished");
+    click(byId(root, "rebase-continue"));
+    await flush();
+    expect(api.runGit).toHaveBeenCalledWith(TARGET, { type: "continue_rebase" }, "automatic");
+    click(byId(root, "rebase-abort"));
+    await flush();
+    expect(api.runGit).toHaveBeenLastCalledWith(TARGET, { type: "abort_rebase" }, "automatic");
+  });
+
+  it("still tells why something failed after another project was shown meanwhile", async () => {
+    let fail: (why: string) => void = () => {};
+    const { panel, root } = await start({ ahead: 1 }, { runGit: vi.fn(() => new Promise<void>((_, reject) => (fail = reject))) });
+    click(byId(root, "git-push"));
+    panel.show({ spaceId: 2, project: null });
+    fail("rejected by a hook");
+    await flush();
+    expect(byId(root, "git-message").textContent).not.toContain("rejected");
+    panel.show(TARGET);
+    await flush();
+    expect(byId(root, "git-message").textContent).toContain("rejected by a hook");
+  });
+
   it("offers to abort a merge that stopped", async () => {
     const { api, root } = await start({ merging: true });
     click(byId(root, "merge-abort"));

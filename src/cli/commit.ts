@@ -15,7 +15,10 @@ export interface CommitView {
 interface Draft {
   summary: string;
   description: string;
+  /** By path, as the status of a file can change meanwhile. */
   excluded: Set<string>;
+  /** Files beyond the listed ones stay out. */
+  withoutRest: boolean;
 }
 
 /** A path that ends with a slash is a repository of its own, which cannot be committed here. */
@@ -66,14 +69,18 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
 
   function draft(): Draft {
     const key = JSON.stringify(target);
-    const found = drafts.get(key) ?? { summary: "", description: "", excluded: new Set<string>() };
+    const found = drafts.get(key) ?? { summary: "", description: "", excluded: new Set<string>(), withoutRest: false };
     drafts.set(key, found);
     return found;
   }
 
   const files = (): ChangedFile[] => (changes?.files ?? []).filter(committable);
   /** A merge is committed as a whole, and with nothing else. What it brought is staged. */
-  const chosen = (): ChangedFile[] => files().filter((file) => (state.merging ? file.staged : !draft().excluded.has(fileKey(file))));
+  const chosen = (): ChangedFile[] => files().filter((file) => (state.merging ? file.staged : !draft().excluded.has(file.path)));
+  /** How many files there are that are not listed. */
+  const rest = (): number => (changes ? changes.total - changes.files.length : 0);
+  const isRestIn = (): boolean => rest() > 0 && !state.merging && !draft().withoutRest;
+  const isAll = (): boolean => chosen().length === files().length && (rest() === 0 || isRestIn());
 
   function typed(): void {
     draft().summary = summary.value;
@@ -88,10 +95,11 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
   }
 
   function chooseAll(): void {
-    const { excluded } = draft();
-    const none = chosen().length === files().length;
-    excluded.clear();
-    if (none) for (const file of files()) excluded.add(fileKey(file));
+    const mine = draft();
+    const none = isAll();
+    mine.withoutRest = none;
+    mine.excluded.clear();
+    if (none) for (const file of files()) mine.excluded.add(file.path);
     render();
   }
 
@@ -100,14 +108,14 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
     const current = target;
     const mine = draft();
     const selected = chosen();
-    // Files beyond the listed ones can only go in with everything else.
-    const everything = selected.length === files().length && changes.total > changes.files.length;
-    const done = await run({
-      type: "commit",
-      paths: everything ? null : selected.map((file) => file.path),
-      summary: mine.summary.trim(),
-      description: mine.description.trim(),
-    });
+    const words = { summary: mine.summary.trim(), description: mine.description.trim() };
+    // Files beyond the listed ones have no names here.
+    const except = isRestIn() ? files().filter((file) => !selected.includes(file)) : [];
+    const done = await run(
+      except.length
+        ? { type: "commit_all_but", except: except.map((file) => file.path), ...words }
+        : { type: "commit", paths: isRestIn() ? null : selected.map((file) => file.path), ...words },
+    );
     if (!done) return;
     mine.summary = "";
     mine.description = "";
@@ -129,7 +137,7 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
       disabled: state.merging || !committable(file),
       on: {
         change: () => {
-          if (!draft().excluded.delete(key)) draft().excluded.add(key);
+          if (!draft().excluded.delete(file.path)) draft().excluded.add(file.path);
           renderForm();
         },
       },
@@ -145,14 +153,29 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
     );
   }
 
+  function restRow(): HTMLElement {
+    const box = h("input", {
+      type: "checkbox",
+      testid: "commit-rest",
+      disabled: state.merging,
+      on: {
+        change: () => {
+          draft().withoutRest = !box.checked;
+          renderForm();
+        },
+      },
+    });
+    box.checked = isRestIn();
+    return h("label", { class: "change commit-file" }, box, h("span", { class: "change-name", text: `${rest()} more files` }));
+  }
+
   function renderForm(): void {
-    const total = files().length;
-    const number = chosen().length;
-    const more = (changes?.total ?? 0) - (changes?.files.length ?? 0);
+    const total = files().length + rest();
+    const number = chosen().length + (isRestIn() ? rest() : 0);
     all.checked = total > 0 && number === total;
     all.indeterminate = number > 0 && number < total;
     all.disabled = state.merging || total === 0;
-    count.textContent = more > 0 && number === total ? `All ${changes?.total} files` : `${number} of ${total} files`;
+    count.textContent = rest() > 0 && number === total ? `All ${total} files` : `${number} of ${total} files`;
     button.textContent = state.merging ? "Commit merge" : `Commit to ${state.branch ?? "this commit"}`;
     // Finishing a merge needs no file: both sides may already say the same.
     button.disabled = state.busy || summary.value.trim() === "" || (number === 0 && !state.merging);
@@ -164,6 +187,7 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
     list.replaceChildren(
       ...(note ? [h("p", { class: "changes-note", testid: "commit-note", text: note })] : []),
       ...(changes?.files ?? []).map(fileRow),
+      rest() > 0 ? restRow() : "",
     );
     renderForm();
     if (document.activeElement === document.body) findByFocusKey(list, focused)?.focus();

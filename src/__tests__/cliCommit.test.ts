@@ -131,6 +131,45 @@ describe("Commit", () => {
     expect(api.runGit).toHaveBeenCalledWith(ONE, expect.objectContaining({ paths: null }), "automatic");
   });
 
+  it("asks whether files that are not listed go in too", async () => {
+    const { git, api, panel, root, button, summary, tick } = await start();
+    git.total = 603;
+    await panel.refresh();
+    await flush();
+    tick(1);
+    expect(byId(root, "commit-count").textContent).toBe("602 of 603 files");
+    type(summary(), "x");
+    click(button());
+    await flush();
+    expect(api.runGit).toHaveBeenLastCalledWith(
+      ONE,
+      { type: "commit_all_but", except: ["b.md"], summary: "x", description: "" },
+      "automatic",
+    );
+
+    click(byId(root, "commit-rest"));
+    expect(byId(root, "commit-count").textContent).toBe("2 of 603 files");
+    type(summary(), "y");
+    click(button());
+    await flush();
+    expect(api.runGit).toHaveBeenLastCalledWith(ONE, expect.objectContaining({ type: "commit", paths: ["src/a.ts", "gone.ts"] }), "automatic");
+
+    click(byId(root, "commit-all"));
+    expect(byId(root, "commit-count").textContent).toBe("All 603 files");
+    click(byId(root, "commit-all"));
+    expect(byId(root, "commit-count").textContent).toBe("0 of 603 files");
+    expect(button().disabled).toBe(true);
+  });
+
+  it("leaves out an unticked file also when its status changes", async () => {
+    const { git, panel, root, tick } = await start();
+    tick(0);
+    git.files = [file("src/a.ts", "deleted"), ...git.files.slice(1)];
+    await panel.refresh();
+    await flush();
+    expect(all<HTMLInputElement>(root, "commit-file").map((box) => box.checked)).toEqual([false, true, true]);
+  });
+
   it("finishes a merge as a whole", async () => {
     const { git, panel, root, button, summary } = await start();
     git.merging = true;

@@ -50,6 +50,9 @@ pub struct Branches {
     pub behind: u32,
     /// A merge stopped at conflicts.
     pub merging: bool,
+    /// A rebase stopped at conflicts, or where the user wanted it to.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub rebasing: bool,
     /// Files with uncommitted changes.
     pub changed: usize,
 }
@@ -73,10 +76,19 @@ pub enum GitAction {
         remote: Option<String>,
     },
     AbortMerge,
+    /// Goes on with a rebase once its conflicts are resolved.
+    ContinueRebase,
+    AbortRebase,
     /// Commits the current content of the chosen files, and of no others.
     Commit {
         /// Every change when it is missing.
         paths: Option<Vec<String>>,
+        summary: String,
+        description: String,
+    },
+    /// Like `Commit` with every change but these.
+    CommitAllBut {
+        except: Vec<String>,
         summary: String,
         description: String,
     },
@@ -155,6 +167,7 @@ pub fn read_branches(directory: &Path) -> Result<Branches, String> {
         ahead,
         behind,
         merging: is_merging(&root),
+        rebasing: is_rebasing(&root),
         changed: changed_files(&root)?.len(),
         branches,
     })
@@ -168,8 +181,10 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             let mut command = online(&root, account);
             command.arg("pull");
             // Git refuses to choose by itself; merging is what GitHub Desktop does.
+            let of_branch = current_branch(&root).map(|name| format!("branch.{name}.rebase"));
             let chosen = ["pull.rebase", "pull.ff"]
-                .iter()
+                .into_iter()
+                .chain(of_branch.as_deref())
                 .any(|key| succeeds(git(&root).args(["config", "--get", key])));
             if !chosen {
                 command.arg("--no-rebase");
@@ -218,8 +233,30 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             paths,
             summary,
             description,
-        } => commit(&root, paths.as_deref(), summary, description),
+        } => {
+            let is_chosen = |path: &String| paths.as_ref().is_none_or(|paths| paths.contains(path));
+            commit(&root, &is_chosen, summary, description)
+        }
+        GitAction::CommitAllBut {
+            except,
+            summary,
+            description,
+        } => commit(&root, &|path| !except.contains(path), summary, description),
         GitAction::AbortMerge => run(git(&root).args(["merge", "--abort"])),
+        GitAction::ContinueRebase => {
+            let mut files = changed_files(&root)?;
+            files.retain(|file| file.staged && !file.path.ends_with('/'));
+            check_conflicts(&root, &files)?;
+            stage(&root, files.iter())?;
+            let mut command = git(&root);
+            // The message of the commit stays as it is.
+            command
+                .env("GIT_EDITOR", "true")
+                .args(["rebase", "--continue"]);
+            let result = output_with(&mut command, None, HOOKS_TIMEOUT).and_then(finish);
+            explain_conflicts(&root, result)
+        }
+        GitAction::AbortRebase => run(git(&root).args(["rebase", "--abort"])),
         GitAction::CheckoutPull {
             number,
             branch,
@@ -244,7 +281,9 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             let local = format!("pr/{number}");
             run(online(&root, account).args(["fetch", &remote, &source]))?;
             // An existing copy is moved forward only; own commits on it are kept.
-            if succeeds(git(&root).args(["switch", &local])) {
+            let reference = format!("refs/heads/{local}");
+            if succeeds(git(&root).args(["show-ref", "--verify", "--quiet", &reference])) {
+                run(git(&root).args(["switch", &local]))?;
                 return run(git(&root).args(["merge", "--ff-only", "FETCH_HEAD"]));
             }
             run(git(&root).args(["switch", "--create", &local, "FETCH_HEAD"]))
@@ -255,7 +294,7 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
 /// Like GitHub Desktop, commits whole files. What else is staged stays staged.
 fn commit(
     root: &Path,
-    paths: Option<&[String]>,
+    is_chosen: &dyn Fn(&String) -> bool,
     summary: &str,
     description: &str,
 ) -> Result<(), String> {
@@ -273,13 +312,81 @@ fn commit(
                 // Git begins a merge only when nothing is staged, so this is what it brought.
                 file.staged
             } else {
-                paths.is_none_or(|paths| paths.contains(&file.path))
+                is_chosen(&file.path)
             }
         })
         .collect();
     if files.is_empty() && !merging {
         return Err("the chosen files have no changes any more".to_owned());
     }
+    let has_conflict = files
+        .iter()
+        .any(|file| file.status == FileStatus::Conflicted);
+    if has_conflict && is_rebasing(root) {
+        return Err("A rebase is not finished: continue or abort it.".to_owned());
+    }
+    check_conflicts(root, &files)?;
+
+    let mut command = git(root);
+    command.args(["commit", "--message", summary]);
+    if !description.trim().is_empty() {
+        command.args(["--message", description]);
+    }
+    if merging {
+        // Git takes a merge only as a whole.
+        stage(root, files.iter())?;
+        return finish(output_with(&mut command, None, HOOKS_TIMEOUT)?);
+    }
+    if files.iter().any(only_changes_case) {
+        // Both names are one file on disk, so git cannot commit it on its own.
+        let others: Vec<String> = changed_files(root)?
+            .into_iter()
+            .filter(|file| file.staged && !files.contains(file))
+            .map(|file| file.path)
+            .collect();
+        if !others.is_empty() {
+            return Err(format!(
+                "A rename that only changes case goes with everything that is staged. Choose these too: {}",
+                others.join(", ")
+            ));
+        }
+        stage(root, files.iter())?;
+        return finish(output_with(&mut command, None, HOOKS_TIMEOUT)?);
+    }
+    // Git must know a new file before it can be named in a commit.
+    let is_new = |file: &&ChangedFile| file.status == FileStatus::Untracked;
+    stage(root, files.iter().filter(is_new))?;
+    command.args(["--only", "--pathspec-from-file=-", "--pathspec-file-nul"]);
+    finish(output_with(
+        &mut command,
+        Some(path_list(files.iter())),
+        HOOKS_TIMEOUT,
+    )?)
+}
+
+fn only_changes_case(file: &ChangedFile) -> bool {
+    let old = file.old_path.as_ref();
+    old.is_some_and(|old| old.to_lowercase() == file.path.to_lowercase())
+}
+
+/// Stages files as they are on disk.
+fn stage<'a>(root: &Path, files: impl Iterator<Item = &'a ChangedFile>) -> Result<(), String> {
+    let paths = path_list(files);
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let mut command = git(root);
+    command.args([
+        "add",
+        "--all",
+        "--pathspec-from-file=-",
+        "--pathspec-file-nul",
+    ]);
+    finish(output_with(&mut command, Some(paths), TIMEOUT)?)
+}
+
+/// Fails while a conflict is left that the user has not settled.
+fn check_conflicts(root: &Path, files: &[ChangedFile]) -> Result<(), String> {
     let unresolved: Vec<&str> = files
         .iter()
         .filter(|file| file.status == FileStatus::Conflicted && has_markers(&root.join(&file.path)))
@@ -298,47 +405,16 @@ fn commit(
             undecided.join(", ")
         ));
     }
-
-    let add = |chosen: Vec<&ChangedFile>| {
-        if chosen.is_empty() {
-            return Ok(());
-        }
-        let mut command = git(root);
-        command.args([
-            "add",
-            "--all",
-            "--pathspec-from-file=-",
-            "--pathspec-file-nul",
-        ]);
-        finish(output_with(
-            &mut command,
-            Some(path_list(&chosen)),
-            TIMEOUT,
-        )?)
-    };
-    let mut command = git(root);
-    command.args(["commit", "--message", summary]);
-    if !description.trim().is_empty() {
-        command.args(["--message", description]);
-    }
-    if merging {
-        // Git takes a merge only as a whole.
-        add(files.iter().collect())?;
-        return finish(output_with(&mut command, None, HOOKS_TIMEOUT)?);
-    }
-    // Git must know a new file before it can be named in a commit.
-    let new = |file: &&ChangedFile| file.status == FileStatus::Untracked;
-    add(files.iter().filter(new).collect())?;
-    command.args(["--only", "--pathspec-from-file=-", "--pathspec-file-nul"]);
-    let chosen = path_list(&files.iter().collect::<Vec<_>>());
-    finish(output_with(&mut command, Some(chosen), HOOKS_TIMEOUT)?)
+    Ok(())
 }
 
 /// Marked as literal one by one. A setting for all of git would reach the hooks.
-fn path_list(files: &[&ChangedFile]) -> String {
+fn path_list<'a>(files: impl Iterator<Item = &'a ChangedFile>) -> String {
     files
-        .iter()
-        .flat_map(|file| file.old_path.iter().chain([&file.path]))
+        .flat_map(|file| {
+            let old = file.old_path.iter().filter(|_| !only_changes_case(file));
+            old.chain([&file.path])
+        })
         .map(|path| format!(":(top,literal){path}\0"))
         .collect()
 }
@@ -411,6 +487,13 @@ fn is_merging(root: &Path) -> bool {
     succeeds(git(root).args(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]))
 }
 
+fn is_rebasing(root: &Path) -> bool {
+    ["rebase-merge", "rebase-apply"].iter().any(|folder| {
+        text(git(root).args(["rev-parse", "--git-path", folder]))
+            .is_ok_and(|path| root.join(path.trim()).is_dir())
+    })
+}
+
 /// Also keeps a name that starts with `-` from being read as an option.
 fn check_name(root: &Path, name: &str) -> Result<(), String> {
     if succeeds(git(root).args(["check-ref-format", "--branch", name])) && !name.contains("@{") {
@@ -439,8 +522,13 @@ fn explain_conflicts(root: &Path, result: Result<(), String>) -> Result<(), Stri
         if files.is_empty() {
             error
         } else {
+            let next = if is_rebasing(root) {
+                "continue the rebase, or abort it"
+            } else {
+                "commit, or abort the merge"
+            };
             format!(
-                "Both sides changed: {}. Resolve them and commit, or abort the merge.",
+                "Both sides changed: {}. Resolve them and {next}.",
                 files.join(", ")
             )
         }

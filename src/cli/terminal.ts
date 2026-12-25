@@ -69,6 +69,7 @@ export function createTerminalPane(
   let id: number | null = null;
   let disposed = false;
   let ended = false;
+  let opening = false;
   /** Pasted before the program was there to take it. */
   let held = "";
   const activity = createActivity();
@@ -80,6 +81,9 @@ export function createTerminalPane(
   const notice = (text: string): void => term.write(`\r\n\x1b[90m[${text}]\x1b[0m\r\n`);
 
   async function open(): Promise<void> {
+    // Enter was pressed once more while it starts.
+    if (opening) return;
+    opening = true;
     let drawn = 0;
     ended = false;
     try {
@@ -118,6 +122,8 @@ export function createTerminalPane(
     } catch (error) {
       ended = true;
       notice(`Could not start: ${String(error)}. Press Enter to try again.`);
+    } finally {
+      opening = false;
     }
   }
 

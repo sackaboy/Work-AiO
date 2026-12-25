@@ -34,6 +34,8 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
   let pullsLoading = false;
   /** What runs right now, such as "Pushing…". */
   let busy: string | null = null;
+  /** What went wrong in projects while another one was shown. */
+  const failures = new Map<string, string>();
   let merging = false;
   let turn = 0;
   let pullsTurn = 0;
@@ -112,6 +114,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     busy = null;
     // The user may have gone to another project meanwhile.
     if (current === target) error = failure;
+    else if (failure) failures.set(JSON.stringify(current), failure);
     render();
     onChanged();
     await load();
@@ -363,13 +366,20 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
         !has_remote || !current || (published && ahead === 0),
       ),
     );
+    const unfinished = data?.merging
+      ? "A merge is not finished. Resolve the conflicts, then commit under Commit, or abort it."
+      : data?.rebasing
+        ? "A rebase is not finished. Resolve the conflicts, then continue it, or abort it."
+        : null;
     message.replaceChildren(
       busy ? h("span", { class: "spinner", "aria-hidden": "true" }) : "",
-      h("span", { text: busy ?? error ?? readError ?? (data?.merging ? "A merge is not finished. Resolve the conflicts, then commit under Commit, or abort it." : "") }),
+      h("span", { text: busy ?? error ?? readError ?? unfinished ?? "" }),
       data?.merging ? action("merge-abort", "Abort merge", () => void run({ type: "abort_merge" }, "Aborting…")) : "",
+      data?.rebasing ? action("rebase-continue", "Continue rebase", () => void run({ type: "continue_rebase" }, "Rebasing…")) : "",
+      data?.rebasing ? action("rebase-abort", "Abort rebase", () => void run({ type: "abort_rebase" }, "Aborting…")) : "",
     );
     const failed = error !== null || readError !== null;
-    message.hidden = !busy && !failed && !data?.merging;
+    message.hidden = !busy && !failed && !unfinished;
     message.classList.toggle("error", !busy && failed);
     tabs.replaceChildren(
       sideTab("branches", "Branches"),
@@ -459,7 +469,8 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       data = null;
       pulls = null;
       pullsError = null;
-      error = null;
+      error = failures.get(JSON.stringify(next)) ?? null;
+      failures.delete(JSON.stringify(next));
       readError = null;
       merging = false;
       filter.value = "";

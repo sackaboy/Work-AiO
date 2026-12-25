@@ -1,4 +1,4 @@
-use std::{fs, path::PathBuf, process::Command};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf, process::Command};
 
 use work_noti::{
     git_branches::{Branches, GitAction, read_branches, run_action},
@@ -538,4 +538,110 @@ fn a_merge_never_chooses_a_side_by_itself() {
     world.run(commit_files(None, "Merge", "")).unwrap();
     assert!(!world.read().merging && !mine.join("old.txt").exists());
     assert_eq!(fs::read(mine.join("logo.bin")).unwrap(), b"\0theirs");
+}
+
+#[test]
+fn finishes_or_aborts_a_rebase_that_a_pull_began() {
+    let world = World::new("rebase");
+    world.commit("other", "a.txt", "theirs\n");
+    world.git("other", &["push", "-q"]);
+    world.commit("mine", "a.txt", "mine\n");
+    // Set for this branch only, which counts as well.
+    world.git("mine", &["config", "branch.main.rebase", "true"]);
+
+    let error = world.run(GitAction::Pull).unwrap_err();
+    assert!(
+        error.contains("a.txt") && error.contains("rebase"),
+        "{error}"
+    );
+    assert!(world.read().rebasing && !world.read().merging);
+    world.run(GitAction::AbortRebase).unwrap();
+    assert!(!world.read().rebasing);
+
+    world.run(GitAction::Pull).unwrap_err();
+    let error = world.run(GitAction::ContinueRebase).unwrap_err();
+    assert!(error.contains("conflict markers: a.txt"), "{error}");
+    fs::write(world.0.join("mine/a.txt"), "both\n").unwrap();
+    let error = world.run(commit_files(None, "Both", "")).unwrap_err();
+    assert!(error.contains("rebase"), "{error}");
+    world.run(GitAction::ContinueRebase).unwrap();
+    let state = world.read();
+    assert!(!state.rebasing && state.changed == 0);
+    assert_eq!(state.current.as_deref(), Some("main"));
+    assert_eq!((state.ahead, state.behind), (1, 0));
+}
+
+#[test]
+fn commits_all_but_some_files() {
+    let world = World::new("all-but");
+    let mine = world.0.join("mine");
+    for file in ["b.txt", "c.txt", "d.txt"] {
+        fs::write(mine.join(file), "x").unwrap();
+    }
+    world
+        .run(GitAction::CommitAllBut {
+            except: vec!["c.txt".to_owned()],
+            summary: "Most".to_owned(),
+            description: String::new(),
+        })
+        .unwrap();
+    assert_eq!(world.git("mine", &["status", "--porcelain"]), "?? c.txt");
+}
+
+#[test]
+fn commits_a_rename_that_only_changes_case() {
+    let world = World::new("case");
+    let mine = world.0.join("mine");
+    world.commit("mine", "readme.md", "1\n");
+    world.git("mine", &["config", "core.ignorecase", "true"]);
+    world.git("mine", &["mv", "readme.md", "README.md"]);
+    fs::write(mine.join("README.md"), "1\n2\n").unwrap();
+    fs::write(mine.join("a.txt"), "changed\n").unwrap();
+
+    // Git can only commit it with everything that is staged.
+    world.git("mine", &["add", "a.txt"]);
+    let error = world
+        .run(commit_files(Some(&["README.md"]), "Case", ""))
+        .unwrap_err();
+    assert!(error.contains("a.txt"), "{error}");
+    world
+        .run(commit_files(Some(&["README.md", "a.txt"]), "Case", ""))
+        .unwrap();
+    assert_eq!(world.read().changed, 0);
+    assert_eq!(
+        world.git("mine", &["ls-tree", "--name-only", "HEAD"]),
+        "README.md\na.txt"
+    );
+}
+
+#[test]
+fn says_why_a_pull_request_that_was_checked_out_before_cannot_be_again() {
+    let world = World::new("pull-again");
+    world.git(
+        "mine",
+        &["push", "-q", "origin", "HEAD:refs/merge-requests/5/head"],
+    );
+    let pull = || GitAction::CheckoutPull {
+        number: 5,
+        branch: "theirs".to_owned(),
+        fork: true,
+    };
+    // A server by its address, which still is the folder of this test.
+    let ssh = world.0.join("ssh");
+    let server = world.0.join("server");
+    let script = format!("#!/bin/sh\nexec git upload-pack '{}'\n", server.display());
+    fs::write(&ssh, script).unwrap();
+    fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+    world.git(
+        "mine",
+        &["config", "core.sshCommand", ssh.to_str().unwrap()],
+    );
+    let address = "git@git.example.test:group/app.git";
+    world.git("mine", &["config", "remote.origin.url", address]);
+    world.run(pull()).unwrap();
+    world.commit("mine", "a.txt", "pull\n");
+    world.run(switch("main")).unwrap();
+    fs::write(world.0.join("mine/a.txt"), "not saved\n").unwrap();
+    let error = world.run(pull()).unwrap_err();
+    assert!(error.contains("would be overwritten"), "{error}");
 }

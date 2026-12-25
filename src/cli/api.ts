@@ -124,6 +124,8 @@ export interface Branches {
   behind: number;
   /** A merge stopped at conflicts. */
   merging: boolean;
+  /** A rebase stopped at conflicts, or where the user wanted it to. */
+  rebasing?: boolean;
   /** Files with uncommitted changes. */
   changed: number;
 }
@@ -136,8 +138,11 @@ export type GitAction =
   | { type: "create"; name: string }
   | { type: "merge"; name: string; remote: string | null }
   | { type: "abort_merge" }
+  | { type: "continue_rebase" }
+  | { type: "abort_rebase" }
   /** `paths` null means every change. */
   | { type: "commit"; paths: string[] | null; summary: string; description: string }
+  | { type: "commit_all_but"; except: string[]; summary: string; description: string }
   | { type: "checkout_pull"; number: number; branch: string; fork: boolean };
 
 /** Whose sign-in is used on the server. */

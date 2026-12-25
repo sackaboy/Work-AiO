@@ -5,6 +5,9 @@ import type { CliApi } from "../cli/api";
 import { createTerminalPane } from "../cli/terminal";
 import { flush } from "./helpers";
 
+/** What the terminals do with a key, the newest last. */
+const keys = vi.hoisted(() => [] as Array<(data: string) => void>);
+
 // xterm cannot draw where the tests run. Only what it passes on matters here.
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
@@ -14,6 +17,7 @@ vi.mock("@xterm/xterm", () => ({
     private listener: (data: string) => void = () => {};
     onData(listener: (data: string) => void) {
       this.listener = listener;
+      keys.push(listener);
     }
     paste(text: string) {
       this.listener(text);
@@ -72,5 +76,21 @@ it("types in what was pasted while the program was still starting, once", async 
   pane.paste!(" c.ts:3 ");
   await flush();
   expect(writeTerminal.mock.calls.slice(1)).toEqual([[7, " c.ts:3 "]]);
+  pane.dispose();
+});
+
+it("starts one program however often Enter is pressed", async () => {
+  let opened: (id: number) => void = () => {};
+  const openTerminal = vi.fn(() => new Promise<number>((resolve) => (opened = resolve)));
+  const api = { openTerminal, resizeTerminal: async () => {}, writeTerminal: async () => {}, closeTerminal: async () => {} };
+  const pane = createTerminalPane(api as unknown as CliApi, { spaceId: 1, project: null }, "claude", () => {});
+  void pane.start();
+  await flush();
+  keys.at(-1)!("\r");
+  keys.at(-1)!("\r");
+  await flush();
+  expect(openTerminal).toHaveBeenCalledOnce();
+  opened(7);
+  await flush();
   pane.dispose();
 });
