@@ -98,7 +98,8 @@ sidebar of the Jira and wiki window.
   difference from the last commit, or double-click to open the whole file.
 - **Git** (right) – branches and pull requests (merge requests on GitLab): switch,
   create, merge, fetch, pull, push, and check out a pull request. *Commit* takes the
-  ticked files as they are on disk; what else is staged stays staged.
+  ticked files as they are on disk; what else is staged stays staged. A merge is committed with
+  what it brought and nothing else. A rebase that a pull began is continued or aborted here too.
 
 - **DB** (right) – databases, see [below](#databases).
 - **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).
