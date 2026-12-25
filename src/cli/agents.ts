@@ -77,6 +77,6 @@ export function renderAgents(props: AgentsProps): HTMLElement[] {
   return [
     ...section("Working", "working"),
     ...section("Idle", "idle"),
-    ...section("Interrupted", "interrupted", "Carson was closed while these were open. Click one to go on."),
+    ...section("Interrupted", "interrupted", "Work-AiO was closed while these were open. Click one to go on."),
   ];
 }

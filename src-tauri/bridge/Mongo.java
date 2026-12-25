@@ -39,7 +39,7 @@ import org.bson.json.JsonMode;
 import org.bson.json.JsonWriterSettings;
 
 /**
- * Talks to a MongoDB server for Carson, with the driver on the class path.
+ * Talks to a MongoDB server for Work-AiO, with the driver on the class path.
  *
  * <p>Statements look like those of mongosh, such as `db.orders.find({status: "NEW"}).limit(5)`, but
  * nothing runs JavaScript: only the methods below are known, and their arguments are values. That is
@@ -111,7 +111,7 @@ public class Mongo {
     client =
         MongoClients.create(
             MongoClientSettings.builder()
-                .applicationName("Carson")
+                .applicationName("Work-AiO")
                 .applyToClusterSettings(each -> each.serverSelectionTimeout(CONNECT_SECONDS, TimeUnit.SECONDS))
                 .applyToSocketSettings(each -> each.connectTimeout(CONNECT_SECONDS, TimeUnit.SECONDS))
                 .applyConnectionString(where)
@@ -404,7 +404,7 @@ public class Mongo {
             || (name.equals("stats") && statement.collection() == null);
     if ((!isCommand && !READS.contains(name) && !WRITES.contains(name)) || ofDatabase != (statement.collection() == null)) {
       throw new IllegalArgumentException(
-          "Carson does not know db." + (statement.collection() == null ? "" : "collection.") + name + "(). It knows "
+          "Work-AiO does not know db." + (statement.collection() == null ? "" : "collection.") + name + "(). It knows "
               + "db.collection.find, findOne, aggregate, countDocuments, estimatedDocumentCount, distinct, getIndexes, "
               + "stats, insertOne, insertMany, updateOne, updateMany, replaceOne, deleteOne, deleteMany, createIndex, "
               + "dropIndex and drop, and db.runCommand, adminCommand, getCollectionNames, stats, version, "
@@ -432,7 +432,7 @@ public class Mongo {
     boolean isCursor = Set.of("find", "aggregate").contains(name);
     for (Call call : rest) {
       if (!isCursor || !(CURSOR.contains(call.name()) && (name.equals("find") || END.contains(call.name())))) {
-        throw new IllegalArgumentException("Carson does not know ." + call.name() + "() after " + name + "()");
+        throw new IllegalArgumentException("Work-AiO does not know ." + call.name() + "() after " + name + "()");
       }
     }
     Map<String, Object> answer =
@@ -472,7 +472,7 @@ public class Mongo {
       case "dropDatabase" -> "This deletes the database " + place + " with everything in it.";
       case "dropIndex" -> "Queries on " + collection + " that use this index become slow.";
       case "aggregate" -> "This writes its result to a collection. $out replaces all that is in there.";
-      case "runCommand", "adminCommand" -> "Carson does not know what this command changes.";
+      case "runCommand", "adminCommand" -> "Work-AiO does not know what this command changes.";
       default -> null;
     };
   }

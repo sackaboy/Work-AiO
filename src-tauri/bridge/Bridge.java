@@ -27,7 +27,7 @@ import java.util.ServiceLoader;
 import java.util.Set;
 
 /**
- * Runs the JDBC driver on the class path for Carson.
+ * Runs the JDBC driver on the class path for Work-AiO.
  *
  * <p>A session is a connection of its own, so a long query in one tab does not hold up another.
  */

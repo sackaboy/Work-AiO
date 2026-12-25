@@ -18,7 +18,7 @@ export function openSettings(host: HTMLElement, api: NotesApi): void {
     }),
     h("p", {
       class: "changes-note",
-      text: "This adds an MCP server and a skill, both called “carson-notes”, to each of them. Turning it off takes both away again. It also works while Carson is closed.",
+      text: "This adds an MCP server and a skill, both called “carson-notes”, to each of them. Turning it off takes both away again. It also works while Work-AiO is closed.",
     }),
     h("div", { class: "access-row" }, state, button),
     result,

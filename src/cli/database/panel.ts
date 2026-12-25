@@ -278,7 +278,7 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
           run: () =>
             openConfirmDialog(host, {
               title: "Remove DB group?",
-              message: `Remove “${group.name}”${length ? ` and its ${length} ${length === 1 ? "connection" : "connections"}` : ""} from Carson, with the stored passwords? Its tabs are closed, and changes in them that are not saved are lost. The databases themselves are not touched.`,
+              message: `Remove “${group.name}”${length ? ` and its ${length} ${length === 1 ? "connection" : "connections"}` : ""} from Work-AiO, with the stored passwords? Its tabs are closed, and changes in them that are not saved are lost. The databases themselves are not touched.`,
               confirmLabel: "Remove",
               confirm: async () => {
                 await api.removeDbGroup(group.id);
@@ -329,7 +329,7 @@ export function createDatabasePanel(api: DatabaseApi, host: HTMLElement, tabs: D
         run: () =>
           openConfirmDialog(host, {
             title: "Remove connection?",
-            message: `Remove “${connection.environment}” of ${group.name} from Carson, with its stored password? Its tabs are closed, and changes in them that are not saved are lost. The database itself is not touched.`,
+            message: `Remove “${connection.environment}” of ${group.name} from Work-AiO, with its stored password? Its tabs are closed, and changes in them that are not saved are lost. The database itself is not touched.`,
             confirmLabel: "Remove",
             confirm: async () => {
               await api.removeDbConnection(connection.id);

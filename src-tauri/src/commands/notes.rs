@@ -369,7 +369,7 @@ pub struct Habits {
     template_folder: String,
 }
 
-/// What Obsidian was set to in this vault, or else the defaults of Carson.
+/// What Obsidian was set to in this vault, or else the defaults of Work-AiO.
 #[tauri::command(async)]
 pub fn read_note_habits<R: Runtime>(
     window: WebviewWindow<R>,

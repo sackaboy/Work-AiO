@@ -235,7 +235,7 @@ export function openConnectionDialog(
       h("label", { class: "check" }, readOnly, "Read-only"),
       driver.can_write
         ? null
-        : h("p", { class: "db-hint", text: `Carson can only read ${driver.name} so far.` }),
+        : h("p", { class: "db-hint", text: `Work-AiO can only read ${driver.name} so far.` }),
       h("div", { class: "db-test-row" }, test, status),
     ),
     submitLabel: "Save",

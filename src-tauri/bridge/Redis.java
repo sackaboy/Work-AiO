@@ -21,7 +21,7 @@ import redis.clients.jedis.exceptions.JedisConnectionException;
 import redis.clients.jedis.exceptions.JedisDataException;
 
 /**
- * Talks to a Redis server for Carson, with the driver on the class path.
+ * Talks to a Redis server for Work-AiO, with the driver on the class path.
  *
  * <p>Keys and arguments may be any bytes, so they come and go as escaped text; see `escape`.
  */
@@ -163,7 +163,7 @@ public class Redis {
                     .serverDefaultProtocol()
                     .connectionTimeoutMillis(CONNECT_MS)
                     .socketTimeoutMillis(ANSWER_MS)
-                    .clientName("Carson")
+                    .clientName("Work-AiO")
                     .sslOptions(SETTINGS.getOrDefault("ssl", "false").equals("true") ? SslOptions.defaults() : null)
                     .user(user.isEmpty() ? null : user)
                     .password(password.isEmpty() ? null : password)

@@ -256,7 +256,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
     try {
       await api.setRunAtLogin(enabled);
       runAtLogin = enabled;
-      systemMessage = { text: enabled ? "Carson will start when you log in." : "Run at login is off.", tone: "ok" };
+      systemMessage = { text: enabled ? "Work-AiO will start when you log in." : "Run at login is off.", tone: "ok" };
     } catch (error) {
       runAtLogin = !enabled;
       systemMessage = { text: errorMessage(error), tone: "error" };
@@ -269,7 +269,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
     openTarget = target;
     try {
       await api.setOpenTarget(target);
-      systemMessage = { text: target === "app" ? "Tickets open in Carson." : "Tickets and wiki pages open in the browser.", tone: "ok" };
+      systemMessage = { text: target === "app" ? "Tickets open in Work-AiO." : "Tickets and wiki pages open in the browser.", tone: "ok" };
       deps.onOpenTargetChanged(target);
     } catch (error) {
       openTarget = previous;
@@ -472,7 +472,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
               checked: openTarget === target,
               on: { change: () => void chooseOpenTarget(target) },
             }),
-            h("span", { text: target === "app" ? "Carson (wiki pages show in Activity)" : "Browser" }),
+            h("span", { text: target === "app" ? "Work-AiO (wiki pages show in Activity)" : "Browser" }),
           ),
         ),
       ),

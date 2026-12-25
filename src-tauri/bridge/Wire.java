@@ -99,7 +99,7 @@ final class Wire {
       String[] fields = java.util.Arrays.stream(parts).skip(1).map(Wire::decode).toArray(String[]::new);
       receive(id, fields[0], fields[1], java.util.Arrays.copyOfRange(fields, 2, fields.length), setUp, open);
     }
-    // Carson has quit. Nothing here needs saving, and a query must not hold this up.
+    // Work-AiO has quit. Nothing here needs saving, and a query must not hold this up.
     Runtime.getRuntime().halt(0);
   }
 

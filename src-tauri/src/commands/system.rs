@@ -33,7 +33,7 @@ pub fn set_run_at_login(app: AppHandle, enabled: bool) -> Result<(), String> {
 #[tauri::command]
 pub fn send_test_notification(notifier: tauri::State<'_, Arc<dyn Notifier>>) -> Result<(), String> {
     notifier.notify(&Notification {
-        title: "Carson".to_owned(),
+        title: "Work-AiO".to_owned(),
         body: "Notifications are working.".to_owned(),
         url: String::new(),
         kind: None,

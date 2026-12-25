@@ -102,7 +102,7 @@ export function renderSidebar(ctx: Ctx): HTMLElement {
     h(
       "div",
       { class: "brand" },
-      h("div", { class: "brand-name", text: "Carson" }),
+      h("div", { class: "brand-name", text: "Work-AiO" }),
       h("div", { class: "brand-account", text: state.username ?? "Not connected" }),
     ),
     h(

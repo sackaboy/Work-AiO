@@ -114,7 +114,7 @@ impl<T: Transport> McpSession<T> {
             json!({
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": { "name": "work-noti", "version": "0.1.0" }
+                "clientInfo": { "name": "work-noti", "version": env!("CARGO_PKG_VERSION") }
             }),
         )?;
         self.transport

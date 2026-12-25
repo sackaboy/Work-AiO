@@ -1,4 +1,4 @@
-# Carson
+# Work-AiO
 
 A small macOS menu-bar app that watches Jira and Confluence for you. It lists your
 tickets, keeps bookmarks in folders, and sends a notification when something needs
@@ -48,8 +48,8 @@ npm run verify             # typecheck + build, frontend tests, Rust fmt + tests
 npm run tauri build        # produces the .app bundle
 ```
 
-The bundle is written to `src-tauri/target/release/bundle/macos/Carson.app`.
-Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Carson.app"`.
+The bundle is written to `src-tauri/target/release/bundle/macos/Work-AiO.app`.
+Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Work-AiO.app"`.
 Because the app is started by Finder, it looks for `npx` in the usual places
 (Homebrew, nvm, Volta). Set `WORK_NOTI_NPX` to a full path if yours is elsewhere.
 
@@ -250,7 +250,7 @@ is seen one node at a time.
 **MongoDB** – a collection shows its documents with a column for each field; a field that a
 document does not have is empty, and `NULL` is null. *FIND* and *SORT* take documents such as
 `{status: "NEW"}` and `{_id: -1}`. A console takes statements like those of mongosh, such as
-`db.orders.find({status: "NEW"}).limit(5)`. It is not JavaScript: Carson knows the usual methods to
+`db.orders.find({status: "NEW"}).limit(5)`. It is not JavaScript: Work-AiO knows the usual methods to
 read, insert, update and delete, and tells which when it does not know one. Set `authSource` in
 the parameters when the user is kept in another database. Addresses with `mongodb+srv` do not work.
 
@@ -315,14 +315,22 @@ they are written. Links in the file system that are in a vault are not followed.
 
 It is off until you turn it on under `⚙`. Claude Code and Codex, when they are installed, then get an
 MCP server and a skill, both called `carson-notes`; start a new session to use them. They can list,
-search, read, create and change the notes of **all vaults** in Carson, but not delete or rename them.
+search, read, create and change the notes of **all vaults** in Work-AiO, but not delete or rename them.
 What they read goes to the company behind them. A change is refused when the note is no longer the
 one that was read.
 
 The server is the app itself, started by the agent as `work-noti notes-mcp`. It opens no port and also
-works while Carson is closed. Turning access off ends it at once, also for sessions that are running,
+works while Work-AiO is closed. Turning access off ends it at once, also for sessions that are running,
 and takes the server and the skill away. A server or a skill of that name that you made yourself is
 never replaced. When you move the app, turn access off and on again.
+
+## Updating from Carson
+
+Until version 0.1.0 the app was called Carson. Your data stays where it is, but macOS and the agents
+still point to `Carson.app`:
+
+1. In Carson, turn off *Run at login* and, if you use it, **AI access**. Then quit it.
+2. Put `Work-AiO.app` into *Applications*, delete `Carson.app` and turn both on again in Work-AiO.
 
 ## First run
 

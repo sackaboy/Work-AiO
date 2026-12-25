@@ -214,7 +214,7 @@ impl Engine {
                 &[("allowMultiQueries", "false"), ("useAffectedRows", "false")],
             ),
             Self::Postgresql => (
-                &[("connectTimeout", "10"), ("ApplicationName", "Carson")],
+                &[("connectTimeout", "10"), ("ApplicationName", "Work-AiO")],
                 // The server finds out what a value is from its column.
                 &[
                     ("readOnlyMode", "transaction"),
@@ -226,7 +226,7 @@ impl Engine {
             ),
             Self::Oracle => (&[("oracle.net.CONNECT_TIMEOUT", "10000")], &[]),
             Self::Sqlserver => (
-                &[("loginTimeout", "10"), ("applicationName", "Carson")],
+                &[("loginTimeout", "10"), ("applicationName", "Work-AiO")],
                 &[],
             ),
             Self::Redis | Self::Mongodb => (&[], &[]),

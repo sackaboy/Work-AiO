@@ -213,7 +213,7 @@ pub fn run() {
             commands::curl::delete_curl_folder
         ])
         .build(tauri::generate_context!())
-        .expect("failed to build Carson")
+        .expect("failed to build Work-AiO")
         .run(|app, event| match event {
             #[cfg(target_os = "macos")]
             RunEvent::Reopen {
