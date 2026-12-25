@@ -115,6 +115,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::list_curl,
             curl::save_curl_request,
             curl::import_curl,
+            curl::save_curl_export,
             curl::delete_curl_request,
             curl::save_curl_folder,
             curl::delete_curl_folder
@@ -281,6 +282,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "spaceId": 1, "text": null, "place": { "path": "a", "class": "A", "function": "a", "method": "GET", "url": "/" } }),
         ),
         ("import_curl", json!({ "folders": [] })),
+        ("save_curl_export", json!({ "name": "a.json", "text": "" })),
         ("delete_curl_request", json!({ "id": 1 })),
         (
             "save_curl_folder",
@@ -365,6 +367,20 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         "read_file",
         json!({ "spaceId": id, "project": null, "path": "a.txt" }),
     );
+    // The id of a project that was removed can be given to another one.
+    let code = |root: Value| {
+        let place =
+            json!({ "path": "a.txt", "class": "A", "function": "a", "method": "GET", "url": "/" });
+        let arguments =
+            json!({ "spaceId": id, "project": null, "root": root, "place": place, "text": null });
+        call(&cli, "find_request_code", InvokeBody::Json(arguments))
+            .map(|answer| answer.deserialize::<Value>().unwrap())
+    };
+    let root = spaces.space(id).unwrap().directory(None).unwrap();
+    assert_eq!(code(json!(root.to_string_lossy())), Ok(Value::Null));
+    assert_eq!(code(Value::Null), Ok(Value::Null));
+    let other = code(json!("/somewhere/else")).unwrap_err();
+    assert!(other.as_str().unwrap().contains("was removed"), "{other}");
     let version = &file["version"];
     let saved = read(
         "write_file",

@@ -52,7 +52,8 @@ export async function readCollection(text: string): Promise<Imported> {
     if (/^\s*[[{]/.test(text)) throw new Error(`This file is not valid JSON: ${(jsonError as Error).message}`);
     const { parse } = await import("yaml");
     try {
-      data = parse(text);
+      // Large documents repeat a part often. A limit stays: such parts can be nested without end.
+      data = parse(text, { maxAliasCount: 10_000 });
     } catch (yamlError) {
       throw new Error(`This file is not valid YAML: ${(yamlError as Error).message}`);
     }
@@ -98,7 +99,7 @@ interface Scope {
 type Auth =
   | { kind: "bearer"; token: string }
   | { kind: "basic"; user: string; password: string }
-  | { kind: "key"; name: string; value: string; query: boolean }
+  | { kind: "key"; name: string; value: string; query: boolean; encoded: boolean }
   | { kind: "other"; name: string };
 
 const VARIABLE = /\{\{([^{}]+)\}\}|<<([^<>]+)>>/g;
@@ -132,7 +133,7 @@ function fieldOf(name: unknown, value: unknown, enabled: boolean, scope: Scope, 
   return { ...made, enabled: enabled && !unknown };
 }
 
-/** Of the address: encoded again when it is sent. */
+/** For what is encoded in the file: that is done again when it is sent. */
 function queryOf(name: unknown, value: unknown, enabled: boolean, scope: Scope, notes: Notes): CurlField {
   const field = fieldOf(name, value, enabled, scope, notes);
   return { ...field, name: decoded(field.name), value: decoded(field.value) };
@@ -148,7 +149,8 @@ function addAuth(request: CurlRequest, scope: Scope, notes: Notes): void {
   if (auth.kind === "other") return notes.add(`Sign-in with ${auth.name} is left out.`);
   if (auth.kind === "key") {
     if (!auth.name) return;
-    if (auth.query) request.params.push(queryOf(auth.name, auth.value, true, scope, notes));
+    const read = auth.encoded ? queryOf : fieldOf;
+    if (auth.query) request.params.push(read(auth.name, auth.value, true, scope, notes));
     else if (!hasHeader(request.headers, auth.name)) {
       request.headers.push(fieldOf(auth.name, auth.value, true, scope, notes));
     }
@@ -172,10 +174,17 @@ function setBody(request: CurlRequest, body: string, type: string | null, scope:
   }
 }
 
+/** Encodes a text for an address or a form, but not the variables that are left in it. */
+export const encoded = (text: string): string =>
+  text
+    .split(/(\{\{[^{}]+\}\}|<<[^<>]+>>)/)
+    .map((part, index) => (index % 2 ? part : encodeURIComponent(part)))
+    .join("");
+
 const formBody = (fields: CurlField[]): string =>
   fields
     .filter((field) => field.enabled && field.name)
-    .map((field) => `${encodeURIComponent(field.name)}=${encodeURIComponent(field.value)}`)
+    .map((field) => `${encoded(field.name)}=${encoded(field.value)}`)
     .join("&");
 
 function methodOf(value: unknown, notes: Notes): string | null {
@@ -201,7 +210,7 @@ function postmanAuth(value: unknown, parent: Auth | null): Auth | null {
     return { kind: "basic", user: string(details.username), password: string(details.password) };
   }
   if (type === "apikey") {
-    return { kind: "key", name: string(details.key), value: string(details.value), query: details.in === "query" };
+    return { kind: "key", name: string(details.key), value: string(details.value), query: details.in === "query", encoded: true };
   }
   return { kind: "other", name: type };
 }
@@ -330,7 +339,7 @@ function hoppscotchAuth(value: unknown, parent: Auth | null): Auth | null {
   if (type === "api-key") {
     // Written as `QUERY_PARAMS` or, in older files, as `Query params`.
     const query = /query/i.test(string(value.addTo));
-    return { kind: "key", name: string(value.key), value: string(value.value), query };
+    return { kind: "key", name: string(value.key), value: string(value.value), query, encoded: false };
   }
   return { kind: "other", name: type };
 }
@@ -386,7 +395,7 @@ function hoppscotchRequest(item: Dict, parent: Scope, notes: Notes): CurlRequest
   }
   request.params = dicts(item.params)
     .filter((field) => string(field.key))
-    .map((field) => queryOf(field.key, field.value, field.active !== false, scope, notes));
+    .map((field) => fieldOf(field.key, field.value, field.active !== false, scope, notes));
   const own = dicts(item.headers)
     .filter((field) => string(field.key))
     .map((field) => fieldOf(field.key, field.value, field.active !== false, scope, notes));

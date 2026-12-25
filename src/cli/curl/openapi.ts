@@ -161,7 +161,7 @@ class Reader {
     const value = this.exampleOf(media) ?? this.sample(media.schema, []);
     if (type.startsWith(FORM)) {
       const pairs = Object.entries(dict(value)).map(([name, inner]) => [name, string(inner)]);
-      request.body = new URLSearchParams(pairs).toString();
+      request.body = typeof value === "string" ? value : new URLSearchParams(pairs).toString();
     } else if (isJson(type) || type.includes("*")) {
       // An example can be written as the text of a body.
       request.body = typeof value === "string" && /^\s*[[{]/.test(value) ? value : JSON.stringify(value, null, 2);

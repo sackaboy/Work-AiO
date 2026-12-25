@@ -207,6 +207,7 @@ pub fn run() {
             commands::curl::list_curl,
             commands::curl::save_curl_request,
             commands::curl::import_curl,
+            commands::curl::save_curl_export,
             commands::curl::delete_curl_request,
             commands::curl::save_curl_folder,
             commands::curl::delete_curl_folder

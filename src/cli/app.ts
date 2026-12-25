@@ -703,6 +703,7 @@ export function createCliApp(
     const near = requests.filter(({ request: { source: other } }) => {
       if (!other) return false;
       const isSame = (["space_id", "project", "path", "class", "function"] as const).every((key) => other[key] === source[key]);
+      if (other.root && other.root !== source.root) return false;
       // The annotation can have several paths, and the user chose one of them.
       return isSame && (other.url === source.url || !urls.includes(other.url));
     });

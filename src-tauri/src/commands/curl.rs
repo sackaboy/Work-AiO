@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tauri::{Runtime, State, WebviewWindow};
 
-use super::cli::{Repo, require_cli};
+use super::cli::{Repo, require_cli, save_text};
 use crate::curl::{
     self, CodePlace, Prepared, RunPoint, Source,
     send::{Answer, Outgoing, Requests},
@@ -45,6 +45,7 @@ pub fn prepare_request<R: Runtime>(
     prepared.request.source = Some(Source {
         space_id,
         project,
+        root: Some(directory.to_string_lossy().into_owned()),
         place: prepared.place.clone(),
     });
     Ok(prepared)
@@ -58,11 +59,15 @@ pub fn find_request_code<R: Runtime>(
     repository: Repo<'_>,
     space_id: i64,
     project: Option<String>,
+    root: Option<String>,
     place: CodePlace,
     text: Option<String>,
 ) -> Result<Option<usize>, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    if root.is_some_and(|root| root != directory.to_string_lossy()) {
+        return Err("the project of this request was removed from the list".to_owned());
+    }
     let text = match text {
         Some(text) => text,
         None => files::read_file(&directory, &place.path)?.text,
@@ -124,6 +129,17 @@ pub fn import_curl<R: Runtime>(
 ) -> Result<(), String> {
     require_cli(&window)?;
     repository.import_curl(&folders)
+}
+
+/// Asks where to save an exported file, and returns its name, or nothing when the user cancels.
+#[tauri::command(async)]
+pub fn save_curl_export<R: Runtime>(
+    window: WebviewWindow<R>,
+    name: String,
+    text: String,
+) -> Result<Option<String>, String> {
+    require_cli(&window)?;
+    save_text(&window, "Export", name, &text)
 }
 
 #[tauri::command]

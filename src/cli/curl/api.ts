@@ -38,12 +38,15 @@ export interface CurlRequest {
 export interface CodeSource {
   space_id: number;
   project: string | null;
+  /** The folder of the project. Not there in requests that were saved before it was kept. */
+  root?: string;
   path: string;
   class: string;
   function: string;
   /** With `url` it tells methods of the same name apart. */
   method: string;
   url: string;
+  parameters?: string;
 }
 
 /** A folder of a file that is imported, with all that is in it. */
@@ -119,6 +122,8 @@ export interface CurlApi {
   saveCurlRequest(input: SavedRequest): Promise<number>;
   /** Adds all of it or nothing. */
   importCurl(folders: ImportFolder[]): Promise<void>;
+  /** Asks where to save a file. Resolves to its name, or null when the user cancels. */
+  saveCurlExport(name: string, text: string): Promise<string | null>;
   deleteCurlRequest(id: number): Promise<void>;
   /** Resolves to its id. */
   saveCurlFolder(input: { id: number | null; parent_id: number | null; name: string }): Promise<number>;
@@ -130,13 +135,14 @@ export const tauriCurlApi: CurlApi = {
   listRunPoints: ({ spaceId, project }, path, text) => invoke("list_run_points", { spaceId, project, path, text }),
   prepareRequest: ({ spaceId, project }, path, text, line, index) =>
     invoke("prepare_request", { spaceId, project, path, text, line, index }),
-  findRequestCode: ({ space_id, project, ...place }, text) =>
-    invoke("find_request_code", { spaceId: space_id, project, place, text }),
+  findRequestCode: ({ space_id, project, root, ...place }, text) =>
+    invoke("find_request_code", { spaceId: space_id, project, root, place, text }),
   sendRequest: (id, request) => invoke("send_request", { id, request }),
   stopRequest: (id) => invoke("stop_request", { id }),
   listCurl: () => invoke("list_curl"),
   saveCurlRequest: (input) => invoke("save_curl_request", { input }),
   importCurl: (folders) => invoke("import_curl", { folders }),
+  saveCurlExport: (name, text) => invoke("save_curl_export", { name, text }),
   deleteCurlRequest: (id) => invoke("delete_curl_request", { id }),
   saveCurlFolder: (input) => invoke("save_curl_folder", { input }),
   deleteCurlFolder: (id) => invoke("delete_curl_folder", { id }),

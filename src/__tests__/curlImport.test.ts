@@ -262,6 +262,29 @@ describe("OpenAPI", () => {
   });
 });
 
+describe("Variables without a value", () => {
+  it("can be seen in a form", async () => {
+    const body = { mode: "urlencoded", urlencoded: [{ key: "a b", value: "x&{{token}}" }] };
+    const postman = await read({ info: { name: "A" }, item: [{ name: "B", request: { method: "POST", url: "http://a.test", body } }] });
+    expect(postman.folders[0].requests[0].request.body).toBe("a%20b=x%26{{token}}");
+    const form = { contentType: "application/x-www-form-urlencoded", body: "a: <<token>>" };
+    const hoppscotch = await read({ name: "A", folders: [], requests: [{ method: "POST", endpoint: "http://a.test", body: form }] });
+    expect(hoppscotch.folders[0].requests[0].request.body).toBe("a=<<token>>");
+  });
+});
+
+describe("YAML", () => {
+  const document = (count: number, error: string): string =>
+    `openapi: 3.1.0\nx-error: ${error}\npaths:\n${Array.from({ length: count }, (_, index) => `  /p${index}:\n    get: {responses: {'400': *e}}\n`).join("")}`;
+
+  it("can repeat a part often, but not without end", async () => {
+    const { folders } = await readCollection(document(500, "&e {description: no}"));
+    expect(folders[0].requests).toHaveLength(500);
+    const bomb = ["a: &a0 [x, x]", ...Array.from({ length: 30 }, (_, index) => `b${index}: &a${index + 1} [*a${index}, *a${index}]`)];
+    await expect(readCollection(bomb.join("\n"))).rejects.toThrow("alias");
+  });
+});
+
 describe("Other files", () => {
   it.each([
     ['{"a": ', "not valid JSON"],

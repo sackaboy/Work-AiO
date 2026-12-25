@@ -2,9 +2,8 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tauri::{Runtime, State, WebviewWindow};
-use tauri_plugin_dialog::DialogExt;
 
-use super::cli::{Repo, require_cli};
+use super::cli::{Repo, require_cli, save_text};
 use crate::database::{
     Databases, TREE,
     changes::TableChanges,
@@ -431,18 +430,5 @@ pub fn save_csv<R: Runtime>(
     text: String,
 ) -> Result<bool, String> {
     require_cli(&window)?;
-    let chosen = window
-        .dialog()
-        .file()
-        .set_title("Export as CSV")
-        .set_file_name(name)
-        .set_parent(&window)
-        .blocking_save_file();
-    let Some(file) = chosen else {
-        return Ok(false);
-    };
-    let path = file.into_path().map_err(|error| error.to_string())?;
-    std::fs::write(path, text)
-        .map(|()| true)
-        .map_err(|error| error.to_string())
+    save_text(&window, "Export as CSV", name, &text).map(|saved| saved.is_some())
 }

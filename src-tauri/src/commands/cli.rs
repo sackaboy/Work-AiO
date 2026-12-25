@@ -36,6 +36,29 @@ pub(super) fn require_cli<R: Runtime>(window: &WebviewWindow<R>) -> Result<(), S
     }
 }
 
+/// Asks where to save a file, and returns its name, or nothing when the user cancels.
+pub(super) fn save_text<R: Runtime>(
+    window: &WebviewWindow<R>,
+    title: &str,
+    name: String,
+    text: &str,
+) -> Result<Option<String>, String> {
+    let chosen = window
+        .dialog()
+        .file()
+        .set_title(title)
+        .set_file_name(name)
+        .set_parent(window)
+        .blocking_save_file();
+    let Some(file) = chosen else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    std::fs::write(&path, text).map_err(|error| error.to_string())?;
+    let name = path.file_name().unwrap_or_default();
+    Ok(Some(name.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 pub fn open_cli(app: AppHandle) -> Result<(), String> {
     show_cli_window(&app).map_err(|error| error.to_string())

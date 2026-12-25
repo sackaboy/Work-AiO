@@ -1,11 +1,12 @@
 import { errorMessage } from "../../api";
-import { openDialog } from "../../dialog";
+import { field, openDialog } from "../../dialog";
 import { openConfirmDialog, openMoveDialog, openNameDialog } from "../../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../../dom";
 import type { Folder } from "../../types";
 import { type MenuItem, openMenu } from "../menu";
 import type { SidePanel } from "../panel";
-import type { CodeSource, CurlApi, SavedCurl, SavedRequest } from "./api";
+import type { CodeSource, CurlApi, ImportFolder, SavedCurl, SavedRequest } from "./api";
+import { type Format, FORMATS, writeCollection } from "./export";
 import { countRequests, readCollection } from "./import";
 import { codeName, withPaths } from "./pane";
 
@@ -38,8 +39,8 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     type: "button",
     class: "icon-button files-follow",
     testid: "curl-add",
-    title: "New request or folder, or import",
-    "aria-label": "New request or folder, or import",
+    title: "New, import or export",
+    "aria-label": "New, import or export",
     text: "＋",
     on: {
       click: () =>
@@ -47,6 +48,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
           { label: "New request", testid: "curl-new-request", run: events.create },
           { label: "New folder…", testid: "curl-new-folder", run: () => newFolder(null) },
           { label: "Import…", testid: "curl-import", run: () => file.click() },
+          { label: "Export all…", testid: "curl-export", run: () => exportFile("CarsonCurl", (all) => folderOf(all, null, "CarsonCurl")) },
         ]),
     },
   });
@@ -116,6 +118,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
           { label: "New folder…", testid: "curl-inner-folder", run: () => newFolder(folder.id) },
           { label: "Rename…", testid: "curl-rename", run: () => renameFolder(folder) },
           { label: "Move…", testid: "curl-move", run: () => moveFolder(folder) },
+          { label: "Export…", testid: "curl-export", run: () => exportFile(folder.name, (all) => folderOf(all, folder.id, folder.name)) },
           { label: "Delete…", testid: "curl-delete", run: () => deleteFolder(folder) },
         ],
       },
@@ -138,6 +141,16 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
           ...(source ? [{ label: "Go to code", testid: "curl-code", run: () => events.openCode(source) }] : []),
           { label: "Rename…", testid: "curl-rename", run: () => renameRequest(item) },
           { label: "Move…", testid: "curl-move", run: () => moveRequest(item) },
+          {
+            label: "Export…",
+            testid: "curl-export",
+            run: () =>
+              exportFile(item.name, ({ requests }) => ({
+                name: item.name,
+                folders: [],
+                requests: requests.filter(({ id }) => id === item.id),
+              })),
+          },
           { label: "Delete…", testid: "curl-delete", run: () => deleteRequest(item) },
         ],
       },
@@ -193,12 +206,56 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     // So that the same file can be chosen again.
     file.value = "";
     await load();
+    tell(title, "curl-import-result", lines);
+  }
+
+  function tell(title: string, testid: string, lines: string[]): void {
     openDialog(host, {
       title,
-      body: h("div", { class: "dialog-body", testid: "curl-import-result" }, ...lines.map((text) => h("p", { text }))),
+      body: h("div", { class: "dialog-body", testid }, ...lines.map((text) => h("p", { text }))),
       submitLabel: "OK",
       noCancel: true,
       onSubmit: async () => null,
+    });
+  }
+
+  /** A folder with all that is in it; null for the top of the list. */
+  function folderOf(all: SavedCurl, id: number | null, name: string): ImportFolder {
+    return {
+      name,
+      folders: all.folders.filter((folder) => folder.parent_id === id).map((folder) => folderOf(all, folder.id, folder.name)),
+      requests: all.requests.filter((item) => item.folder_id === id),
+    };
+  }
+
+  function exportFile(name: string, choose: (all: SavedCurl) => ImportFolder): void {
+    const format = h(
+      "select",
+      { testid: "curl-export-format" },
+      ...Object.entries(FORMATS).map(([value, text]) => h("option", { value, text })),
+    );
+    const signIn = h("input", { type: "checkbox", testid: "curl-export-sign-in" });
+    openDialog(host, {
+      title: `Export “${name}”`,
+      body: h(
+        "div",
+        { class: "dialog-body db-form" },
+        field("Format", format),
+        h("label", { class: "check" }, signIn, "Include sign-in values"),
+        h("p", {
+          class: "db-hint",
+          text: "Without them, headers and parameters such as Authorization, cookies, tokens and keys are left empty. Bodies and addresses are written as they are saved.",
+        }),
+      ),
+      submitLabel: "Export…",
+      onSubmit: async () => {
+        const folder = choose(await api.listCurl());
+        const { text, extension, notes } = await writeCollection(folder, format.value as Format, signIn.checked);
+        const saved = await api.saveCurlExport(`${name.replace(/[/:\\]/g, "-")}.${extension}`, text);
+        // Once this dialog is gone.
+        if (saved !== null) window.setTimeout(() => tell("Exported", "curl-export-result", [`Saved in “${saved}”.`, ...notes]));
+        return null;
+      },
     });
   }
 

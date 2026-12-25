@@ -849,6 +849,16 @@ class Outer {
         .replace("/last", "/final")
         .replace("class Inner", "class Other");
     assert_eq!(lines(&edited), [Some(6), Some(9), None, Some(18)]);
+    // The other method of that name is not the one that is gone.
+    let removed = code.replace("Order find(@PathVariable Long id) { return null; }", "");
+    let removed = removed.replace("    @GetMapping(\"/{id:[0-9]+}\")\n", "");
+    assert_eq!(lines(&removed)[..2], [None, Some(6)]);
+    // Another path and other spaces, but the same parameters.
+    let edited = code.replace("/{id:[0-9]+}", "/one/{id}").replace(
+        "(@PathVariable Long id)",
+        "(\n        @PathVariable  Long id)",
+    );
+    assert_eq!(lines(&edited)[..2], [Some(4), Some(8)]);
 }
 
 // ---------- keeping ----------

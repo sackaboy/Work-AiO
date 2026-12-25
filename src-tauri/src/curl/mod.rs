@@ -49,6 +49,10 @@ pub struct CurlRequest {
 pub struct Source {
     pub space_id: i64,
     pub project: Option<String>,
+    /// The folder of the project: the id of one that was removed can be given to another.
+    /// Requests that were saved before this was kept have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     #[serde(flatten)]
     pub place: CodePlace,
 }
@@ -61,6 +65,9 @@ pub struct CodePlace {
     /// With `url` it tells methods of the same name apart.
     pub method: String,
     pub url: String,
+    /// What is between the brackets of the method, which finds it again once its path was changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameters: Option<String>,
 }
 
 /// An annotation that can be run.
@@ -98,6 +105,10 @@ pub fn run_points(directory: &Path, path: &str, source: &str) -> Vec<RunPoint> {
         .collect()
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The line where the method of a request is now, if it is still in `source`.
 pub fn find_place(directory: &Path, place: &CodePlace, source: &str) -> Option<usize> {
     let mut found = handlers(directory, &place.path, source);
@@ -109,8 +120,12 @@ pub fn find_place(directory: &Path, place: &CodePlace, source: &str) -> Option<u
                 .iter()
                 .any(|url| plain_variables(url) == place.url)
     };
-    // Its annotation may have been changed since.
-    let handler = found.iter().find(is_same).or(found.first())?;
+    // Its annotation may have been changed since. Another method of the same name is not it.
+    let is_changed = |handler: &&Handler| place.parameters == Some(one_line(&handler.parameters));
+    let handler = found
+        .iter()
+        .find(is_same)
+        .or_else(|| found.iter().find(is_changed))?;
     Some(handler.line)
 }
 
@@ -247,6 +262,7 @@ pub fn prepare(
             function: handler.name.clone(),
             method: handler.method,
             url: plain_variables(url),
+            parameters: Some(one_line(&handler.parameters)),
         },
         name: handler.name,
         request,

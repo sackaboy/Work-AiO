@@ -181,6 +181,12 @@ YAML) into a new folder. Variables that have a value in the file are filled in; 
 and a header with one is not ticked. The servers of OpenAPI become environments. Scripts, GraphQL, bodies with files and
 sign-in other than Bearer, Basic and API key are left out, and a message says so. Importing a file again adds it again.
 
+*Export all…* in the same menu, and *Export…* in the menu of a folder or a request, write what is saved to a file of
+Hoppscotch, Postman (v2.1) or OpenAPI 3.1 (JSON or YAML). Sign-in values (`Authorization`, cookies, tokens, keys) in
+headers, parameters and variables are left empty unless you tick *Include sign-in values*; bodies and addresses are
+written as they are. Only OpenAPI keeps the environments, but it has one request for each method and path, no value for
+`Authorization`, and tags such as `Shop / Orders` in place of nested folders. Files never say which code a request is from.
+
 Redirects are shown, not followed. Files cannot be sent, and only the first 5 MB of an answer are shown.
 
 ### Databases

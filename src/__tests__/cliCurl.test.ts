@@ -65,6 +65,7 @@ async function openApp(prepared: PreparedRequest) {
     ),
     prepareRequest: vi.fn(async () => structuredClone(prepared)),
     findRequestCode: vi.fn(async (_source: CodeSource, _text: string | null): Promise<number | null> => 3),
+    saveCurlExport: vi.fn(async (name: string, _text: string): Promise<string | null> => name),
     importCurl: vi.fn(async (_folders: ImportFolder[]) => {}),
     sendRequest: vi.fn(async () => answer()),
     stopRequest: vi.fn(async () => {}),
@@ -308,6 +309,8 @@ describe("The code of a request", () => {
     keep(3, "Overload", { url: "/a/all" });
     keep(4, "Other project", { space_id: 2 });
     keep(5, "Other class", { class: "B" });
+    // The project with this id was another one then.
+    keep(7, "Removed project", { root: "/old" });
     kept.requests.push({ id: 6, folder_id: null, name: "Imported", request: request() });
     api.findRequestCode.mockImplementation(async ({ url }) => (url === "/a/all" ? 9 : 3));
 
@@ -401,6 +404,63 @@ describe("Import", () => {
     await choose('{"a": 1}');
     expect(api.importCurl).not.toHaveBeenCalled();
     expect(byId(root, "dialog").textContent).toContain("Nothing was imported");
+  });
+});
+
+describe("Export", () => {
+  it("writes all, a folder or a request, as it is saved", async () => {
+    const { api, kept, run } = await openApp({ name: "a", request: request(), notes: [] });
+    kept.folders.push({ id: 50, name: "Shop/VN", parent_id: null }, { id: 51, name: "Orders", parent_id: 50 });
+    const secret = [{ name: "Authorization", value: "Bearer abc", enabled: true }];
+    kept.requests.push(
+      { id: 1, folder_id: null, name: "Top", request: request() },
+      { id: 2, folder_id: 51, name: "Deep", request: request({ headers: secret }) },
+    );
+    await run();
+    const save = async (format: string, signIn = false): Promise<[string, string]> => {
+      type(byId(root, "curl-export-format"), format);
+      byId<HTMLInputElement>(root, "curl-export-sign-in").checked = signIn;
+      await submit();
+      return api.saveCurlExport.mock.lastCall!;
+    };
+    const menuOf = (row: HTMLElement): void => {
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      click(byId(root, "curl-export"));
+    };
+    click(byId(root, "curl-add"));
+    click(byId(root, "curl-export"));
+    let [name, text] = await save("postman");
+    expect(name).toBe("CarsonCurl.json");
+    expect(text).toContain('"Top"');
+    expect(text).toContain('"Deep"');
+    expect(text).not.toContain("abc");
+    expect(byId(root, "curl-export-result").textContent).toContain("Sign-in values are left empty");
+    await submit();
+
+    menuOf(all(root, "curl-folder-row")[0]);
+    [name, text] = await save("openapi-yaml", true);
+    expect(name).toBe("Shop-VN.yaml");
+    expect(text).toContain("title: Shop/VN");
+    expect(text).not.toContain("Top");
+    await submit();
+
+    // Cancelled where the file is chosen: nothing more is said.
+    api.saveCurlExport.mockResolvedValueOnce(null);
+    menuOf(all(root, "curl-request-row")[1]);
+    [name, text] = await save("hoppscotch");
+    expect(name).toBe("Top.json");
+    expect(text).not.toContain("Deep");
+    expect(maybe(root, "dialog")).toBeNull();
+  });
+
+  it("says when there is nothing", async () => {
+    const { api, run } = await openApp({ name: "a", request: request(), notes: [] });
+    await run();
+    click(byId(root, "curl-add"));
+    click(byId(root, "curl-export"));
+    await submit();
+    expect(byId(root, "dialog-error").textContent).toBe("There are no requests to export.");
+    expect(api.saveCurlExport).not.toHaveBeenCalled();
   });
 });
 
