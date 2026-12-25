@@ -36,7 +36,7 @@ with [Tauri 2](https://tauri.app) (Rust) and a TypeScript/Vite frontend.
 **Contents:** [Features](#features) · [Requirements](#requirements) ·
 [Run locally](#run-locally) · [Build for macOS](#build-for-macos) · [First run](#first-run) ·
 [Carson CLI](#carson-cli) · [Carson Notes](#carson-notes) ·
-[Notifications](#notification-start-time) · [Known limits](#known-limits)
+[Notifications](#notification-start-time) · [Known limits](#known-limits) · [License](#license)
 
 ## Features
 
@@ -579,3 +579,12 @@ still point to `Carson.app`:
   bookmark to search the server.
 - Quick view shows the description and the comments the server returns; some servers
   return less.
+
+## License
+
+Copyright (C) 2026 Văn Hạnh
+
+Work-AiO is free software: you can redistribute it and/or modify it under the terms of
+the [GNU General Public License, version 3](LICENSE), as published by the Free Software
+Foundation. It is distributed in the hope that it will be useful, but **without any
+warranty**; see the license for details.
