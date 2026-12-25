@@ -164,12 +164,12 @@ fn lists_a_folder_with_paths_that_can_be_opened() {
 fn joins_folders_that_hold_only_the_next_one() {
     let folder = TestFolder::new("packages");
     let repo = folder.repo();
-    let app = "src/main/java/com/stove/social/coffice";
+    let app = "src/main/java/com/carson/social/coffice";
     for path in [
         &format!("{app}/api/v1/Api.java"),
         &format!("{app}/Application.java"),
         "src/main/resources/application.yml",
-        "src/test/java/com/stove/ATest.java",
+        "src/test/java/com/carson/ATest.java",
         "docs/api/v2/index.md",
         "java/com/readme.md",
     ] {
@@ -208,7 +208,7 @@ fn joins_folders_that_hold_only_the_next_one() {
     assert_eq!(rows(Some("src/main"))[0], row("java", "src/main/java"));
     assert_eq!(
         rows(Some("src/main/java")),
-        [row("com.stove.social.coffice", app)]
+        [row("com.carson.social.coffice", app)]
     );
     assert_eq!(
         rows(Some(app)),

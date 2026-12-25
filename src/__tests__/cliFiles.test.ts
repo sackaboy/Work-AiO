@@ -115,11 +115,11 @@ describe("Files", () => {
   });
 
   it("opens joined folders with one click", async () => {
-    const path = "src/main/java/com/stove/social/coffice";
+    const path = "src/main/java/com/carson/social/coffice";
     const listDirectory = vi.fn(async (_target: Target, wanted: string | null): Promise<Folder> => ({
       entries: wanted
         ? [{ name: "Application.java", path: `${path}/Application.java`, folder: false }]
-        : [{ name: "com.stove.social.coffice", path, folder: true }],
+        : [{ name: "com.carson.social.coffice", path, folder: true }],
       total: 1,
     }));
     const panel = createFilesPanel({ listDirectory } as unknown as CliApi, () => {});
@@ -131,7 +131,7 @@ describe("Files", () => {
     await flush();
 
     expect(listDirectory).toHaveBeenLastCalledWith(ONE, path);
-    expect(names(panel.element)).toEqual(["com.stove.social.coffice", "Application.java"]);
+    expect(names(panel.element)).toEqual(["com.carson.social.coffice", "Application.java"]);
   });
 });
 

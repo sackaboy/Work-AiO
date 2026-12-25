@@ -4,10 +4,10 @@ use work_noti::code_search::{
     Hit, SymbolQuery, SymbolResult, TextQuery, find_symbol, list_names, search_symbols, search_text,
 };
 
-const API: &str = "src/main/java/com/stove/order/OrderService.java";
-const IMPL: &str = "src/main/java/com/stove/order/impl/OrderServiceImpl.java";
-const CONTROLLER: &str = "src/main/java/com/stove/web/OrderController.java";
-const OTHER: &str = "src/main/java/com/stove/legacy/OrderService.java";
+const API: &str = "src/main/java/com/carson/order/OrderService.java";
+const IMPL: &str = "src/main/java/com/carson/order/impl/OrderServiceImpl.java";
+const CONTROLLER: &str = "src/main/java/com/carson/web/OrderController.java";
+const OTHER: &str = "src/main/java/com/carson/legacy/OrderService.java";
 
 struct Project(PathBuf);
 
@@ -41,23 +41,23 @@ impl Project {
             &[
                 (
                     API,
-                    "package com.stove.order;\n\n/** The class OrderService is an interface. */\npublic interface OrderService {\n    Order create(String name);\n}\n",
+                    "package com.carson.order;\n\n/** The class OrderService is an interface. */\npublic interface OrderService {\n    Order create(String name);\n}\n",
                 ),
                 (
                     IMPL,
-                    "package com.stove.order.impl;\n\nimport com.stove.order.OrderService;\n\n@Service\npublic class OrderServiceImpl\n        implements OrderService {\n    private final Clock clock;\n\n    @Override\n    public Order create(String name) {\n        return save(new Order(name));\n    }\n\n    private Order save(Order order) {\n        return order;\n    }\n}\n",
+                    "package com.carson.order.impl;\n\nimport com.carson.order.OrderService;\n\n@Service\npublic class OrderServiceImpl\n        implements OrderService {\n    private final Clock clock;\n\n    @Override\n    public Order create(String name) {\n        return save(new Order(name));\n    }\n\n    private Order save(Order order) {\n        return order;\n    }\n}\n",
                 ),
                 (
                     CONTROLLER,
-                    "package com.stove.web;\n\nimport com.stove.order.OrderService;\nimport java.util.List;\n\npublic class OrderController extends Base<OrderService> {\n    private final OrderService orderService;\n\n    public Order post(String tên) {\n        Order order = orderService.create(tên);\n        return order;\n    }\n}\n",
+                    "package com.carson.web;\n\nimport com.carson.order.OrderService;\nimport java.util.List;\n\npublic class OrderController extends Base<OrderService> {\n    private final OrderService orderService;\n\n    public Order post(String tên) {\n        Order order = orderService.create(tên);\n        return order;\n    }\n}\n",
                 ),
                 (
                     OTHER,
-                    "package com.stove.legacy;\n\npublic class OrderService {\n    public void create(int id) {\n    }\n}\n",
+                    "package com.carson.legacy;\n\npublic class OrderService {\n    public void create(int id) {\n    }\n}\n",
                 ),
                 (
-                    "src/main/java/com/stove/order/Order.java",
-                    "package com.stove.order;\n\npublic record Order(String name) {}\n",
+                    "src/main/java/com/carson/order/Order.java",
+                    "package com.carson.order;\n\npublic record Order(String name) {}\n",
                 ),
                 ("README.md", "The class OrderService creates orders.\n"),
             ],
@@ -131,7 +131,7 @@ fn follows_a_method_through_the_type_of_its_object() {
     assert!(record.certain);
     assert_eq!(
         record.definitions[0].path,
-        "src/main/java/com/stove/order/Order.java"
+        "src/main/java/com/carson/order/Order.java"
     );
     let local = project.find(CONTROLLER, 11, "order", None);
     assert_eq!(places(&local.definitions), [(CONTROLLER, 10)]);
