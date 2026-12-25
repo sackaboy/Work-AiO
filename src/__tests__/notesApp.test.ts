@@ -292,6 +292,46 @@ describe("notes", () => {
     expect(Object.keys(localStorage).filter((name) => name.includes("draft"))).toEqual([]);
   });
 
+  describe("when a note is gone", () => {
+    it("offers to make it again with what was typed", async () => {
+      const fake = await start(fakeNotes({ 1: { "a.md": "one" } }));
+      await open("a.md");
+      append(" two");
+      delete fake.contents[1]["a.md"];
+      await wait(500);
+      expect(byId(root, "note-conflict").hidden).toBe(false);
+      click(byId(root, "keep-mine"));
+      await flush(12);
+      expect(fake.contents[1]["a.md"]).toBe("one two");
+      expect(byId(root, "note-conflict").hidden).toBe(true);
+      append(" three");
+      await wait(500);
+      expect(fake.contents[1]["a.md"]).toBe("one two three");
+    });
+
+    it("brings back what was typed also after the app was quit", async () => {
+      const fake = fakeNotes({ 1: { "b.md": "b" } });
+      localStorage.setItem("carson-notes.vault:1", JSON.stringify({ tabs: ["a.md", "b.md"], active: "b.md", expanded: [] }));
+      localStorage.setItem("carson-notes.draft:1:a.md", JSON.stringify({ version: "x", text: "typed last" }));
+      await start(fake);
+      expect(fake.contents[1]["a.md"]).toBe("typed last");
+      expect(tabs()).toContain("a");
+      expect(byId(root, "notes-notice").textContent).toContain("a.md");
+      expect(Object.keys(localStorage).filter((name) => name.includes("draft"))).toEqual([]);
+    });
+
+    it("forgets what was typed in one that the user deletes", async () => {
+      const fake = fakeNotes({ 1: { "a.md": "one", "b.md": "b" } });
+      localStorage.setItem("carson-notes.vault:1", JSON.stringify({ tabs: ["a.md", "b.md"], active: "b.md", expanded: [] }));
+      localStorage.setItem("carson-notes.draft:1:a.md", JSON.stringify({ version: "x", text: "typed last" }));
+      await start(fake);
+      file("a.md").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      await choose("menu-delete");
+      await choose("dialog-save");
+      expect(Object.keys(localStorage).filter((name) => name.includes("draft"))).toEqual([]);
+    });
+  });
+
   it("does not take its own slow saving for somebody else's", async () => {
     const fake = await start(fakeNotes({ 1: { "a.md": "" } }));
     await open("a.md");

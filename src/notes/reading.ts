@@ -4,7 +4,7 @@ import footnotes from "markdown-it-footnote";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import { drawDiagram } from "./diagram";
-import { type LinkTarget, nameOf, isNote, type Resolve, sectionOf, splitLink, titleOf } from "./links";
+import { type LinkTarget, nameOf, isNote, type Resolve, sectionOf, splitLink, titleOf, withoutMark } from "./links";
 
 /** What a rendered note needs from the app around it. */
 export interface Links {
@@ -25,9 +25,13 @@ export interface RenderOptions {
   resized?(): void;
   /** How many notes this one is shown in. */
   depth?: number;
+  /** How many notes are shown in the outermost one so far. */
+  embeds?: { count: number };
 }
 
 const MAX_DEPTH = 4;
+/** Each of them can show others in turn, so a few lines could ask for thousands. */
+const MAX_EMBEDS = 200;
 export const IMAGE = /\.(png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i;
 export const TAG = /^#([\p{L}\p{M}\p{N}_/-]*[\p{L}\p{M}_/-][\p{L}\p{M}\p{N}_/-]*)/u;
 const SCHEME = /^([a-z][a-z0-9+.-]*:|\/\/)/i;
@@ -133,7 +137,7 @@ export interface Properties {
 
 /** The properties between `---` at the start of a note. */
 export function propertiesOf(text: string): Properties {
-  const lines = text.split(/\r?\n/);
+  const lines = withoutMark(text).split(/\r?\n/);
   const end = lines[0]?.trimEnd() === "---" ? lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---") : -1;
   if (end < 0) return { lines: 0, values: [] };
   const clean = (value: string): string => value.trim().replace(/^(["'])(.*)\1$/, "$2");
@@ -155,9 +159,10 @@ export function propertiesOf(text: string): Properties {
 export function renderNote(links: Links, source: string, text: string, options: RenderOptions = {}): HTMLElement {
   const depth = options.depth ?? 0;
   const element = h("div", { class: "note-text" });
+  options = { embeds: { count: 0 }, ...options };
   const properties = propertiesOf(text);
   // Blank lines in their place, so that the lines below keep their numbers.
-  const body = properties.lines ? "\n".repeat(properties.lines) + text.split(/\r?\n/).slice(properties.lines).join("\n") : text;
+  const body = properties.lines ? "\n".repeat(properties.lines) + text.split(/\r?\n/).slice(properties.lines).join("\n") : withoutMark(text);
   // markdown-it escapes all text, and drops addresses such as `javascript:`.
   element.innerHTML = markdown.render(body, { docId: source });
 
@@ -292,6 +297,7 @@ async function showEmbed(links: Links, source: string, place: HTMLElement, depth
     } else if (!isNote(path)) {
       place.replaceChildren(h("a", { class: "note-link", href: "#", data: { target, anchor: "" }, text: nameOf(path) }));
     } else if (depth >= MAX_DEPTH) problem(`“${titleOf(path)}” is not shown: too many notes in each other`);
+    else if (options.embeds && (options.embeds.count += 1) > MAX_EMBEDS) problem(`“${titleOf(path)}” is not shown: too many notes in this one`);
     else {
       const text = await links.readNote(path);
       const part = anchor ? sectionOf(text, anchor) : null;
@@ -302,7 +308,7 @@ async function showEmbed(links: Links, source: string, place: HTMLElement, depth
         place.classList.add("note");
         place.replaceChildren(
           h("a", { class: "note-link embed-title", href: "#", data: { target, anchor }, text: anchor ? label : titleOf(path) }),
-          renderNote(links, path, shown, { resized: options.resized, depth: depth + 1 }),
+          renderNote(links, path, shown, { resized: options.resized, depth: depth + 1, embeds: options.embeds }),
         );
       }
     }

@@ -1,5 +1,7 @@
 /** Daily notes and templates, written as in Obsidian. */
 
+import type { Habits } from "./api";
+
 const two = (value: number): string => String(value).padStart(2, "0");
 
 const DAY_MS = 86_400_000;
@@ -79,9 +81,9 @@ export function formatDate(format: string, date: Date): string {
 }
 
 /** Fills in `{{title}}`, `{{date}}`, `{{time}}` and formats such as `{{date:DD/MM/YYYY}}`. */
-export function fillTemplate(template: string, title: string, date: Date): string {
+export function fillTemplate(template: string, title: string, date: Date, own: Partial<Pick<Habits, "date_format" | "time_format">> = {}): string {
   return template.replace(/\{\{\s*(title|date|time)\s*(?::([^}]+))?\}\}/gi, (_, name: string, format?: string) => {
     if (name.toLowerCase() === "title") return title;
-    return formatDate(format?.trim() ?? (name.toLowerCase() === "date" ? "YYYY-MM-DD" : "HH:mm"), date);
+    return formatDate(format?.trim() ?? (name.toLowerCase() === "date" ? (own.date_format ?? "YYYY-MM-DD") : (own.time_format ?? "HH:mm")), date);
   });
 }

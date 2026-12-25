@@ -90,19 +90,26 @@ export function linkTo(resolve: Resolve, source: string, path: string): string {
   return isNote(path) ? path.slice(0, -3) : path;
 }
 
+/** Without the byte order mark that some programs begin a file with. */
+export const withoutMark = (text: string): string => text.replace(/^\ufeff/, "");
+
 /** Lines that are text: not code and not the properties at the start. Counted from 1. */
 export function* proseLines(text: string): Generator<{ line: number; text: string }> {
-  const lines = text.split(/\r?\n/);
+  const lines = withoutMark(text).split(/\r?\n/);
   let from = 0;
   if (lines[0]?.trimEnd() === "---") {
     const end = lines.findIndex((line, index) => index > 0 && line.trimEnd() === "---");
     if (end > 0) from = end + 1;
   }
   let fence = "";
+  let depth = 0;
+  const quotes = (line: string): number => /^[\s>]*/.exec(line)![0].split(">").length - 1;
   // Text that is moved in is code after a blank line, but in a list it belongs to its item.
   let [afterBlank, inCode, inList] = [true, false, false];
   for (let index = from; index < lines.length; index += 1) {
     const line = lines[index];
+    // Code in a quote ends with it.
+    if (fence && quotes(line) < depth) [fence, afterBlank] = ["", true];
     if (fence) {
       const mark = /^[\s>]*(`{3,}|~{3,})\s*$/.exec(line)?.[1];
       if (mark && mark[0] === fence[0] && mark.length >= fence.length) {
@@ -125,7 +132,7 @@ export function* proseLines(text: string): Generator<{ line: number; text: strin
     }
     // Code can begin right behind the mark of a list.
     const mark = /^(?:[\s>]|[-*+]\s|\d{1,9}[.)]\s)*(`{3,}(?!.*`)|~{3,})/.exec(line)?.[1];
-    if (mark) fence = mark;
+    if (mark) [fence, depth] = [mark, quotes(line)];
     else yield { line: index + 1, text: line };
   }
 }

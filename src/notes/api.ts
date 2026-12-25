@@ -89,6 +89,9 @@ export interface Habits {
   daily_format: string;
   daily_template: string | null;
   template_folder: string;
+  /** How `{{date}}` and `{{time}}` are written, when the vault says so. */
+  date_format?: string | null;
+  time_format?: string | null;
 }
 
 export interface AiAccess {

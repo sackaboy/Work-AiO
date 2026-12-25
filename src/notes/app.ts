@@ -8,7 +8,7 @@ import { field, openDialog } from "../dialog";
 import { h } from "../dom";
 import type { Entry, NotesApi, Overview, Vault } from "./api";
 import { fillTemplate, formatDate } from "./daily";
-import { createNotePane, type Mode, MODES, type NotePane } from "./editor";
+import { createNotePane, draftOf, forgetDrafts, type Mode, MODES, type NotePane } from "./editor";
 import { createGraph, type GraphView } from "./graph";
 import { openImport } from "./importVaults";
 import { createResolver, fold, inFolder, isNote, nameOf, parentOf, type Resolve, titleOf } from "./links";
@@ -365,11 +365,30 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
     if (!search.element.hidden) search.refresh();
   }
 
+  /** Makes notes again that are gone, as something was typed in them that was never saved. */
+  function bringBack(lost: string[]): Promise<boolean> {
+    return attempt(async () => {
+      const own = vault!.id;
+      for (const path of lost) {
+        await api.createNote(own, path, draftOf(own, path)!);
+        forgetDrafts(own, path);
+      }
+      if (vault?.id !== own) return;
+      await refresh();
+      for (const path of lost) addTab(path);
+      draw();
+      keepVault();
+      tell(`Gone meanwhile, and made again with what you had typed: ${lost.join(", ")}`);
+    });
+  }
+
   function openAgain(before: Kept, paths: Set<string>): void {
     waiting = null;
     const open = new Set(tabs.map((tab) => tab.pane?.path()));
     for (const path of before.tabs) if (paths.has(path) && !open.has(path)) addTab(path);
     restoring = false;
+    const lost = before.tabs.filter((path) => !paths.has(path) && draftOf(vault!.id, path) !== null);
+    if (lost.length) void bringBack(lost);
     // Whoever has begun to write meanwhile goes on.
     const last = active ? null : (tabs.find((tab) => tab.pane?.path() === before.active) ?? tabs[0]);
     if (last) select(last);
@@ -725,6 +744,7 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
         const saved = await Promise.all(own.map((tab) => tab.pane!.flush()));
         if (saved.includes(false)) return "A note is not saved yet. Decide what to keep first.";
         await api.deleteEntry(vault!.id, path);
+        forgetDrafts(vault!.id, path);
         for (const tab of own) removeTab(tab);
         await refresh();
         return null;
@@ -777,7 +797,8 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
     return attempt(async () => {
       const pane = active?.pane;
       if (!vault || !pane) return;
-      const folder = (await api.readHabits(vault.id)).template_folder;
+      const habits = await api.readHabits(vault.id);
+      const folder = habits.template_folder;
       const templates = (overview?.notes ?? []).filter((note) => fold(note.path).startsWith(`${fold(folder)}/`));
       if (!templates.length) {
         tell(`There are no templates yet. Put notes into the folder “${folder}” to use them as templates.`);
@@ -795,7 +816,7 @@ export function createNotesApp(root: HTMLElement, api: NotesApi): void {
               items: bestMatches(templates, plain(query), (note) => plain(titleOf(note.path)), MAX_FOUND).map(({ path }) => ({
                 text: titleOf(path),
                 detail: parentOf(path),
-                open: () => void attempt(async () => pane.insert(fillTemplate(await links.readNote(path), titleOf(pane.path()), new Date()))),
+                open: () => void attempt(async () => pane.insert(fillTemplate(await links.readNote(path), titleOf(pane.path()), new Date(), habits))),
               })),
             },
           ],

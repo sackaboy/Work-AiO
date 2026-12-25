@@ -68,6 +68,11 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("own-pages")
+                .on_navigation(|_, url| is_own_page(url))
+                .build(),
+        )
         // Closing the window keeps syncing from the menu bar; Quit really exits.
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -227,6 +232,17 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+/// Whether a window may show this in place of its page. A link from a note or a ticket
+/// may not, as nothing would lead back; the menu of the web view offers to open it.
+pub fn is_own_page(url: &tauri::Url) -> bool {
+    let is_local = matches!(url.host_str(), Some("localhost" | "tauri.localhost"));
+    let pages = ["", "/", "/index.html", "/cli.html", "/notes.html"];
+    url.scheme() == "about"
+        || (is_local
+            && matches!(url.scheme(), "tauri" | "http" | "https")
+            && pages.contains(&url.path()))
 }
 
 fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {

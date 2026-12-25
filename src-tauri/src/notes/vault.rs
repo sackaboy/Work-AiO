@@ -12,7 +12,7 @@ use std::{
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::files::{FileContent, move_to_trash, read, version_of};
+use crate::files::{FileContent, MAX_BYTES, move_to_trash, read, version_of};
 
 /// Somebody who opens their home folder as a vault should not wait forever.
 const MAX_ENTRIES: usize = 50_000;
@@ -94,6 +94,14 @@ pub fn read_note(root: &Path, path: &str) -> Result<FileContent, String> {
     }
 }
 
+/// One that is larger could be written, but never be read again.
+fn check_size(text: &str) -> Result<(), String> {
+    if text.len() as u64 > MAX_BYTES {
+        return Err("a note cannot be larger than 2 MB".to_owned());
+    }
+    Ok(())
+}
+
 /// Saves and returns the new version. When the note is no longer the one that was
 /// read as `expected`, nothing is written and the result is `None`. Without
 /// `expected` it is written in any case.
@@ -103,6 +111,7 @@ pub fn write_note(
     text: &str,
     expected: Option<&str>,
 ) -> Result<Option<String>, String> {
+    check_size(text)?;
     let file = locate_note(root, path)?;
     let old = read(&file)?;
     if expected.is_some_and(|expected| version_of(&old) != expected) {
@@ -138,6 +147,7 @@ pub fn create_note(root: &Path, path: &str, text: &str) -> Result<String, String
     if !is_note(path) {
         return Err("the name of a note ends with .md".to_owned());
     }
+    check_size(text)?;
     let place = new_place(root, path)?;
     let mut file = fs::OpenOptions::new()
         .write(true)

@@ -62,6 +62,7 @@ describe("links", () => {
     expect(sectionOf(text, "Three end")).toEqual({ from: 13, to: 15 });
     expect(sectionOf(text, "^id")).toEqual({ from: 11, to: 12 });
     expect(sectionOf(text, "code")).toBeNull();
+    expect(headingsOf("> ```\n> # code\n\n# After").map((heading) => heading.text)).toEqual(["After"]);
     const list = "- ```sh\n  # code\n  ```\n# One\n1. ~~~\n   # code\n   ~~~\n# Two\n```\n```js\n# code\n```\n# Three";
     expect(headingsOf(list).map((heading) => heading.text)).toEqual(["One", "Two", "Three"]);
     expect(headingsOf("text\n\n    ```\n    # code\n\n    # code\n# One\n- item\n\n      # Two\n").map((heading) => heading.text)).toEqual(["One"]);
@@ -86,6 +87,9 @@ describe("daily notes and templates", () => {
     expect(weeks(2027, 0, 3)).toBe("2027-W02 2 2026-W53 53");
     expect(weeks(2027, 0, 4)).toBe("2027-W02 2 2027-W01 1");
     expect(fillTemplate("# {{title}}\n{{date}} {{time}} {{date:DD/MM}} {{other}}", "$& x", date)).toBe("# $& x\n2026-12-05 08:07 05/12 {{other}}");
+    // A vault can say how both are written when nothing else is asked for.
+    const own = { date_format: "DD/MM/YYYY", time_format: "HH[h]mm" };
+    expect(fillTemplate("{{date}} {{time}} {{date:YYYY}}", "", date, own)).toBe("05/12/2026 08h07 2026");
   });
 });
 
@@ -226,6 +230,25 @@ describe("reading", () => {
     // A link in it starts from there, and is followed once.
     click(shown.querySelector<HTMLElement>(":scope > .note-text a.note-link")!);
     expect(links.open.mock.calls).toEqual([["Other.md", { target: "Note", anchor: "" }, true]]);
+  });
+
+  it("does not show notes in each other without end", async () => {
+    const links = fakeLinks({ "Self.md": Array(20).fill("![[Self]]").join(" ") });
+    const element = renderNote(links, "x.md", "![[Self]]");
+    document.body.append(element);
+    await flush(60);
+    expect(element.querySelectorAll(".note-embed.note").length).toBeLessThanOrEqual(200);
+    expect(element.textContent).toContain("too many notes");
+  });
+
+  it("reads the start of a note that begins with a byte order mark", () => {
+    const text = "\ufeff---\na: 1\n---\n# One";
+    expect(propertiesOf(text).values).toEqual([{ name: "a", items: ["1"] }]);
+    expect(headingsOf(text)).toEqual([{ level: 1, text: "One", line: 4 }]);
+    expect(headingsOf("\ufeff# One")).toHaveLength(1);
+    expect(renderNote(fakeLinks(), "x.md", "\ufeff# One").querySelector("h1")!.textContent).toBe("One");
+    const state = EditorState.create({ doc: text, extensions: [noteLanguage()] });
+    expect(ensureSyntaxTree(state, text.length, 5000)!.topNode.firstChild!.name).toBe("Properties");
   });
 
   it("reads properties", () => {

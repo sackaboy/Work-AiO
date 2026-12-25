@@ -16,7 +16,7 @@ interface Source {
 
 /** Whether a note starts with properties. A `---` that has no end is only a line. */
 function hasProperties(source: Source): boolean {
-  if (!/^---[ \t]*\n([\w\p{L}-][^:\n]*:|---[ \t]*(\n|$))/u.test(source.read(0, Math.min(source.length, 1000)))) return false;
+  if (!/^\ufeff?---[ \t]*\n([\w\p{L}-][^:\n]*:|---[ \t]*(\n|$))/u.test(source.read(0, Math.min(source.length, 1000)))) return false;
   // They are short: seldom more than the first part is read.
   for (let size = 4000; ; size *= 4) {
     const all = size >= source.length;

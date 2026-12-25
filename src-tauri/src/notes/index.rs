@@ -44,7 +44,9 @@ static WIKI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[\[([^\[\]|#\n]*?)(?:#[^\[\]|\n]*?)?(?:\\?\|[^\[\]\n]*)?\]\]").unwrap()
 });
 static MARKDOWN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"\]\((?:<([^>\n]+)>|([^)\s<>]+))(?:[ \t]+"[^"\n]*")?\)"#).unwrap()
+    // An address can have brackets, as long as each is closed.
+    Regex::new(r#"\]\((?:<([^>\n]+)>|((?:[^()\s<>]|\([^()\s<>]*\))+))(?:[ \t]+"[^"\n]*")?\)"#)
+        .unwrap()
 });
 static SCHEME: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*:").unwrap());
@@ -142,6 +144,8 @@ fn header(text: &str) -> Range<usize> {
     let mut end = 0;
     for (index, line) in text.split_inclusive('\n').enumerate() {
         end += line.len();
+        // The first line can begin with a byte order mark.
+        let line = line.strip_prefix('\u{feff}').unwrap_or(line);
         let is_mark = line.trim_end() == "---";
         if index == 0 && !is_mark {
             break;
@@ -213,7 +217,8 @@ fn without_code(text: &str) -> String {
             .collect()
     };
     let mut prose = String::with_capacity(text.len());
-    let mut fence: Option<(char, usize)> = None;
+    // Its sign, its length and how deep it is in quotes.
+    let mut fence: Option<(char, usize, usize)> = None;
     // Text that is moved in is code after a blank line, but in a list it belongs to its item.
     // Neither is it between the properties, and nothing of them goes on below.
     let header = header(text).end;
@@ -224,8 +229,12 @@ fn without_code(text: &str) -> String {
             (fence, after_blank, in_list) = (None, true, false);
         }
         at += line.len();
-        // Code can be in a quote, such as a callout.
+        // Code can be in a quote, such as a callout, and ends with it.
         let mut start = line.trim_start_matches([' ', '\t', '>']);
+        let quotes = line[..line.len() - start.len()].matches('>').count();
+        if fence.is_some_and(|(_, _, depth)| quotes < depth) {
+            (fence, after_blank) = (None, true);
+        }
         if line.trim().is_empty() {
             after_blank = true;
         } else if fence.is_none() {
@@ -247,7 +256,7 @@ fn without_code(text: &str) -> String {
         let sign = start.chars().next().unwrap_or(' ');
         let run = start.chars().take_while(|other| *other == sign).count();
         match fence {
-            Some((mark, length)) => {
+            Some((mark, length, _)) => {
                 if sign == mark && run >= length && start[run..].trim().is_empty() {
                     fence = None;
                     // No text goes on behind it, just as after a blank line.
@@ -259,7 +268,7 @@ fn without_code(text: &str) -> String {
                 && run >= 3
                 && !(sign == '`' && start[run..].contains('`')) =>
             {
-                fence = Some((sign, run));
+                fence = Some((sign, run, quotes));
                 prose.push_str(&blank(line));
             }
             None => {

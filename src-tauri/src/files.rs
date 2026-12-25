@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 use crate::spaces::repository_root;
 
 /// Larger files are data rather than code, and would make the editor slow.
-const MAX_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct FileContent {

@@ -367,6 +367,9 @@ pub struct Habits {
     daily_format: String,
     daily_template: Option<String>,
     template_folder: String,
+    /// How `{{date}}` and `{{time}}` are written, when the vault says so.
+    date_format: Option<String>,
+    time_format: Option<String>,
 }
 
 /// What Obsidian was set to in this vault, or else the defaults of Work-AiO.
@@ -395,6 +398,8 @@ pub fn read_note_habits<R: Runtime>(
         daily_template: filled(text(&daily, "template")),
         template_folder: filled(text(&templates, "folder"))
             .unwrap_or_else(|| "Templates".to_owned()),
+        date_format: filled(text(&templates, "dateFormat")),
+        time_format: filled(text(&templates, "timeFormat")),
     })
 }
 

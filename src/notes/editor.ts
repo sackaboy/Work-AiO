@@ -23,6 +23,18 @@ const SAVE_MS = 400;
 const DRAFT = "carson-notes.draft:";
 const lines = (text: string): string[] => text.split(/\r\n?|\n/);
 
+/** What was typed last in a note and is not saved yet. */
+export function draftOf(vault: number, path: string): string | null {
+  const kept = localStorage.getItem(`${DRAFT}${vault}:${path}`);
+  return kept && (JSON.parse(kept) as { text: string }).text;
+}
+
+/** Of a note, or of all notes in a folder. */
+export function forgetDrafts(vault: number, path: string): void {
+  const start = `${DRAFT}${vault}:${path}`;
+  for (const key of Object.keys(localStorage)) if (key === start || key.startsWith(`${start}/`)) localStorage.removeItem(key);
+}
+
 export interface NotePane {
   element: HTMLElement;
   path(): string;
@@ -119,7 +131,7 @@ export function createNotePane(options: PaneOptions): NotePane {
   const conflict = h(
     "div",
     { class: "notice editor-conflict", role: "alert", testid: "note-conflict", hidden: true },
-    h("span", { text: "Another program, such as Obsidian or an agent, changed this note while you were typing." }),
+    h("span", { text: "Another program, such as Obsidian or an agent, changed or removed this note while you were typing." }),
     h("button", { type: "button", class: "button small", testid: "keep-mine", text: "Keep mine", on: { click: () => void save(true) } }),
     h("button", { type: "button", class: "button small", testid: "take-theirs", text: "Take theirs", on: { click: () => void load(true) } }),
   );
@@ -282,7 +294,13 @@ export function createNotePane(options: PaneOptions): NotePane {
     const doc = view!.state.doc;
     const text = view!.state.sliceDoc();
     try {
-      const next = await api.writeNote(vault, path, text, overwrite ? null : version);
+      const next = await api.writeNote(vault, path, text, overwrite ? null : version).catch(async (thrown) => {
+        if (!errorMessage(thrown).includes("no longer exists")) throw thrown;
+        // Somebody moved or deleted it. The user chooses, as when it was changed.
+        if (!overwrite) return null;
+        await api.createNote(vault, path, text);
+        return (await api.readNote(vault, path)).version;
+      });
       conflict.hidden = next !== null;
       if (next === null) return false;
       error = null;

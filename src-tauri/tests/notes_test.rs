@@ -321,6 +321,58 @@ impl Sorted for Moved {
 }
 
 #[test]
+fn a_note_never_grows_beyond_what_can_be_read() {
+    let folder = Folder::new(&[("a.md", "short")]);
+    let huge = "x".repeat(2 * 1024 * 1024 + 1);
+    let error = vault::write_note(&folder.0, "a.md", &huge, None).unwrap_err();
+    assert!(error.contains("2 MB"), "{error}");
+    assert_eq!(folder.read("a.md"), "short");
+    assert!(vault::create_note(&folder.0, "b.md", &huge).is_err());
+    assert_eq!(paths(&folder.0), ["a.md"]);
+    vault::write_note(&folder.0, "a.md", &huge[1..], None).unwrap();
+    assert!(vault::read_note(&folder.0, "a.md").is_ok());
+}
+
+#[test]
+fn a_link_can_have_brackets_in_its_address() {
+    let vault = Folder::new(&[
+        ("Note (1).md", ""),
+        (
+            "a.md",
+            "([x](Note%20(1).md#part)) [y](https://a.b/c_(d)) #tag",
+        ),
+    ]);
+    Index::default()
+        .move_entry(&vault.0, "Note (1).md", "New.md")
+        .unwrap();
+    assert_eq!(
+        vault.read("a.md"),
+        "([x](New.md#part)) [y](https://a.b/c_(d)) #tag"
+    );
+}
+
+#[test]
+fn code_in_a_quote_ends_with_the_quote() {
+    let note = Note::parse("> [!note]\n> ```\n> [[code]]\n\n[[A]] #tag\n".to_owned());
+    assert_eq!(note.links.len(), 1);
+    assert_eq!(note.links[0].target, "A");
+    assert_eq!(note.tags.iter().collect::<Vec<_>>(), ["tag"]);
+}
+
+/// Windows programs begin a file with a sign that says how it is encoded.
+#[test]
+fn a_note_can_begin_with_a_byte_order_mark() {
+    let start = "\u{feff}---\ntags: [a]\nup: \"[[Old]]\"\n---\n";
+    let note = Note::parse(start.to_owned());
+    assert_eq!(note.tags.iter().collect::<Vec<_>>(), ["a"]);
+    let vault = Folder::new(&[("Old.md", ""), ("a.md", start)]);
+    Index::default()
+        .move_entry(&vault.0, "Old.md", "New.md")
+        .unwrap();
+    assert_eq!(vault.read("a.md"), start.replace("Old", "New"));
+}
+
+#[test]
 fn code_in_lists_and_indented_code_ends_where_it_should() {
     let text = "- ```bash\n  ls [[code]]\n  ```\n\n1. ~~~\n   [[code]]\n   ~~~\nxem [[Kế hoạch]] #du-an\n\n    [[code]] #code\n\n    [[code]]\ntext\n    [[same paragraph]]\n\n- item\n\n    [[in the item]]\n";
     let note = Note::parse(text.to_owned());
