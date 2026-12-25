@@ -26,6 +26,24 @@ pub const FRAME_SCRIPT: &str = "if (window !== window.top) {
     for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
         Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
     }
+    // Shortcuts of the window work also while a panel has the focus. Of other keys only is told
+    // that there was one: Shift twice counts when nothing is in between.
+    if (window.parent === window.top) {
+        const tell = (event) => {
+            if (!event.isTrusted) return;
+            const { type, metaKey, ctrlKey, altKey, shiftKey, repeat } = event;
+            const letter = event.key.toLowerCase();
+            const isOurs = metaKey && !ctrlKey && !altKey && (shiftKey ? letter === 'f' : letter === 'w');
+            if (isOurs) {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            }
+            const key = isOurs || event.key === 'Shift' ? event.key : 'Unidentified';
+            window.top.postMessage({ keyboard: type, key, metaKey, ctrlKey, altKey, shiftKey, repeat }, '*');
+        };
+        window.addEventListener('keydown', tell, true);
+        window.addEventListener('keyup', tell, true);
+    }
 }";
 
 impl Plugins {

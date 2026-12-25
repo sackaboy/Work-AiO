@@ -16,6 +16,8 @@ export interface LookChoice {
 let theme: PluginTheme | null = null;
 let icons: Record<string, string> = {};
 const listeners = new Set<() => void>();
+/** The last call of `applyLook`. */
+let lastTurn = 0;
 
 /** Calls back when colours or icons change, until the function that it returns is called. */
 export function onLook(listener: () => void): () => void {
@@ -39,12 +41,15 @@ const propertiesOf = (of: PluginTheme | null): Array<[name: string, color: strin
 
 /** Shows what was chosen, as far as its plugin is on. */
 export async function applyLook(api: PluginsApi, plugins: Plugin[]): Promise<void> {
+  const turn = (lastTurn += 1);
   const choice = chosenLook();
   const manifestOf = (id: string | undefined | null) => plugins.find((plugin) => plugin.id === id && plugin.enabled)?.manifest;
   const nextTheme = manifestOf(choice.theme?.plugin)?.themes.find(({ name }) => name === choice.theme?.name) ?? null;
   const hasIcons = choice.icons !== null && manifestOf(choice.icons);
   // Without them files have the usual icon.
   const nextIcons = hasIcons ? await api.readPluginIcons(choice.icons!).catch(() => ({})) : {};
+  // Something else was chosen while the icons were read.
+  if (turn !== lastTurn) return;
   if (JSON.stringify([nextTheme, nextIcons]) === JSON.stringify([theme, icons])) return;
   const { style } = document.documentElement;
   for (const [name] of propertiesOf(theme)) style.removeProperty(name);

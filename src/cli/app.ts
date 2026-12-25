@@ -204,7 +204,7 @@ export function createCliApp(
     select,
     isListed: (target) => findProject(spaces, target) !== null,
     currentPath: () => currentTab()?.path ?? null,
-    openText: (target, path) => groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path)?.pane.text?.() ?? null,
+    openText: (target, path) => fileTab(target, path)?.pane.text?.() ?? null,
     openFile,
     tabs: (target) => (target ? tabsIn(groups.get(keyOf(target)) ?? noProject) : allTabs()),
     addTab: (target, create) => addTab(target, "curl", null, create),
@@ -222,9 +222,10 @@ export function createCliApp(
   const plugins = createRegistry(builtIn);
   const installed = createInstalled(api, {
     open: openCommand,
-    showProblems(target, path, problems) {
-      groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path)?.pane.showProblems?.(problems);
+    showProblems(target, path, problems, complete) {
+      fileTab(target, path)?.pane.showProblems?.(problems, complete);
     },
+    isSaved: async (target, path) => !(await fileTab(target, path)?.pane.isBusy()),
     report(message) {
       error = message;
       render();
@@ -295,7 +296,7 @@ export function createCliApp(
   /** Shows the window with the plugins as they are now. */
   async function refreshPlugins(): Promise<void> {
     await loadPlugins();
-    for (const tab of allTabs()) tab.pane.refreshPlugins?.();
+    for (const tab of allTabs()) tab.pane.refreshPlugins?.(installed.isOn);
     showRight(rightView);
     render();
   }
@@ -364,6 +365,9 @@ export function createCliApp(
   const allTabs = (): Tab[] => [...pinnedTabs, ...Array.from(groups.values()).flatMap(({ tabs }) => tabs)];
   const databaseTabs = (ids: number[]): Tab[] =>
     allTabs().filter((tab) => tab.source !== undefined && ids.includes(tab.source.connection.id));
+
+  const fileTab = (target: Target, path: string): Tab | undefined =>
+    groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path);
 
   /** A pinned tab has no group. */
   function findTab(id: number): { group: Group | null; tab: Tab } | null {

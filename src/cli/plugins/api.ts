@@ -80,6 +80,11 @@ export interface Problem {
   message: string;
 }
 
+/** A problem with the plugin that found it. */
+export interface FoundProblem extends Problem {
+  plugin: string;
+}
+
 /** What a program did that ran in the background. */
 export interface TaskResult {
   /** Null when it was stopped. */

@@ -268,12 +268,16 @@ pub fn run() {
 /// Whether a window may show this in place of its page. A link from a note or a ticket
 /// may not, as nothing would lead back; the menu of the web view offers to open it.
 pub fn is_own_page(url: &tauri::Url) -> bool {
-    let is_local = matches!(url.host_str(), Some("localhost" | "tauri.localhost"));
+    let is_app = match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        // While developing, the pages come from `devUrl`. Other ports are other programs.
+        "http" => {
+            tauri::is_dev() && url.host_str() == Some("localhost") && url.port() == Some(1420)
+        }
+        _ => false,
+    };
     let pages = ["", "/", "/index.html", "/cli.html", "/notes.html"];
-    url.scheme() == "about"
-        || (is_local
-            && matches!(url.scheme(), "tauri" | "http" | "https")
-            && pages.contains(&url.path()))
+    url.scheme() == "about" || (is_app && pages.contains(&url.path()))
 }
 
 fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {

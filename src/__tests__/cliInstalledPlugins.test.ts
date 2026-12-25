@@ -179,6 +179,8 @@ describe("Installing a plugin", () => {
     expect(titles()).toEqual([]);
     expect(maybe(root, `toggle-panel:${ID}:main`)).toBeNull();
     expect(maybe(root, "plugin-panel")).toBeNull();
+    // Not in what is behind the dialog.
+    expect(document.activeElement).toBe(byId(root, "plugin-source"));
   });
 
   it("lists one that is broken, which then adds nothing", async () => {
@@ -224,6 +226,24 @@ describe("Themes and icons", () => {
     expect(color("--bg")).toBe("#010203");
     byId<HTMLInputElement>(root, "plugin-toggle").click();
     await flush();
+  });
+});
+
+describe("Icons that are chosen quickly", () => {
+  it("are those of the last choice", async () => {
+    const { api } = await openApp();
+    let read = (_icons: Record<string, string>): void => {};
+    api.readPluginIcons.mockImplementationOnce(() => new Promise((resolve) => (read = resolve as typeof read)));
+    await openSettings();
+    const icons = byId<HTMLSelectElement>(root, "look-icons");
+    for (const value of [ID, ""]) {
+      icons.value = value;
+      icons.dispatchEvent(new Event("change"));
+      await flush();
+    }
+    read({ "*.go": "data:late" });
+    await flush();
+    expect(root.querySelector(".file-picture")).toBeNull();
   });
 });
 
@@ -301,14 +321,64 @@ describe("Checks", () => {
     expect(api.runPluginCheck).toHaveBeenCalledTimes(1);
   });
 
-  it("say when they could not run", async () => {
+  const checkFile = async (): Promise<void> => {
+    rightClick(all(root, "tab")[0].parentElement!);
+    click(byId(root, "check-file"));
+    await flush();
+  };
+  const problem: Problem = { line: 3, column: 6, severity: "error", message: "main is wrong" };
+
+  it("take their marks away when the plugin is turned off", async () => {
     const { api } = await openApp();
-    await openFile("main.go");
+    const view = await openFile("main.go");
+    api.runPluginCheck.mockResolvedValueOnce([problem]);
+    await checkFile();
+    expect(diagnosticCount(view.state)).toBe(1);
+    await openSettings();
+    byId<HTMLInputElement>(root, "plugin-toggle").click();
+    await flush();
+    expect(diagnosticCount(view.state)).toBe(0);
+    expect(byId(root, "editor-status").textContent).toBe("");
+  });
+
+  it("ask to save first, as they read the file from disk", async () => {
+    const { api } = await openApp();
+    const view = await openFile("main.go");
+    view.dispatch({ changes: { from: 0, insert: "// a\n" } });
+    await checkFile();
+    expect(api.runPluginCheck).not.toHaveBeenCalled();
+    expect(byId(root, "notice").textContent).toContain("Save main.go first");
+  });
+
+  it("run one at a time, and once for what was saved several times", async () => {
+    const { api } = await openApp();
+    const view = await openFile("main.go");
+    localStorage.setItem("carson-cli.checks", JSON.stringify([space.path]));
+    const waiting: Array<(problems: Problem[]) => void> = [];
+    api.runPluginCheck.mockImplementation(() => new Promise((resolve) => waiting.push(resolve)));
+    for (let time = 0; time < 3; time += 1) await save(view);
+    expect(api.runPluginCheck).toHaveBeenCalledTimes(1);
+    waiting[0]([]);
+    await flush();
+    expect(api.runPluginCheck).toHaveBeenCalledTimes(2);
+    waiting[1]([problem]);
+    await flush();
+    expect(api.runPluginCheck).toHaveBeenCalledTimes(2);
+    expect(diagnosticCount(view.state)).toBe(1);
+  });
+
+  it("say when they could not run, and keep what was marked", async () => {
+    const { api } = await openApp();
+    const view = await openFile("main.go");
+    api.runPluginCheck.mockResolvedValueOnce([problem]);
+    await checkFile();
     api.runPluginCheck.mockRejectedValueOnce("Go vet: go could not be started");
     rightClick(all(root, "tab")[0].parentElement!);
     click(byId(root, "check-file"));
     await flush();
     expect(byId(root, "notice").textContent).toContain("could not be started");
+    expect(diagnosticCount(view.state)).toBe(1);
+    expect(byId(root, "editor-status").textContent).toBe("1 problem");
   });
 });
 
@@ -347,5 +417,22 @@ describe("Panels", () => {
     // From elsewhere, or no question at all.
     expect(await ask({ id: 7, method: "project" }, window)).toBeUndefined();
     expect(await ask("hello")).toBeUndefined();
+
+    // Shortcuts, but only while the user is in the panel.
+    const keys = vi.fn();
+    window.addEventListener("keydown", (event) => event.key === "w" && event.metaKey && keys(), true);
+    const press = { keyboard: "keydown", key: "w", metaKey: true };
+    await ask(press);
+    expect(keys).not.toHaveBeenCalled();
+    vi.spyOn(document, "activeElement", "get").mockReturnValue(frame);
+    await ask(press);
+    vi.restoreAllMocks();
+    expect(keys).toHaveBeenCalledTimes(1);
+
+    // Another page in the frame gets no answers.
+    frame.dispatchEvent(new Event("load"));
+    frame.dispatchEvent(new Event("load"));
+    expect(frame.isConnected).toBe(false);
+    expect(byId(root, "plugin-panel").textContent).toContain("left its page");
   });
 });

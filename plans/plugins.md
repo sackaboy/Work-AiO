@@ -68,7 +68,9 @@ Bản này chỉ làm **lõi**. Plugin duy nhất đi kèm là **Curl**. Plugin 
 - `src-tauri/src/commands/plugins.rs` (mới), `commands/mod.rs`, `lib.rs`: lệnh cho giao diện.
 - `src-tauri/src/commands/curl.rs`: từ chối khi Curl tắt, sau bước kiểm tra cửa sổ.
 - `src-tauri/src/terminal.rs`: mở terminal với một lệnh của plugin.
-- `src-tauri/tests/plugins_test.rs` (mới), `tests/cli_window_test.rs`: test.
+- `src-tauri/src/git_branches.rs`: cho module plugin dùng chung phần chạy git và đọc output có giới hạn.
+- `src-tauri/src/commands/cli.rs`: tách phần gửi output của terminal để dùng chung.
+- `src-tauri/tests/plugins_test.rs`, `tests/plugins_install_test.rs` (mới), `tests/cli_window_test.rs`, `tests/navigation_test.rs`: test.
 
 **Frontend**
 - `src/cli/plugins/` (mới): `api.ts`, `registry.ts` (panel, menu, nút trong editor của plugin đang bật), `settings.ts` (hộp thoại Settings), `look.ts` (áp màu và icon), `installed.ts` (menu, lệnh, `checks`), `panel.ts` (khung cách ly).
@@ -76,7 +78,7 @@ Bản này chỉ làm **lõi**. Plugin duy nhất đi kèm là **Curl**. Plugin 
 - `src/cli/app.ts`, `api.ts`, `tabs.ts`, `files.ts`: lấy panel, menu, icon từ registry; nút `⚙`; tab chạy lệnh plugin không bị tính là agent.
 - `src/cli/editor.ts`, `terminal.ts`, `theme.ts`, `curl/pane.ts`, `database/consoleTab.ts`: màu lấy từ một chỗ; bật/tắt ▶ và lỗi code không phải mở lại file.
 - `src/cli/cli.css`: Settings, icon, gạch chân lỗi.
-- `src/__tests__/cliPlugins.test.ts` (mới): test giao diện.
+- `src/__tests__/cliPlugins.test.ts`, `src/__tests__/cliInstalledPlugins.test.ts` (mới): test giao diện.
 - `package.json`: khai báo `@codemirror/lint`.
 
 **Tài liệu và phiên bản**

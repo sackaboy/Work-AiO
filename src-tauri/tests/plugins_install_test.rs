@@ -188,6 +188,30 @@ fn the_newest_version_is_installed_and_then_updated() {
 }
 
 #[test]
+fn an_update_never_goes_back_and_a_broken_plugin_is_repaired() {
+    let place = Place::new("back");
+    let (plugins, repository) = (&place.plugins, &place.repository);
+    place.release("v2.0.0-rc.1", &plain("Soon"));
+    place.install(&format!("{ID}@v2.0.0-rc.1")).unwrap();
+    let none = plugins.prepare(repository, ID).unwrap_err();
+    assert!(none.contains("no newer release"), "{none}");
+    place.release("v1.5.0", &plain("Old"));
+    let older = plugins.prepare(repository, ID).unwrap_err();
+    assert!(older.contains("no newer release"), "{older}");
+    // One that is named is taken, and the real version comes after its candidates.
+    let named = plugins.prepare(repository, &format!("{ID}@v1.5.0"));
+    assert_eq!(named.unwrap().version, "v1.5.0");
+    place.release("v2.0.0", &plain("Two"));
+    place.install(ID).unwrap();
+
+    plugins.set_data(repository, ID, "k", Some("v")).unwrap();
+    assert!(place.install(ID).unwrap_err().contains("installed already"));
+    fs::write(place.installed().join("plugin.json"), "{").unwrap();
+    place.install(ID).unwrap();
+    assert_eq!(plugins.data(repository, ID, "k"), Ok(Some("v".to_owned())));
+}
+
+#[test]
 fn a_version_that_was_moved_is_refused_also_after_it_was_removed() {
     let place = Place::new("moved");
     place.release("v1.0.0", &plain("One"));
@@ -290,6 +314,11 @@ fn a_manifest_is_checked_before_it_is_used() {
         let error = read(&other).unwrap_err();
         assert!(error.contains(reason), "{pointer} {value}: {error}");
     }
+    let mut many = whole.clone();
+    many["icons"] = (0..501)
+        .map(|index| (format!("*.a{index}"), json!("icons/go.svg")))
+        .collect();
+    assert!(read(&many).unwrap_err().contains("500 icons"));
     let mut unknown = whole.clone();
     unknown["postinstall"] = json!("x");
     assert!(read(&unknown).unwrap_err().contains("unknown field"));

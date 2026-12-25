@@ -77,11 +77,17 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   async function draw(): Promise<void> {
     try {
       const plugins = await events.list();
-      list.replaceChildren(...plugins.map((plugin) => pluginRow(plugin, events, { prepare, changed: draw, turned: drawChoices })));
+      list.replaceChildren(...plugins.map((plugin) => pluginRow(plugin, events, { prepare, changed, turned: drawChoices })));
       drawChoicesOf(plugins);
     } catch (thrown) {
       list.replaceChildren(h("li", { class: "plugin dialog-error", role: "alert", text: errorMessage(thrown) }));
     }
+  }
+
+  /** The button that was pressed is gone, and tabs behind the dialog may have taken the focus. */
+  async function changed(): Promise<void> {
+    source.focus();
+    await draw();
   }
 
   async function drawChoices(): Promise<void> {
@@ -163,13 +169,13 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
       offer.hidden = true;
       offer.replaceChildren();
     };
-    const install = button("plugin-install", replaces ? "Update" : "Install", () => {
+    const install = button("plugin-install", "Install", () => {
       install.disabled = true;
       events.install(token).then(
         () => {
           close();
           source.value = "";
-          void draw();
+          void changed();
         },
         (thrown) => offer.replaceChildren(h("p", { class: "dialog-error", testid: "plugin-error", role: "alert", text: errorMessage(thrown) })),
       );

@@ -1,6 +1,6 @@
 import { type LanguageSupport, LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { setDiagnostics } from "@codemirror/lint";
+import { type Diagnostic, forEachDiagnostic, setDiagnostics } from "@codemirror/lint";
 import { Compartment, EditorState, type Extension, type Text, Transaction } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
@@ -11,7 +11,7 @@ import type { CliApi, Target } from "./api";
 import { isWithin } from "./files";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
-import type { Problem } from "./plugins/api";
+import type { FoundProblem } from "./plugins/api";
 import { findInFile } from "./searchPanel";
 import type { TerminalPane } from "./terminal";
 import { codeColors } from "./theme";
@@ -27,10 +27,13 @@ export interface FilePane extends TerminalPane {
   reveal(line: number, column?: number): void;
   /** What is on screen, or null when the file is not read yet. */
   text(): string | null;
-  /** A plugin was turned on or off. */
-  refreshPlugins(): void;
-  /** Marks what checks found in the file as it is on disk, in place of what they found before. */
-  showProblems(problems: Problem[]): void;
+  /** Plugins were turned on or off. What one that is not on any more had marked is taken away. */
+  refreshPlugins(isOn: (plugin: string) => boolean): void;
+  /**
+   * Marks what checks found in the file as it is on disk, in place of what they found before.
+   * Only when they are `complete`, finding nothing means that there is nothing.
+   */
+  showProblems(problems: FoundProblem[], complete: boolean): void;
 }
 
 /** A right click on selected code. */
@@ -86,6 +89,8 @@ export function moveDrafts({ spaceId, project }: Target, from: string, to: strin
     localStorage.setItem(draftKey({ spaceId, project }, to + path.slice(from.length)), draft);
   }
 }
+
+const countOf = (problems: number): string => (problems ? `${problems} problem${problems > 1 ? "s" : ""}` : "");
 
 /** Windows line ends only when every line has them; otherwise nothing is converted. */
 export function lineSeparatorOf(text: string): string {
@@ -375,23 +380,32 @@ export function createFilePane(
       reveal();
     },
     text: () => view?.state.sliceDoc() ?? null,
-    showProblems(problems) {
+    showProblems(problems, complete) {
       // The lines would not be right any more.
       if (!view || isDirty()) return;
       const { doc } = view.state;
-      const diagnostics = problems.map(({ line: number, column, severity, message }) => {
+      const diagnostics = problems.map(({ line: number, column, severity, message, plugin }) => {
         const line = doc.line(Math.max(1, Math.min(doc.lines, number)));
         const from = Math.min(line.to, line.from + (column || 1) - 1);
         // Without a column the whole line is meant, else the word that is there.
         const word = column ? view!.state.wordAt(from) : null;
-        return { from, to: Math.max(from, word?.to ?? line.to), severity, message };
+        return { from, to: Math.max(from, word?.to ?? line.to), severity, message, source: plugin };
       });
       view.dispatch(setDiagnostics(view.state, diagnostics));
-      const count = problems.length;
-      checked = count ? `${count} problem${count > 1 ? "s" : ""}` : "No problems";
+      checked = countOf(problems.length) || (complete ? "No problems" : "");
       update();
     },
-    refreshPlugins: () => view?.dispatch({ effects: plugins.reconfigure(extras(() => path)) }),
+    refreshPlugins(isOn) {
+      if (!view) return;
+      view.dispatch({ effects: plugins.reconfigure(extras(() => path)) });
+      const marked: Diagnostic[] = [];
+      forEachDiagnostic(view.state, (diagnostic, from, to) => marked.push({ ...diagnostic, from, to }));
+      const kept = marked.filter(({ source }) => source !== undefined && isOn(source));
+      if (kept.length === marked.length) return;
+      view.dispatch(setDiagnostics(view.state, kept));
+      checked = countOf(kept.length);
+      update();
+    },
     async refresh() {
       if (!isDirty()) await load();
     },

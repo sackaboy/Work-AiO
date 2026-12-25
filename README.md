@@ -279,8 +279,8 @@ it is off: *Curl*, the one that comes with the app, then has no list, no `▶` a
 Others are installed from GitHub: enter `github.com/owner/repo`, or `github.com/owner/repo@v1.2.0` for a certain
 version. A plugin can add themes, file icons, commands to run or debug code, checks that mark problems in it, and
 panels. Before it is installed you see its version and every program that it can start. These programs can do
-whatever you can, so install only what you trust; the app starts nothing else of a plugin, and nothing while it
-is installed. The page of a panel has no access to the app and can neither load nor send anything over the network, but
+whatever you can, so install only what you trust. The app starts nothing else of a plugin, and nothing at all while
+installing it. The page of a panel has no access to the app and can neither load nor send anything over the network, but
 it can start the commands of its plugin, and it can make this Mac connect to a server whose name it chooses.
 
 *Update…* shows a new version in the same way. The app remembers the commit of each version, and refuses one that

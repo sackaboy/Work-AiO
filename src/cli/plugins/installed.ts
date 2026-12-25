@@ -3,7 +3,8 @@ import { h } from "../../dom";
 import type { CliApi, Target, TerminalEvents, TerminalSize } from "../api";
 import type { MenuItem } from "../menu";
 import type { SidePanel } from "../panel";
-import type { Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, Problem } from "./api";
+import type { Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, FoundProblem } from "./api";
+import { keyOf } from "../spaces";
 import { matchesFile } from "./look";
 import { createPluginPanel, type PagePanel } from "./panel";
 
@@ -16,7 +17,10 @@ export type StartCommand = (size: TerminalSize, events: TerminalEvents) => Promi
 export interface InstalledHost {
   /** Opens a tab for a command of a plugin. */
   open(target: Target, plugin: string, title: string, start: StartCommand): void;
-  showProblems(target: Target, path: string, problems: Problem[]): void;
+  /** `complete` tells whether all checks could run. */
+  showProblems(target: Target, path: string, problems: FoundProblem[], complete: boolean): void;
+  /** Whether the open file is on disk as it is on screen. */
+  isSaved(target: Target, path: string): Promise<boolean>;
   report(message: string): void;
   nameOf(target: Target): string;
   /** Puts a new panel to the others. */
@@ -32,6 +36,7 @@ export interface Installed {
   checkMenu(target: Target, path: string): MenuItem[];
   check(target: Target, path: string): Promise<void>;
   hasChecks(): boolean;
+  isOn(plugin: string): boolean;
 }
 
 /** Projects, by their path, whose files are checked when they are saved. */
@@ -49,6 +54,8 @@ export function setChecked(projectPath: string, on: boolean): void {
 export function createInstalled(api: CliApi, host: InstalledHost): Installed {
   let plugins: Array<{ id: string; manifest: Manifest }> = [];
   const panels = new Map<string, { version: string; label: string; panel: PagePanel }>();
+  /** What is checked in each project now, with what waits for it. */
+  const queues = new Map<string, Promise<void>>();
   /** The last check of each file. */
   const turns = new Map<string, number>();
   let lastTurn = 0;
@@ -58,25 +65,48 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
       manifest.checks.filter(({ files }) => matchesFile(files, path)).map((check) => ({ plugin: id, check: check.id })),
     );
 
+  /**
+   * One after the other in a project: two builds at once would write to the same files. What
+   * was saved again before its turn is only checked once.
+   */
   async function check(target: Target, path: string): Promise<void> {
-    const checks = checksOf(path);
-    if (!checks.length) return;
+    if (!checksOf(path).length) return;
     const key = JSON.stringify([target, path]);
     const turn = (lastTurn += 1);
     turns.set(key, turn);
-    const results = await Promise.allSettled(checks.map((item) => api.runPluginCheck(item.plugin, item.check, target, path)));
-    // It was saved again meanwhile.
-    if (turns.get(key) !== turn) return;
-    turns.delete(key);
-    // Without those that were turned off meanwhile.
-    const kept = results.filter((_, index) => plugins.some(({ id }) => id === checks[index].plugin));
-    host.showProblems(
-      target,
-      path,
-      kept.flatMap((result) => (result.status === "fulfilled" ? result.value : [])),
-    );
-    const failures = kept.flatMap((result) => (result.status === "rejected" ? errorMessage(result.reason) : []));
+    const project = keyOf(target);
+    const mine = (queues.get(project) ?? Promise.resolve()).then(() => (turns.get(key) === turn ? runChecks(target, path) : undefined));
+    queues.set(project, mine);
+    await mine;
+    if (turns.get(key) === turn) turns.delete(key);
+    if (queues.get(project) === mine) queues.delete(project);
+  }
+
+  async function runChecks(target: Target, path: string): Promise<void> {
+    const problems: FoundProblem[] = [];
+    const failures: string[] = [];
+    let ran = 0;
+    const isOn = (plugin: string): boolean => plugins.some(({ id }) => id === plugin);
+    for (const { plugin, check: id } of checksOf(path)) {
+      // It can have been turned off since, also while it ran.
+      if (!isOn(plugin)) continue;
+      try {
+        const found = await api.runPluginCheck(plugin, id, target, path);
+        if (!isOn(plugin)) continue;
+        ran += 1;
+        problems.push(...found.map((problem) => ({ ...problem, plugin })));
+      } catch (thrown) {
+        if (isOn(plugin)) failures.push(errorMessage(thrown));
+      }
+    }
+    // When none ran, nothing is known about the file: what was marked before stays.
+    if (ran) host.showProblems(target, path, problems, !failures.length);
     if (failures.length) host.report(failures.join("\n"));
+  }
+
+  async function checkNow(target: Target, path: string): Promise<void> {
+    if (await host.isSaved(target, path)) return check(target, path);
+    host.report(`Save ${path} first: checks read the file from disk.`);
   }
 
   return {
@@ -116,8 +146,9 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
           })),
       ),
     checkMenu: (target, path) =>
-      checksOf(path).length ? [{ label: "Check file", testid: "check-file", run: () => void check(target, path) }] : [],
+      checksOf(path).length ? [{ label: "Check file", testid: "check-file", run: () => void checkNow(target, path) }] : [],
     check,
+    isOn: (plugin) => plugins.some(({ id }) => id === plugin),
     hasChecks: () => plugins.some(({ manifest }) => manifest.checks.length > 0),
   };
 }

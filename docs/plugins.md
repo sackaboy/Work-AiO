@@ -140,3 +140,6 @@ const { code, output, error } = await ask("run", { command: "list", input: "text
 | `set` with `key`, `value` | Saves a text of 1 MB at most; null removes it. Not encrypted, and gone when the plugin is removed |
 
 A panel that needs the network, such as one that sends requests, does that with a command.
+
+The page has to stay where it is: when it loads another one, or itself again, the app closes it. `Cmd+W` and
+`Cmd+Shift+F` belong to the window and do not reach the page.

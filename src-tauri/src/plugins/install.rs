@@ -79,19 +79,18 @@ pub(super) struct Pending {
     folder: PathBuf,
 }
 
-/// Versions with something after a `-` come before the real one and are only taken when named.
+/// To compare versions. One with something after a `-` comes before the real one.
+fn number_of(version: &str) -> Option<(u64, u64, u64, bool)> {
+    let found = VERSION.captures(version)?;
+    let part = |index: usize| found[index].parse().ok();
+    Some((part(1)?, part(2)?, part(3)?, found.get(4).is_none()))
+}
+
+/// Versions with something after a `-` are only taken when they are named.
 fn newest(tags: &[(String, String)]) -> Option<&(String, String)> {
-    let number = |tag: &str| {
-        let found = VERSION.captures(tag)?;
-        if found.get(4).is_some() {
-            return None;
-        }
-        let part = |index: usize| found[index].parse::<u64>().ok();
-        Some((part(1)?, part(2)?, part(3)?))
-    };
     tags.iter()
-        .filter(|(tag, _)| number(tag).is_some())
-        .max_by_key(|(tag, _)| number(tag))
+        .filter(|(tag, _)| number_of(tag).is_some_and(|(.., is_release)| is_release))
+        .max_by_key(|(tag, _)| number_of(tag))
 }
 
 impl Plugins {
@@ -137,11 +136,28 @@ impl Plugins {
     ) -> Result<Preview, String> {
         let id = &source.id;
         let address = format!("{}{}", self.base, id.trim_start_matches(HOST));
-        let (version, commit) = self.find_version(&address, source)?;
         let installed = repository.installed_plugin(id)?;
-        if installed
-            .as_ref()
-            .is_some_and(|installed| installed.version == version)
+        let found = self.find_version(&address, source);
+        if let Some(Installed { version: now, .. }) = &installed
+            && source.version.is_none()
+        {
+            // Without a release the installed one can still be the newest there is.
+            let release = found.as_ref().ok().and_then(|(tag, _)| number_of(tag));
+            if number_of(now).is_some_and(|(.., is_release)| !is_release)
+                && release < number_of(now)
+            {
+                return Err(format!(
+                    "{id}@{now} is installed, and there is no newer release"
+                ));
+            }
+        }
+        let (version, commit) = found?;
+        // One that cannot be read any more has nothing to compare with, and can be repaired.
+        let before = Manifest::read(&self.folder_of(id)).ok();
+        if before.is_some()
+            && installed
+                .as_ref()
+                .is_some_and(|installed| installed.version == version)
         {
             return Err(format!("{id}@{version} is installed already"));
         }
@@ -184,8 +200,6 @@ impl Plugins {
         check_files(folder)?;
 
         let manifest = Manifest::read(folder)?;
-        // One that cannot be read any more has nothing to compare with.
-        let before = Manifest::read(&self.folder_of(id)).ok();
         Ok(Preview {
             token,
             id: id.clone(),

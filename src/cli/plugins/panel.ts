@@ -9,6 +9,11 @@ export interface PagePanel extends SidePanel {
   dispose(): void;
 }
 
+interface FrameKey extends Pick<KeyboardEvent, "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat"> {
+  keyboard: string;
+  key: unknown;
+}
+
 function text(value: unknown, name: string): string {
   if (typeof value !== "string") throw new Error(`${name} must be a text`);
   return value;
@@ -37,7 +42,7 @@ export function createPluginPanel(
   );
 
   const project = (): { name: string } | null => (target ? { name: nameOf(target) } : null);
-  // The frame has no origin that could be named here. It cannot be led to another page.
+  // The frame has no origin that could be named here. When it goes to another page, it is dropped.
   const post = (message: object): void => frame?.contentWindow?.postMessage(message, "*");
 
   async function answer(method: unknown, params: Record<string, unknown>): Promise<unknown> {
@@ -56,9 +61,17 @@ export function createPluginPanel(
     }
   }
 
+  /** Keys that the frame got (FRAME_SCRIPT in page.rs), for the shortcuts of the window. */
+  function pressed({ keyboard, key, metaKey, ctrlKey, altKey, shiftKey, repeat }: FrameKey): void {
+    // The page can send this too, but then only while the user is in it.
+    if (document.activeElement !== frame || (keyboard !== "keydown" && keyboard !== "keyup")) return;
+    window.dispatchEvent(new KeyboardEvent(keyboard, { key: String(key), metaKey, ctrlKey, altKey, shiftKey, repeat }));
+  }
+
   function onMessage(event: MessageEvent): void {
     // Other panels send messages too.
     if (!frame || event.source !== frame.contentWindow) return;
+    if (typeof (event.data as { keyboard?: unknown } | null)?.keyboard === "string") return pressed(event.data as FrameKey);
     const { id: call, method, params } = (event.data ?? {}) as { id?: unknown; method?: unknown; params?: Record<string, unknown> };
     if (typeof call !== "number" && typeof call !== "string") return;
     answer(method, params ?? {}).then(
@@ -70,7 +83,24 @@ export function createPluginPanel(
 
   async function load(): Promise<void> {
     if (frame) return;
-    frame = h("iframe", { class: "plugin-frame", title, sandbox: "allow-scripts", referrerpolicy: "no-referrer" });
+    let loads = 0;
+    const page = h("iframe", {
+      class: "plugin-frame",
+      title,
+      sandbox: "allow-scripts",
+      referrerpolicy: "no-referrer",
+      on: {
+        load() {
+          if ((loads += 1) < 2 || frame !== page) return;
+          // What is there now may not be of the plugin, and must not get its answers.
+          frame = null;
+          page.remove();
+          note.textContent = "This panel left its page. Open it again to start anew.";
+          note.hidden = false;
+        },
+      },
+    });
+    frame = page;
     try {
       const address = await api.openPluginPanel(plugin, id);
       if (disposed) return;

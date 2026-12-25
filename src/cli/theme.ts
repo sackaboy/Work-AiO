@@ -1,5 +1,6 @@
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import type { Extension } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { color, oneDarkHighlightStyle, oneDarkTheme } from "@codemirror/theme-one-dark";
 import type { ITheme } from "@xterm/xterm";
 
@@ -19,6 +20,8 @@ const CODE_COLORS = new Map([
 
 /** One Dark, unless the theme of a plugin sets `--code-…`. Open files then change with it. */
 export const codeColors: Extension = [
+  // Text that is of no kind has the colour of the editor itself.
+  EditorView.theme({ "&": { color: `var(--code-text, ${color.ivory})` } }, { dark: true }),
   oneDarkTheme,
   syntaxHighlighting(
     HighlightStyle.define(

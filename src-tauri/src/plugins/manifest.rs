@@ -17,6 +17,8 @@ pub const API: u64 = 1;
 
 const MAX_TEXT: usize = 200;
 const MAX_ITEMS: usize = 200;
+/// Sets of icons have one for many endings.
+const MAX_ICONS: usize = 500;
 const MAX_ICON: u64 = 64 * 1024;
 
 const UI_COLORS: [&str; 8] = [
@@ -193,6 +195,9 @@ impl Manifest {
         ];
         if counts.iter().any(|count| *count > MAX_ITEMS) {
             return Err(format!("no list can have more than {MAX_ITEMS} items"));
+        }
+        if self.icons.len() > MAX_ICONS {
+            return Err(format!("there can be {MAX_ICONS} icons at most"));
         }
         check_unique("theme", self.themes.iter().map(|theme| &theme.name))?;
         for theme in &self.themes {

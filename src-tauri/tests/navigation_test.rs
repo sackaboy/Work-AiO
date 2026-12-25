@@ -19,6 +19,10 @@ fn a_window_never_leaves_its_own_page() {
         "tauri://localhost/Other.md",
         "file:///etc/hosts",
         "http://localhost.example.test/index.html",
+        // Other programs on this Mac.
+        "http://localhost:8500/?x=1",
+        "http://localhost/index.html",
+        "https://localhost:1420/index.html",
     ] {
         assert!(!is_own(url), "{url}");
     }
