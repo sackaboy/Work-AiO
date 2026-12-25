@@ -1,7 +1,7 @@
 //! The HTTP endpoints that Spring controllers declare, with the path of the
 //! class and the path of the method put together.
 
-use std::{cell::LazyCell, collections::HashMap, fs, path::Path, sync::LazyLock};
+use std::{borrow::Cow, cell::LazyCell, collections::HashMap, fs, path::Path, sync::LazyLock};
 
 use regex::Regex;
 use serde::Serialize;
@@ -44,7 +44,7 @@ pub fn list_endpoints(directory: &Path) -> Result<Vec<Endpoint>, String> {
     for path in files {
         // A file can be gone by now, or not be text.
         if let Ok(source) = fs::read_to_string(root.join(&path)) {
-            for handler in read_source(&source, &|name| constants.value(name, &path, 0)) {
+            for handler in read_source(&source, &path, &|name| constants.value(name, &path, 0)) {
                 endpoints.extend(handler.urls.iter().map(|url| Endpoint {
                     method: handler.method.clone(),
                     url: url.clone(),
@@ -91,7 +91,7 @@ pub(crate) struct Handler {
 pub(crate) fn handlers(directory: &Path, path: &str, source: &str) -> Vec<Handler> {
     let sources = ["*.java".to_owned(), "*.kt".to_owned()];
     let constants = LazyCell::new(|| Constants::read(directory, &sources));
-    read_source(source, &|name| constants.value(name, path, 0))
+    read_source(source, path, &|name| constants.value(name, path, 0))
 }
 
 // ---------- constants ----------
@@ -119,7 +119,8 @@ impl Constants {
             sources,
             |path, _, _, text| {
                 if let Some(parts) = CONSTANT.captures(text) {
-                    let place = (stem(path).to_owned(), parts[2].trim().to_owned());
+                    let value = without_templates(parts[2].trim(), path);
+                    let place = (stem(path).to_owned(), value.into_owned());
                     found.entry(parts[1].to_owned()).or_default().push(place);
                 }
                 true
@@ -174,6 +175,38 @@ fn evaluate(expression: &str, lookup: &Lookup) -> String {
             }
         })
         .collect()
+}
+
+/// Writes `"$BASE/{id}"` of Kotlin as Java has it: `BASE+"/{id}"`.
+fn without_templates<'a>(text: &'a str, path: &str) -> Cow<'a, str> {
+    static TEMPLATE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\\.|\$\{([^{}]*)\}|\$([A-Za-z_]\w*)").unwrap());
+    if !path.ends_with(".kt") || !text.contains('$') {
+        return Cow::Borrowed(text);
+    }
+    let mut done = String::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find('"').map(|start| at + start) {
+        let end = end_of_text(text.as_bytes(), start);
+        done.push_str(&text[at..start]);
+        let inner = text[start..end].trim_matches('"');
+        let (mut parts, mut from) = (Vec::new(), 0);
+        for found in TEMPLATE.captures_iter(inner) {
+            // A dollar sign behind a backslash is only text.
+            let Some(name) = found.get(1).or(found.get(2)) else {
+                continue;
+            };
+            let place = found.get(0).unwrap().range();
+            parts.push(format!("\"{}\"", &inner[from..place.start]));
+            parts.push(name.as_str().trim().to_owned());
+            from = place.end;
+        }
+        parts.push(format!("\"{}\"", &inner[from..]));
+        done.push_str(&parts.join("+"));
+        at = end;
+    }
+    done.push_str(&text[at..]);
+    Cow::Owned(done)
 }
 
 // ---------- reading a file ----------
@@ -430,7 +463,13 @@ fn rest_server(arguments: &str, source: &str, rest: &str, lookup: &Lookup) -> St
 pub(crate) fn joined(base: &str, url: &str) -> String {
     let parts = [base, url].map(|part| part.trim().trim_matches('/'));
     let parts: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
-    format!("/{}", parts.join("/"))
+    // Spring 6 tells `/orders/` from `/orders`.
+    let end = if !parts.is_empty() && url.trim().ends_with('/') {
+        "/"
+    } else {
+        ""
+    };
+    format!("/{}{end}", parts.join("/"))
 }
 
 struct Type {
@@ -442,7 +481,7 @@ struct Type {
     depth: usize,
 }
 
-fn read_source(source: &str, lookup: &Lookup) -> Vec<Handler> {
+fn read_source(source: &str, path: &str, lookup: &Lookup) -> Vec<Handler> {
     let mut handlers = Vec::new();
     let source = without_comments(source);
     let bytes = source.as_bytes();
@@ -485,11 +524,13 @@ fn read_source(source: &str, lookup: &Lookup) -> Vec<Handler> {
                     name = &source[start..end];
                 }
                 let open = after_space(end);
-                let mut arguments = "";
+                let mut arguments = Cow::Borrowed("");
                 if name != "interface" && bytes.get(open) == Some(&b'(') {
                     end = end_of_brackets(bytes, open);
-                    arguments = source.get(open + 1..end - 1).unwrap_or_default();
+                    let text = source.get(open + 1..end - 1).unwrap_or_default();
+                    arguments = without_templates(text, path);
                 }
+                let arguments = &*arguments;
                 if name == "FeignClient" {
                     client = Some(feign_server(arguments, lookup));
                     base = attribute(arguments, &["path"], lookup).concat();

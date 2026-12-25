@@ -162,6 +162,28 @@ describe("Addresses", () => {
     expect(made.headers.map(({ value, enabled }) => [value, enabled])).toEqual([["secret", true], ["typed", true]]);
   });
 
+  it("takes the path of the other environment, with what follows it", () => {
+    const made = request({
+      url: "http://dev.test/v1/pay?a=1",
+      environments: [
+        { name: "dev", url: "http://dev.test", path: "/v1/pay" },
+        { name: "stg", url: "http://stg.test", path: "/v2/pay" },
+      ],
+      environment: "dev",
+    });
+    moveTo(made, "stg");
+    expect(made.url).toBe("http://stg.test/v2/pay?a=1");
+    made.url = "http://stg.test/mine";
+    moveTo(made, "dev");
+    expect(made.url).toBe("http://dev.test/mine");
+  });
+
+  it("puts parameters before the fragment of an address", () => {
+    const params = [{ name: "x", value: "1", enabled: true }];
+    expect(finalUrl(request({ url: "http://h/a#f", params })).url).toBe("http://h/a?x=1#f");
+    expect(finalUrl(request({ url: "http://h/a?b=2#f?g", params })).url).toBe("http://h/a?b=2&x=1#f?g");
+  });
+
   it("takes the headers of the other environment, but not over what was typed", () => {
     const header = (name: string, value: string) => ({ name, value, enabled: value !== "" });
     const made = request({
@@ -245,6 +267,32 @@ describe("Run buttons", () => {
     await run();
     expect(byId<HTMLInputElement>(root, "curl-url").value).toBe("http://localhost:8080/mine");
     expect(titles()).toEqual(["A.java", "a ●"]);
+  });
+
+  it("keep methods of the same name and path apart", async () => {
+    const prepared = { name: "a", request: request({ url: "http://localhost:8080/a" }), notes: [] };
+    const { api, run, titles } = await openApp(prepared);
+    await run();
+    type(byId(root, "curl-url"), "http://localhost:8080/mine");
+    api.prepareRequest.mockResolvedValue({ ...prepared, request: request({ method: "PUT", url: "http://localhost:8080/a" }) });
+    await run();
+    expect(all<HTMLSelectElement>(root, "curl-method").at(-1)!.value).toBe("PUT");
+    expect(titles()).toEqual(["A.java", "a ●", "a"]);
+  });
+
+  it("do not show an answer to what is another request by now", async () => {
+    const prepared = { name: "a", request: request({ url: "http://localhost:8080/a", body: "one\r\ntwo" }), notes: [] };
+    const { api, run, titles } = await openApp(prepared);
+    await run();
+    // Other line ends are no change that the user made.
+    expect(titles()).toEqual(["A.java", "a"]);
+    click(byId(root, "curl-send"));
+    await flush();
+    await run();
+    expect(byId(root, "curl-status").textContent).toContain("200 OK");
+    api.prepareRequest.mockResolvedValue({ ...prepared, request: request({ url: "http://localhost:8080/new" }) });
+    await run();
+    expect(byId(root, "curl-status").textContent).toBe("Not sent yet");
   });
 
   it("show why a request cannot be made", async () => {

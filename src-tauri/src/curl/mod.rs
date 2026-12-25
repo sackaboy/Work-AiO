@@ -187,9 +187,21 @@ pub fn prepare(
                 }
                 None => with_scheme(&config.resolve(server, module, DEFAULT)),
             };
-            let profile = profile_of(request.environment.as_deref().unwrap_or(DEFAULT));
-            let path = plain_path(&config.resolve(url, module, &profile));
-            request.url = base + path.trim_end_matches('/');
+            let path_in = |profile: &str| {
+                let path = plain_path(&config.resolve(url, module, profile));
+                if path == "/" { String::new() } else { path }
+            };
+            let paths: Vec<String> = request
+                .environments
+                .iter()
+                .map(|item| path_in(&profile_of(&item.name)))
+                .collect();
+            request.url = base + &paths.first().cloned().unwrap_or_else(|| path_in(DEFAULT));
+            if paths.iter().any(|path| *path != paths[0]) {
+                for (item, path) in request.environments.iter_mut().zip(paths) {
+                    item.path = Some(path);
+                }
+            }
         }
     }
     if request.url.contains("${") {

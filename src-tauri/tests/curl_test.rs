@@ -600,6 +600,89 @@ fn never_begins_with_production() {
 }
 
 #[test]
+fn a_path_can_be_another_in_each_environment() {
+    let project = Project::new(
+        "env-paths",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@FeignClient(name = \"a\", url = \"${a.url}\")\ninterface A {\n  @GetMapping(\"${a.path}/{id}\") void one();\n  @GetMapping(\"/x/\") void two();\n}\n",
+            ),
+            (
+                "src/main/resources/application-dev.yml",
+                "a:\n  url: http://dev.test\n  path: /v1/pay\n",
+            ),
+            (
+                "src/main/resources/application-stg.yml",
+                "a:\n  url: http://stg.test\n  path: /v2/pay\n",
+            ),
+        ],
+    );
+    let one = project.run("src/main/java/a/A.java", "one").request;
+    assert_eq!(one.url, "http://dev.test/v1/pay/{id}");
+    let paths: Vec<_> = one
+        .environments
+        .iter()
+        .map(|item| item.path.as_deref().unwrap())
+        .collect();
+    assert_eq!(paths, ["/v1/pay/{id}", "/v2/pay/{id}"]);
+    let two = project.run("src/main/java/a/A.java", "two").request;
+    // Spring tells `/x/` from `/x`.
+    assert_eq!(two.url, "http://dev.test/x/");
+    assert!(two.environments.iter().all(|item| item.path.is_none()));
+}
+
+#[test]
+fn reads_settings_as_java_and_spring_do() {
+    let project = Project::new(
+        "settings",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@FeignClient(name = \"a\", url = \"${a.url}\")\ninterface A {\n  @GetMapping(value = \"/x\", headers = \"X-Key=${a.key}\") void one();\n}\n@FeignClient(name = \"b\", url = \"${b.url}\")\ninterface B {\n  @GetMapping(\"/x\") void two();\n}\n",
+            ),
+            (
+                "src/main/resources/application-dev.properties",
+                "a.url=http\\://dev.test\\:8080/api\n! note\na.key = \\u0061\\=b\\\\c\n",
+            ),
+            (
+                "src/main/resources/application.yml",
+                "b:\n  url: http://localhost:1\n---\nspring.config.activate.on-profile: \"!prod\"\nb:\n  url: http://test.test\n---\nspring.config.activate.on-profile: prod\nother: 1\n",
+            ),
+        ],
+    );
+    let one = project.run("src/main/java/a/A.java", "one");
+    assert_eq!(environments(&one), ["dev http://dev.test:8080/api"]);
+    assert_eq!(fields(&one.request.headers), ["+X-Key=a=b\\c"]);
+    // What is not for production is no address of production.
+    let two = project.run("src/main/java/a/A.java", "two");
+    assert_eq!(
+        environments(&two),
+        ["default http://test.test", "dev http://test.test"]
+    );
+}
+
+#[test]
+fn reads_templates_of_kotlin() {
+    let project = Project::new(
+        "templates",
+        &[
+            (
+                "src/main/kotlin/a/A.kt",
+                "package a\n@RestController\n@RequestMapping(\"$BASE/users\")\nclass A {\n  @GetMapping(\"/${Paths.ONE}/{id}\")\n  fun one() {}\n  @PostMapping(\"$unknown/x\")\n  fun two() {}\n}\nconst val BASE = \"/api/$VERSION\"\nconst val VERSION = \"v1\"\n",
+            ),
+            (
+                "src/main/kotlin/a/Paths.kt",
+                "package a\nobject Paths {\n  const val ONE = \"one\"\n}\n",
+            ),
+        ],
+    );
+    let url = |name| project.run("src/main/kotlin/a/A.kt", name).request.url;
+    assert_eq!(url("one"), "http://localhost:8080/api/v1/users/one/{id}");
+    assert_eq!(url("two"), "http://localhost:8080/api/v1/users/{unknown}/x");
+}
+
+#[test]
 fn writes_enums_as_their_json_value() {
     let project = Project::new(
         "enums",
@@ -763,6 +846,19 @@ fn sends_a_request_as_it_is_written() {
     assert_eq!(answer.headers[0], ("X-Trace".to_owned(), "a:b".to_owned()));
     assert_eq!((answer.body.as_str(), answer.size), ("{\"a\":\"ế\"}", 11));
     assert!(!answer.binary && !answer.truncated);
+}
+
+#[test]
+fn reads_an_answer_in_its_own_letters() {
+    let mut bytes =
+        b"HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=\"EUC-KR\"\r\nContent-Length: 4\r\n\r\n"
+            .to_vec();
+    bytes.extend([0xc7, 0xd1, 0xb1, 0xdb]);
+    let (url, _sent) = server(bytes);
+    let answer = Requests::default()
+        .send("a", &outgoing("GET", url, &[], ""))
+        .unwrap();
+    assert_eq!((answer.body.as_str(), answer.size), ("한글", 4));
 }
 
 #[test]

@@ -9,6 +9,7 @@ use std::{
     thread,
 };
 
+use encoding_rs::Encoding;
 use serde::{Deserialize, Serialize};
 
 use crate::bookmarks::is_http_url;
@@ -217,24 +218,46 @@ fn answer(bytes: &[u8], said: &str, truncated: bool) -> Answer {
     let status = first.next().and_then(|code| code.parse().ok()).unwrap_or(0);
     let truncated = truncated || body.len() > MAX_BODY;
     let body = &body[..body.len().min(MAX_BODY)];
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(name, value)| (name.to_owned(), value.trim().to_owned()))
+        .collect();
     let binary = body.iter().take(8000).any(|byte| *byte == 0);
     Answer {
         status,
         reason: first.next().unwrap_or_default().trim().to_owned(),
-        headers: lines
-            .filter_map(|line| line.split_once(':'))
-            .map(|(name, value)| (name.to_owned(), value.trim().to_owned()))
-            .collect(),
         body: if binary {
             String::new()
         } else {
-            String::from_utf8_lossy(body).into_owned()
+            text_of(body, &headers)
         },
+        headers,
         binary,
         truncated,
         size: body.len(),
         ms: (seconds.trim().parse::<f64>().unwrap_or(0.0) * 1000.0).round() as u64,
     }
+}
+
+/// Reads a body by the letters that `Content-Type` names, such as `charset=EUC-KR`.
+fn text_of(body: &[u8], headers: &[(String, String)]) -> String {
+    let encoding = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .and_then(|(_, value)| {
+            value.split(';').find_map(|part| {
+                let (name, value) = part.split_once('=')?;
+                name.trim()
+                    .eq_ignore_ascii_case("charset")
+                    .then(|| value.trim().trim_matches('"'))
+            })
+        })
+        .and_then(|name| Encoding::for_label(name.as_bytes()));
+    encoding
+        .unwrap_or(encoding_rs::UTF_8)
+        .decode_without_bom_handling(body)
+        .0
+        .into_owned()
 }
 
 /// Where the last block of headers ends.

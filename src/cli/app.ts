@@ -732,7 +732,7 @@ export function createCliApp(
           openCurl(target, place, start);
         };
         const create = (): void =>
-          show(`curl:${JSON.stringify([path, prepared.name, urls[index]])}`, { id: null, ...prepared });
+          show(`curl:${JSON.stringify([path, prepared.name, prepared.request.method, urls[index]])}`, { id: null, ...prepared });
         if (!saved.requests.length) return create();
         // Pressed twice, or something else was opened meanwhile.
         if (host.hasChildNodes()) return;

@@ -55,7 +55,10 @@ export function finalUrl({ url, variables, params }: CurlRequest): { url: string
     .filter(({ enabled, name }) => enabled && name.trim())
     .map(({ name, value }) => `${encodeURIComponent(name.trim())}=${encodeURIComponent(value)}`)
     .join("&");
-  if (query) text += (text.includes("?") ? "&" : "?") + query;
+  if (query) {
+    const [, address, fragment] = /^([^#]*)(.*)$/s.exec(text)!;
+    text = `${address}${address.includes("?") ? "&" : "?"}${query}${fragment}`;
+  }
   return { url: text, missing };
 }
 
@@ -64,7 +67,8 @@ export function moveTo(request: CurlRequest, name: string): void {
   const next = request.environments.find((item) => item.name === name);
   if (!next) return;
   const now = request.environments.find((item) => item.name === request.environment);
-  const rest = now && request.url.startsWith(now.url) ? request.url.slice(now.url.length) : null;
+  let rest = now && request.url.startsWith(now.url) ? request.url.slice(now.url.length) : null;
+  if (now?.path && next.path && rest?.startsWith(now.path)) rest = next.path + rest.slice(now.path.length);
   request.url =
     rest !== null && /^($|[/?#])/.test(rest)
       ? next.url + rest
@@ -389,6 +393,8 @@ export function createCurlPane(
   function take(next: PreparedRequest): void {
     ({ name, notes } = next);
     request = structuredClone(next.request);
+    // As the editor has them, or it would look as if the user had changed something.
+    request.body = request.body.replace(/\r\n?/g, "\n");
     if (id === null) {
       const wanted = localStorage.getItem(ENVIRONMENT_KEY);
       if (wanted !== null) moveTo(request, wanted);
@@ -548,7 +554,17 @@ export function createCurlPane(
     isBusy: async () => isEdited(),
     state: () => "idle",
     offer(prepared) {
-      if (!isEdited()) take(prepared);
+      if (isEdited()) return;
+      const before = kept;
+      take(prepared);
+      if (kept === before) return;
+      // The answer belongs to what was sent before.
+      if (running) void api.stopRequest(running).catch(() => {});
+      running = null;
+      failure = null;
+      answer = null;
+      showAnswer();
+      update();
     },
     rename(next) {
       name = next;

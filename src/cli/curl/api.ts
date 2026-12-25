@@ -13,6 +13,8 @@ export interface CurlField {
 export interface CurlEnvironment {
   name: string;
   url: string;
+  /** The path of the method there, when the settings make it another one in each environment. */
+  path?: string;
   /** Those that the settings say, which can be others in each environment. */
   headers?: CurlField[];
 }

@@ -15,8 +15,16 @@ export const isDict = (value: unknown): value is Dict =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 export const dict = (value: unknown): Dict => (isDict(value) ? value : {});
 export const dicts = (value: unknown): Dict[] => (Array.isArray(value) ? value.filter(isDict) : []);
+/** Before a number that JavaScript would round. It is kept as a text until it is written again. */
+const LONG = "\u0001";
+const JSON_VALUE = /"(?:\\.|[^"\\])*"|-?\d[\d.eE+-]*/g;
+const isLong = (token: string): boolean => !token.startsWith('"') && token.length > 15 && String(Number(token)) !== token;
+
+export const jsonOf = (value: unknown, indent?: number): string =>
+  JSON.stringify(value, null, indent).replace(/"\\u0001([^"\\]+)"/g, "$1");
+
 export const string = (value: unknown): string =>
-  value === undefined || value === null ? "" : typeof value === "object" ? JSON.stringify(value) : String(value);
+  value === undefined || value === null ? "" : typeof value === "object" ? jsonOf(value) : String(value).replace(LONG, "");
 
 /** Counts what is left out, so that each thing is told once. */
 export class Notes {
@@ -47,13 +55,15 @@ export const hasHeader = (headers: CurlField[], name: string): boolean =>
 export async function readCollection(text: string): Promise<Imported> {
   let data: unknown;
   try {
-    data = JSON.parse(text);
+    data = JSON.parse(text.replace(JSON_VALUE, (token) => (isLong(token) ? JSON.stringify(LONG + token) : token)));
   } catch (jsonError) {
     if (/^\s*[[{]/.test(text)) throw new Error(`This file is not valid JSON: ${(jsonError as Error).message}`);
     const { parse } = await import("yaml");
     try {
       // Large documents repeat a part often. A limit stays: such parts can be nested without end.
-      data = parse(text, { maxAliasCount: 10_000 });
+      const exact = (_key: unknown, value: unknown): unknown =>
+        typeof value !== "bigint" ? value : isLong(String(value)) ? LONG + value : Number(value);
+      data = parse(text, exact, { maxAliasCount: 10_000, intAsBigInt: true });
     } catch (yamlError) {
       throw new Error(`This file is not valid YAML: ${(yamlError as Error).message}`);
     }

@@ -298,3 +298,19 @@ describe("Other files", () => {
     await expect(readCollection(text)).rejects.toThrow(reason);
   });
 });
+
+describe("Long numbers", () => {
+  const document = (id: string): string =>
+    `{"openapi":"3.1.0","paths":{"/a":{"post":{"summary":"A","parameters":[{"name":"x","in":"query","example":${id}}],
+      "requestBody":{"content":{"application/json":{"example":{"id":${id},"small":1.50,"text":"${id}"}}}}}}}}`;
+
+  it("keep all of their digits, in JSON and in YAML", async () => {
+    const id = "1234567890123456789";
+    const yaml = `openapi: 3.1.0\npaths:\n  /a:\n    post:\n      summary: A\n      parameters:\n        - {name: x, in: query, example: ${id}}\n      requestBody:\n        content:\n          application/json:\n            example: {id: ${id}, small: 1.5, text: "${id}"}\n`;
+    for (const text of [document(id), yaml]) {
+      const { request } = (await readCollection(text)).folders[0].requests[0];
+      expect(request.body.replace(/\s/g, "")).toBe(`{"id":${id},"small":1.5,"text":"${id}"}`);
+      expect(request.params[0].value).toBe(id);
+    }
+  });
+});

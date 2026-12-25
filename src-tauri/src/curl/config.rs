@@ -22,6 +22,9 @@ const MAX_DEPTH: usize = 10;
 pub struct Environment {
     pub name: String,
     pub url: String,
+    /// The path of the method there, when the settings make it another one in each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     /// Those that the settings say, which can be others in each environment.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub headers: Vec<Field>,
@@ -72,6 +75,7 @@ impl Config {
         });
         let (root, _) = root_of(directory);
         let mut config = Self::default();
+        let mut left_out = Vec::new();
         for folder in folders {
             if folder.contains("src/test/") {
                 continue;
@@ -112,25 +116,71 @@ impl Config {
                 } else {
                     read_yaml(&text)
                 };
+                let place = format!("{folder}/{name}");
+                let module = module_of(&place);
                 for document in documents {
-                    config.add(module_of(&format!("{folder}/{name}")), profile, document);
+                    let not_for = config.add(module, profile, document);
+                    left_out.extend(not_for.into_iter().map(|own| (module.to_owned(), own)));
                 }
             }
+        }
+        // Such a profile must not take over what is set for all others. That it is not
+        // set is written like a setting that leads nowhere.
+        for (module, (profile, key)) in left_out {
+            let unset = format!("${{{key}}}");
+            let own = config.source(&module, &profile);
+            own.values.entry(key).or_insert(unset);
         }
         config
     }
 
-    fn add(&mut self, module: &str, profile: &str, document: Vec<(String, String)>) {
-        let names = |text: &str| -> Vec<String> {
+    fn source(&mut self, module: &str, profile: &str) -> &mut Source {
+        let found = self
+            .0
+            .iter()
+            .rposition(|source| source.module == module && source.profile == profile);
+        let place = found.unwrap_or_else(|| {
+            self.0.push(Source {
+                module: module.to_owned(),
+                profile: profile.to_owned(),
+                values: HashMap::new(),
+            });
+            self.0.len() - 1
+        });
+        &mut self.0[place]
+    }
+
+    /// Returns the profiles that the document is not for, as with `!prod`, with its keys.
+    fn add(
+        &mut self,
+        module: &str,
+        profile: &str,
+        document: Vec<(String, String)>,
+    ) -> Vec<(String, String)> {
+        let all_names = |text: &str| -> Vec<String> {
             text.split([',', '|', '&', '(', ')', '{', '}', ' '])
-                .filter(|name| !name.is_empty() && !name.starts_with('!'))
+                .filter(|name| !name.is_empty())
                 .map(str::to_owned)
                 .collect()
         };
-        let own = document
-            .iter()
-            .find(|(key, _)| key == "spring.config.activate.on-profile" || key == "spring.profiles")
-            .map_or_else(|| vec![profile.to_owned()], |(_, value)| names(value));
+        let names = |text: &str| -> Vec<String> {
+            let mut names = all_names(text);
+            names.retain(|name| !name.starts_with('!'));
+            names
+        };
+        let condition = document.iter().find(|(key, _)| {
+            key == "spring.config.activate.on-profile" || key == "spring.profiles"
+        });
+        let mut own = condition.map_or_else(|| vec![profile.to_owned()], |(_, value)| names(value));
+        let mut not_for = Vec::new();
+        if let (true, Some((_, value))) = (own.is_empty(), condition) {
+            own.push(DEFAULT.to_owned());
+            for name in all_names(value) {
+                let name = name.trim_start_matches('!').to_owned();
+                let keys = document.iter().map(|(key, _)| normal(key));
+                not_for.extend(keys.map(|key| (name.clone(), key)));
+            }
+        }
         for (key, value) in document {
             // Quarkus: `%dev.quarkus.http.port`.
             let (profiles, key) = match key.strip_prefix('%').and_then(|key| key.split_once('.')) {
@@ -138,21 +188,11 @@ impl Config {
                 None => (own.clone(), key),
             };
             for profile in profiles {
-                let found = self
-                    .0
-                    .iter()
-                    .rposition(|source| source.module == module && source.profile == profile);
-                let place = found.unwrap_or_else(|| {
-                    self.0.push(Source {
-                        module: module.to_owned(),
-                        profile,
-                        values: HashMap::new(),
-                    });
-                    self.0.len() - 1
-                });
-                self.0[place].values.insert(normal(&key), value.clone());
+                let own = self.source(module, &profile);
+                own.values.insert(normal(&key), value.clone());
             }
         }
+        not_for
     }
 
     /// From the profile and then from the default one; from other modules only
@@ -283,6 +323,7 @@ impl Config {
                         (*profile).to_owned()
                     },
                     url: with_scheme(url),
+                    path: None,
                     headers,
                 }
             })
@@ -372,21 +413,62 @@ fn read_properties(text: &str) -> Vec<Vec<(String, String)>> {
             documents.push(Vec::new());
             continue;
         }
-        if line.starts_with(['#', '!']) {
+        if line.is_empty() || line.starts_with(['#', '!']) {
             continue;
         }
         let mut line = line.to_owned();
-        while line.ends_with('\\') {
+        // Two backslashes stand for one, and the line ends there.
+        while line.bytes().rev().take_while(|byte| *byte == b'\\').count() % 2 == 1 {
             line.pop();
             line.push_str(lines.next().unwrap_or_default().trim());
         }
-        if let Some((key, value)) = line.split_once(['=', ':'])
-            && let Some(document) = documents.last_mut()
-        {
-            document.push((key.trim().to_owned(), value.trim().to_owned()));
+        let end = end_of_key(&line);
+        let value = line[end..].trim_start();
+        let value = value.strip_prefix(['=', ':']).unwrap_or(value).trim();
+        if let Some(document) = documents.last_mut() {
+            document.push((unescaped(&line[..end]), unescaped(value)));
         }
     }
     documents
+}
+
+/// The first `=`, `:` or space that has no backslash before it.
+fn end_of_key(line: &str) -> usize {
+    let mut is_escaped = false;
+    for (at, letter) in line.char_indices() {
+        match letter {
+            _ if is_escaped => is_escaped = false,
+            '\\' => is_escaped = true,
+            '=' | ':' | ' ' | '\t' => return at,
+            _ => {}
+        }
+    }
+    line.len()
+}
+
+/// Reads `\:` as `:` and `\u0041` as `A`, as Java writes them into such files.
+fn unescaped(text: &str) -> String {
+    let mut done = String::new();
+    let mut letters = text.chars();
+    while let Some(letter) = letters.next() {
+        if letter != '\\' {
+            done.push(letter);
+            continue;
+        }
+        match letters.next() {
+            Some('n') => done.push('\n'),
+            Some('r') => done.push('\r'),
+            Some('t') => done.push('\t'),
+            Some('u') => {
+                let code: String = letters.by_ref().take(4).collect();
+                let letter = u32::from_str_radix(&code, 16).ok().and_then(char::from_u32);
+                done.push(letter.unwrap_or(char::REPLACEMENT_CHARACTER));
+            }
+            Some(other) => done.push(other),
+            None => {}
+        }
+    }
+    done
 }
 
 /// Where a quoted text ends, past its quote; the quote is the first letter.

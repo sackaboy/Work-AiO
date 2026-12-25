@@ -1,5 +1,5 @@
 import type { CurlEnvironment, CurlField, CurlRequest, ImportFolder } from "./api";
-import { type Dict, dict, dicts, FORM, isDict, NOTES, type Notes, string } from "./import";
+import { type Dict, dict, dicts, FORM, isDict, jsonOf, NOTES, type Notes, string } from "./import";
 import { emptyRequest, isProduction, METHODS } from "./pane";
 
 const LOCAL = "http://localhost:8080";
@@ -164,7 +164,7 @@ class Reader {
       request.body = typeof value === "string" ? value : new URLSearchParams(pairs).toString();
     } else if (isJson(type) || type.includes("*")) {
       // An example can be written as the text of a body.
-      request.body = typeof value === "string" && /^\s*[[{]/.test(value) ? value : JSON.stringify(value, null, 2);
+      request.body = typeof value === "string" && /^\s*[[{]/.test(value) ? value : jsonOf(value, 2);
     } else request.body = isDict(value) || Array.isArray(value) ? "" : string(value);
     const sent = type.includes("*") ? "application/json" : type;
     request.headers.unshift({ name: "Content-Type", value: sent, enabled: true });
