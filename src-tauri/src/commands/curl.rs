@@ -4,10 +4,11 @@ use tauri::{Runtime, State, WebviewWindow};
 
 use super::cli::{Repo, require_cli};
 use crate::curl::{
-    self, Prepared, RunPoint,
+    self, CodePlace, Prepared, RunPoint, Source,
     send::{Answer, Outgoing, Requests},
-    store::{FolderInput, Saved, SavedRequest},
+    store::{FolderInput, ImportFolder, Saved, SavedRequest},
 };
+use crate::files;
 
 type Running<'a> = State<'a, Arc<Requests>>;
 
@@ -40,7 +41,33 @@ pub fn prepare_request<R: Runtime>(
 ) -> Result<Prepared, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    curl::prepare(&directory, &path, &text, line, index)
+    let mut prepared = curl::prepare(&directory, &path, &text, line, index)?;
+    prepared.request.source = Some(Source {
+        space_id,
+        project,
+        place: prepared.place.clone(),
+    });
+    Ok(prepared)
+}
+
+/// The line of the method that a request was made from, or nothing when the file does not
+/// have it any more. Without `text`, which the editor shows, the file is read.
+#[tauri::command(async)]
+pub fn find_request_code<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    place: CodePlace,
+    text: Option<String>,
+) -> Result<Option<usize>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    let text = match text {
+        Some(text) => text,
+        None => files::read_file(&directory, &place.path)?.text,
+    };
+    Ok(curl::find_place(&directory, &place, &text))
 }
 
 /// The answer can take as long as it wants, so it is waited for where that is allowed:
@@ -87,6 +114,16 @@ pub fn save_curl_request<R: Runtime>(
 ) -> Result<i64, String> {
     require_cli(&window)?;
     repository.save_curl_request(&input)
+}
+
+#[tauri::command(async)]
+pub fn import_curl<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    folders: Vec<ImportFolder>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    repository.import_curl(&folders)
 }
 
 #[tauri::command]

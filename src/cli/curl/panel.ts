@@ -1,18 +1,23 @@
 import { errorMessage } from "../../api";
+import { openDialog } from "../../dialog";
 import { openConfirmDialog, openMoveDialog, openNameDialog } from "../../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../../dom";
 import type { Folder } from "../../types";
 import { type MenuItem, openMenu } from "../menu";
 import type { SidePanel } from "../panel";
-import type { CurlApi, SavedCurl, SavedRequest } from "./api";
-import { withPaths } from "./pane";
+import type { CodeSource, CurlApi, SavedCurl, SavedRequest } from "./api";
+import { countRequests, readCollection } from "./import";
+import { codeName, withPaths } from "./pane";
 
 export interface CurlPanelEvents {
   open(saved: SavedRequest): void;
   /** A request that is not kept yet. */
   create(): void;
   renamed(id: number, name: string): void;
+  openCode(source: CodeSource): void;
 }
+
+const MAX_IMPORT_BYTES = 20_000_000;
 
 /** The requests that the user keeps, in folders. They are the same in all projects. */
 export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPanelEvents): SidePanel {
@@ -21,18 +26,27 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
   let open = false;
   const closed = new Set<number>();
 
+  const file = h("input", {
+    type: "file",
+    accept: ".json,.yaml,.yml",
+    hidden: true,
+    testid: "curl-import-file",
+    "aria-label": "File to import",
+    on: { change: () => void importFile() },
+  });
   const add = h("button", {
     type: "button",
     class: "icon-button files-follow",
     testid: "curl-add",
-    title: "New request or folder",
-    "aria-label": "New request or folder",
+    title: "New request or folder, or import",
+    "aria-label": "New request or folder, or import",
     text: "＋",
     on: {
       click: () =>
         openMenu(host, add, [
           { label: "New request", testid: "curl-new-request", run: events.create },
           { label: "New folder…", testid: "curl-new-folder", run: () => newFolder(null) },
+          { label: "Import…", testid: "curl-import", run: () => file.click() },
         ]),
     },
   });
@@ -41,6 +55,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     "section",
     { class: "side-view", "aria-label": "Curl", testid: "curl-panel", hidden: true },
     h("div", { class: "changes-heading" }, h("span", { text: "CarsonCurl" }), add),
+    file,
     list,
   );
 
@@ -111,15 +126,16 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
   }
 
   function requestRow(item: SavedRequest, depth: number): HTMLElement {
-    const { method, url } = item.request;
+    const { method, url, source } = item.request;
     return row(
       `request:${item.id}`,
       depth,
-      `${method} ${url}`,
+      `${method} ${url}${source ? `\nFrom ${codeName(source)}` : ""}`,
       {
         testid: "curl-request-row",
         click: () => events.open(item),
         menu: [
+          ...(source ? [{ label: "Go to code", testid: "curl-code", run: () => events.openCode(source) }] : []),
           { label: "Rename…", testid: "curl-rename", run: () => renameRequest(item) },
           { label: "Move…", testid: "curl-move", run: () => moveRequest(item) },
           { label: "Delete…", testid: "curl-delete", run: () => deleteRequest(item) },
@@ -128,6 +144,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
       h("span", { class: "file-arrow" }),
       h("span", { class: `curl-method ${method.toLowerCase()}`, text: method }),
       h("span", { class: "file-name", text: item.name }),
+      ...(source ? [h("span", { class: "curl-from-code", testid: "curl-from-code", text: "ƒ" })] : []),
     );
   }
 
@@ -152,9 +169,37 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
         ? "Reading requests…"
         : rows.length
           ? null
-          : "Nothing is saved yet. Press ▶ next to an HTTP annotation in the code, or ＋ here, and then Save.");
+          : "Nothing is saved yet. Press ▶ next to an HTTP annotation in the code, or ＋ here, and then Save. ＋ also imports files of Hoppscotch, Postman and OpenAPI.");
     list.replaceChildren(note ? h("p", { class: "changes-note", testid: "curl-note", text: note }) : "", ...rows);
     if (document.activeElement === document.body) findByFocusKey(list, focused)?.focus();
+  }
+
+  async function importFile(): Promise<void> {
+    const chosen = file.files?.[0];
+    if (!chosen) return;
+    let title = "Imported";
+    let lines: string[];
+    try {
+      if (chosen.size > MAX_IMPORT_BYTES) throw new Error("This file is larger than 20 MB.");
+      const { folders, notes } = await readCollection(await chosen.text());
+      await api.importCurl(folders);
+      const count = folders.reduce((sum, folder) => sum + countRequests(folder), 0);
+      const names = folders.map((folder) => `“${folder.name}”`).join(", ");
+      lines = [`Added ${count} ${count === 1 ? "request" : "requests"} in ${names}.`, ...notes];
+    } catch (thrown) {
+      title = "Nothing was imported";
+      lines = [errorMessage(thrown)];
+    }
+    // So that the same file can be chosen again.
+    file.value = "";
+    await load();
+    openDialog(host, {
+      title,
+      body: h("div", { class: "dialog-body", testid: "curl-import-result" }, ...lines.map((text) => h("p", { text }))),
+      submitLabel: "OK",
+      noCancel: true,
+      onSubmit: async () => null,
+    });
   }
 
   function newFolder(parent: number | null): void {

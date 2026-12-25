@@ -24,6 +24,8 @@ export interface FilePane extends TerminalPane {
   move(path: string): void;
   /** Puts the cursor there and scrolls to it, once the file is shown. */
   reveal(line: number, column?: number): void;
+  /** What is on screen, or null when the file is not read yet. */
+  text(): string | null;
 }
 
 /** A right click on selected code. */
@@ -361,6 +363,7 @@ export function createFilePane(
       pending = { line, column };
       reveal();
     },
+    text: () => view?.state.sliceDoc() ?? null,
     async refresh() {
       if (!isDirty()) await load();
     },

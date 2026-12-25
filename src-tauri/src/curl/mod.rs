@@ -39,6 +39,28 @@ pub struct CurlRequest {
     pub environments: Vec<Environment>,
     /// The one that `url` starts with.
     pub environment: Option<String>,
+    /// The method that it was made from. Nothing when the user wrote or imported it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<Source>,
+}
+
+/// A method in the code of a project.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Source {
+    pub space_id: i64,
+    pub project: Option<String>,
+    #[serde(flatten)]
+    pub place: CodePlace,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CodePlace {
+    pub path: String,
+    pub class: String,
+    pub function: String,
+    /// With `url` it tells methods of the same name apart.
+    pub method: String,
+    pub url: String,
 }
 
 /// An annotation that can be run.
@@ -56,6 +78,8 @@ pub struct Prepared {
     pub request: CurlRequest,
     /// What the code did not tell.
     pub notes: Vec<String>,
+    #[serde(skip)]
+    pub place: CodePlace,
 }
 
 /// `source` is the text of the file at `path`, which may not be saved.
@@ -72,6 +96,22 @@ pub fn run_points(directory: &Path, path: &str, source: &str) -> Vec<RunPoint> {
                 .collect(),
         })
         .collect()
+}
+
+/// The line where the method of a request is now, if it is still in `source`.
+pub fn find_place(directory: &Path, place: &CodePlace, source: &str) -> Option<usize> {
+    let mut found = handlers(directory, &place.path, source);
+    found.retain(|handler| handler.class == place.class && handler.name == place.function);
+    let is_same = |handler: &&Handler| {
+        handler.method == place.method
+            && handler
+                .urls
+                .iter()
+                .any(|url| plain_variables(url) == place.url)
+    };
+    // Its annotation may have been changed since.
+    let handler = found.iter().find(is_same).or(found.first())?;
+    Some(handler.line)
 }
 
 /// Makes the request of the annotation at `line`; `index` is the place of its path.
@@ -201,6 +241,13 @@ pub fn prepare(
     }
     notes.append(&mut types.unsure.borrow_mut());
     Ok(Prepared {
+        place: CodePlace {
+            path: path.to_owned(),
+            class: handler.class,
+            function: handler.name.clone(),
+            method: handler.method,
+            url: plain_variables(url),
+        },
         name: handler.name,
         request,
         notes,

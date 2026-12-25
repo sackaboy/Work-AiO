@@ -42,6 +42,7 @@
     "d3-force": "^3.0.1",
     "markdown-it": "^15.2.1",
     "markdown-it-footnote": "^4.1.0",
-    "mermaid": "^13.0.0"
+    "mermaid": "^13.0.0",
+    "yaml": "^2.9.1"
   }
 }

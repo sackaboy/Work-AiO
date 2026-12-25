@@ -109,10 +109,12 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             database::save_csv,
             curl::list_run_points,
             curl::prepare_request,
+            curl::find_request_code,
             curl::send_request,
             curl::stop_request,
             curl::list_curl,
             curl::save_curl_request,
+            curl::import_curl,
             curl::delete_curl_request,
             curl::save_curl_folder,
             curl::delete_curl_folder
@@ -274,6 +276,11 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             "save_curl_request",
             json!({ "input": { "id": null, "folder_id": null, "name": "a", "request": { "method": "GET", "url": "", "variables": {}, "params": [], "headers": [], "body": "", "environments": [], "environment": null } } }),
         ),
+        (
+            "find_request_code",
+            json!({ "spaceId": 1, "text": null, "place": { "path": "a", "class": "A", "function": "a", "method": "GET", "url": "/" } }),
+        ),
+        ("import_curl", json!({ "folders": [] })),
         ("delete_curl_request", json!({ "id": 1 })),
         (
             "save_curl_folder",
@@ -304,7 +311,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let request = json!({
         "method": "GET", "url": "http://localhost/{id}", "variables": { "id": "1" },
         "params": [{ "name": "a", "value": "b", "enabled": true }], "headers": [], "body": "",
-        "environments": [{ "name": "dev", "url": "http://localhost" }], "environment": "dev"
+        "environments": [{ "name": "dev", "url": "http://localhost" }], "environment": "dev",
+        "source": { "space_id": 1, "project": null, "path": "A.java", "class": "A", "function": "a", "method": "GET", "url": "/{id}" }
     });
     let mut saved = json!({ "id": null, "folder_id": null, "name": "a", "request": request });
     let add = InvokeBody::Json(json!({ "input": saved }));

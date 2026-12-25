@@ -1,6 +1,6 @@
 //! The folders and requests that the user keeps. They are shown in all projects.
 
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
 use super::CurlRequest;
@@ -27,6 +27,47 @@ pub struct FolderInput {
     pub id: Option<i64>,
     pub parent_id: Option<i64>,
     pub name: String,
+}
+
+/// A folder of a file that is imported, with all that is in it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ImportFolder {
+    pub name: String,
+    pub folders: Vec<ImportFolder>,
+    pub requests: Vec<ImportRequest>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ImportRequest {
+    pub name: String,
+    pub request: CurlRequest,
+}
+
+fn add_folder(
+    transaction: &Transaction,
+    folder: &ImportFolder,
+    parent: Option<i64>,
+) -> Result<(), String> {
+    transaction
+        .execute(
+            "INSERT INTO curl_folders (name, parent_id) VALUES (?1, ?2)",
+            params![required(&folder.name)?, parent],
+        )
+        .map_err(text)?;
+    let id = transaction.last_insert_rowid();
+    for item in &folder.requests {
+        let request = serde_json::to_string(&item.request).map_err(|error| error.to_string())?;
+        transaction
+            .execute(
+                "INSERT INTO curl_requests (folder_id, name, request) VALUES (?1, ?2, ?3)",
+                params![id, required(&item.name)?, request],
+            )
+            .map_err(text)?;
+    }
+    folder
+        .folders
+        .iter()
+        .try_for_each(|inner| add_folder(transaction, inner, Some(id)))
 }
 
 fn text(error: rusqlite::Error) -> String {
@@ -110,6 +151,16 @@ impl Repository {
             )
             .map_err(text)?;
         Ok(connection.last_insert_rowid())
+    }
+
+    /// Adds all of an imported file, or nothing when a part of it cannot be kept.
+    pub fn import_curl(&self, folders: &[ImportFolder]) -> Result<(), String> {
+        let mut connection = self.lock()?;
+        let transaction = connection.transaction().map_err(text)?;
+        for folder in folders {
+            add_folder(&transaction, folder, None)?;
+        }
+        transaction.commit().map_err(text)
     }
 
     pub fn delete_curl_request(&self, id: i64) -> Result<(), String> {

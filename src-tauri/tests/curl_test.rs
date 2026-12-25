@@ -15,7 +15,7 @@ use work_noti::{
     curl::{
         self, CurlRequest, Prepared,
         send::{Outgoing, Requests},
-        store::{FolderInput, SavedRequest},
+        store::{FolderInput, ImportFolder, SavedRequest},
     },
     repository::Repository,
 };
@@ -795,7 +795,107 @@ fn head_has_no_body_and_a_request_can_be_stopped() {
     );
 }
 
+// ---------- back to the code ----------
+
+#[test]
+fn finds_the_method_of_a_request_again() {
+    let code = r#"@RequestMapping("/a")
+class Outer {
+    @GetMapping("/{id:[0-9]+}")
+    Order find(@PathVariable Long id) { return null; }
+
+    @GetMapping("/all")
+    List<Order> find() { return null; }
+
+    @RequestMapping("/in")
+    static class Inner {
+        @GetMapping
+        Order find() { return null; }
+    }
+
+    @PostMapping("/last")
+    void last() {}
+}
+"#;
+    let project = Project::new("place", &[("Outer.java", code)]);
+    let places: Vec<_> = curl::run_points(&project.0, "Outer.java", code)
+        .iter()
+        .map(|point| {
+            let made = curl::prepare(&project.0, "Outer.java", code, point.line, 0).unwrap();
+            assert!(made.request.source.is_none());
+            made.place
+        })
+        .collect();
+    let names: Vec<_> = places
+        .iter()
+        .map(|place| format!("{}.{} {}", place.class, place.function, place.url))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "Outer.find /a/{id}",
+            "Outer.find /a/all",
+            "Inner.find /in",
+            "Outer.last /a/last"
+        ]
+    );
+    let lines = |text: &str| -> Vec<Option<usize>> {
+        let find = |place| curl::find_place(&project.0, place, text);
+        places.iter().map(find).collect()
+    };
+    assert_eq!(lines(code), [Some(4), Some(7), Some(12), Some(16)]);
+    // Moved down, with another path, and gone.
+    let edited = format!("// new\n\n{code}")
+        .replace("/last", "/final")
+        .replace("class Inner", "class Other");
+    assert_eq!(lines(&edited), [Some(6), Some(9), None, Some(18)]);
+}
+
 // ---------- keeping ----------
+
+#[test]
+fn imports_all_of_a_file_or_nothing() {
+    let repository = Repository::in_memory().unwrap();
+    let request = json!({
+        "method": "GET", "url": "http://localhost", "variables": {}, "params": [],
+        "headers": [], "body": "", "environments": [], "environment": null
+    });
+    let file = |name: &str| -> Vec<ImportFolder> {
+        serde_json::from_value(json!([{
+            "name": "Shop",
+            "requests": [{ "name": "List", "request": request }],
+            "folders": [{
+                "name": "Orders", "folders": [],
+                "requests": [{ "name": name, "request": request }]
+            }]
+        }]))
+        .unwrap()
+    };
+    assert!(repository.import_curl(&file(" ")).is_err());
+    let nothing = repository.list_curl().unwrap();
+    assert!(nothing.folders.is_empty() && nothing.requests.is_empty());
+
+    repository.import_curl(&file("Create")).unwrap();
+    let saved = repository.list_curl().unwrap();
+    let [orders, shop] = &saved.folders[..] else {
+        panic!("{:?}", saved.folders)
+    };
+    assert_eq!(
+        (orders.parent_id, shop.parent_id, shop.name.as_str()),
+        (Some(shop.id), None, "Shop")
+    );
+    let places: Vec<_> = saved
+        .requests
+        .iter()
+        .map(|item| (item.name.as_str(), item.folder_id))
+        .collect();
+    assert_eq!(
+        places,
+        [("Create", Some(orders.id)), ("List", Some(shop.id))]
+    );
+    // Kept before the code of requests was known.
+    assert!(saved.requests[0].request.source.is_none());
+}
 
 #[test]
 fn keeps_requests_in_nested_folders() {

@@ -171,6 +171,16 @@ folder or a request there to add a folder in it, or to rename, move or delete it
 Requests are stored on this Mac as you write them, tokens in headers included, also those that the settings of the
 project give to its other environments.
 
+A request that was made with `▶` remembers its method in the code, also after it is saved: `ƒ OrderController.cancel()`
+in its tab goes there, and so does *Go to code* in the menu of the list, where such requests have an `ƒ`. The tab of the
+file is used when there is one. Requests that you write or import, and those saved before this was added, have no `ƒ`.
+When requests are saved for a method, `▶` asks whether to open one of them or a new one.
+
+`＋` → *Import…* reads a file of Hoppscotch (JSON), Postman (Collection v2.0 and v2.1) or OpenAPI 3.0 and 3.1 (JSON and
+YAML) into a new folder. Variables that have a value in the file are filled in; the others become `{name}` in an address,
+and a header with one is not ticked. The servers of OpenAPI become environments. Scripts, GraphQL, bodies with files and
+sign-in other than Bearer, Basic and API key are left out, and a message says so. Importing a file again adds it again.
+
 Redirects are shown, not followed. Files cannot be sent, and only the first 5 MB of an answer are shown.
 
 ### Databases

@@ -70,6 +70,8 @@ pub(crate) struct Handler {
     pub method: String,
     /// The paths of the class and of the method put together.
     pub urls: Vec<String>,
+    /// The class or interface that it is in.
+    pub class: String,
     pub name: String,
     pub line: usize,
     /// The line where the annotation starts.
@@ -432,6 +434,7 @@ pub(crate) fn joined(base: &str, url: &str) -> String {
 }
 
 struct Type {
+    name: String,
     mapping: Mapping,
     /// Where a client finds its server.
     client: Option<String>,
@@ -523,6 +526,7 @@ fn read_source(source: &str, lookup: &Lookup) -> Vec<Handler> {
                         client = Some(own.urls.pop_if(|url| is_server(url)).unwrap_or_default());
                     }
                     declared = Some(Type {
+                        name: source[next..word_end(next)].to_owned(),
                         mapping: own,
                         client,
                         depth,
@@ -560,6 +564,7 @@ fn read_source(source: &str, lookup: &Lookup) -> Vec<Handler> {
                             .iter()
                             .flat_map(|base| urls.iter().map(|url| joined(base, url)))
                             .collect(),
+                        class: owner.map(|owner| owner.name.clone()).unwrap_or_default(),
                         name: source[word.0..word.1].to_owned(),
                         line: line_of(word.0),
                         annotation: line_of(mapping.at),

@@ -4,8 +4,8 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
-import type { CurlRequest } from "./curl/api";
-import { createCurlPane, type CurlPane, emptyRequest } from "./curl/pane";
+import type { CodeSource, CurlRequest, SavedCurl } from "./curl/api";
+import { codeName, createCurlPane, type CurlPane, emptyRequest, withPaths } from "./curl/pane";
 import { createCurlPanel } from "./curl/panel";
 import type { RunChoice } from "./curl/runButtons";
 import { type DbSource, tableLabel } from "./database/api";
@@ -28,7 +28,7 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
@@ -191,6 +191,7 @@ export function createCliApp(
   const curl = createCurlPanel(api, host, {
     open: ({ id, name, request }) => openCurl(selected, `curl:${id}`, { id, name, request, notes: [] }),
     create: () => newRequest(selected),
+    openCode: (source) => void openCode(source),
     renamed(id, name) {
       for (const tab of allTabs()) if (tab.place === `curl:${id}`) tab.pane.rename?.(name);
     },
@@ -667,26 +668,85 @@ export function createCliApp(
       createCurlPane(api, host, start, setTitle, (id) => {
         tab.place = `curl:${id}`;
         void curl.refresh();
-      }),
+      }, (source) => void openCode(source)),
     );
     tab.place = place;
     tab.pane.focus();
+  }
+
+  /** Shows the method that a request was made from, in the tab of its file if there is one. */
+  async function openCode(source: CodeSource): Promise<void> {
+    const { space_id: spaceId, project, path } = source;
+    const target: Target = { spaceId, project };
+    try {
+      if (!findProject(spaces, target)) throw new Error(`The project of ${codeName(source)} is not in the list any more.`);
+      const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path);
+      const line = await api.findRequestCode(source, open?.pane.text?.() ?? null);
+      if (!sameTarget(selected, target)) select(target);
+      openFile(path, line ?? undefined);
+      if (line !== null) return;
+      error = `${codeName(source)} is not in ${path} any more.`;
+    } catch (thrown) {
+      error = errorMessage(thrown);
+    }
+    render();
   }
 
   function newRequest(target: Target | null): void {
     openCurl(target, `curl:new:${lastTab}`, { id: null, name: "New request", request: emptyRequest(), notes: [] });
   }
 
-  /** The button next to an HTTP annotation: makes its request, which the user can then send. */
+  /** The requests that are kept for the method of `source`. `text` is its file, as it is on screen. */
+  async function savedFor(source: CodeSource | undefined, text: string, urls: string[]): Promise<SavedCurl> {
+    if (!source) return { folders: [], requests: [] };
+    const { folders, requests } = await api.listCurl();
+    const near = requests.filter(({ request: { source: other } }) => {
+      if (!other) return false;
+      const isSame = (["space_id", "project", "path", "class", "function"] as const).every((key) => other[key] === source[key]);
+      // The annotation can have several paths, and the user chose one of them.
+      return isSame && (other.url === source.url || !urls.includes(other.url));
+    });
+    if (!near.length) return { folders, requests: [] };
+    // Methods can have the same name, and their paths may have been changed since.
+    const [line, ...lines] = await Promise.all(
+      [source, ...near.map((item) => item.request.source!)].map((item) => api.findRequestCode(item, text)),
+    );
+    return { folders, requests: near.filter((_, index) => lines[index] === line) };
+  }
+
+  /**
+   * The button next to an HTTP annotation: makes its request, which the user can then send.
+   * When some are kept for this method, the user chooses between them and a new one.
+   */
   function runCode(target: Target, path: string, { text, line, urls, anchor }: RunChoice): void {
     const open = async (index: number): Promise<void> => {
       try {
         const prepared = await api.prepareRequest(target, path, text, line, index);
+        const saved = await savedFor(prepared.request.source, text, urls);
         // The user went on to something else.
         if (!sameTarget(selected, target) || currentTab()?.path !== path) return;
-        // Whoever closed the right side wants the room.
-        if (rightView) showRight("curl");
-        openCurl(target, `curl:${JSON.stringify([path, prepared.name, urls[index]])}`, { id: null, ...prepared });
+        const show = (place: string, start: Parameters<typeof openCurl>[2]): void => {
+          // Whoever closed the right side wants the room.
+          if (rightView) showRight("curl");
+          openCurl(target, place, start);
+        };
+        const create = (): void =>
+          show(`curl:${JSON.stringify([path, prepared.name, urls[index]])}`, { id: null, ...prepared });
+        if (!saved.requests.length) return create();
+        // Pressed twice, or something else was opened meanwhile.
+        if (host.hasChildNodes()) return;
+        const folders = withPaths(saved.folders);
+        openMenu(host, anchor, [
+          ...saved.requests.map(({ id, folder_id, name, request }) => {
+            const folder = folders.find((item) => item.id === folder_id);
+            return {
+              label: `Open “${name}”${folder ? ` · ${folder.name}` : ""}`,
+              testid: "run-saved",
+              run: () => show(`curl:${id}`, { id, name, request, notes: [] }),
+            };
+          }),
+          { label: "New request", testid: "run-new", run: create },
+        ]);
       } catch (thrown) {
         error = errorMessage(thrown);
         render();

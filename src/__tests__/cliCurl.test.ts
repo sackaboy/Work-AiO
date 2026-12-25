@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliApi, Space, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import type { Answer, CurlRequest, PreparedRequest, SavedCurl, SavedRequest } from "../cli/curl/api";
+import type { Answer, CodeSource, CurlRequest, ImportFolder, PreparedRequest, SavedCurl, SavedRequest } from "../cli/curl/api";
 import { formatJson } from "../cli/curl/json";
 import { emptyRequest, finalUrl, moveTo, withPaths } from "../cli/curl/pane";
 import { all, byId, click, flush, maybe, type } from "./helpers";
@@ -51,7 +51,7 @@ async function openApp(prepared: PreparedRequest) {
   const kept: SavedCurl = { folders: [], requests: [] };
   let last = 0;
   const api = {
-    listSpaces: async () => [space],
+    listSpaces: vi.fn(async () => [space]),
     listTools: async () => ["shell"],
     listChats: async () => ({ chats: [], problem: null }),
     listChanges: async () => ({ repository: true, branch: "main", files: [], total: 0 }),
@@ -64,6 +64,8 @@ async function openApp(prepared: PreparedRequest) {
       }),
     ),
     prepareRequest: vi.fn(async () => structuredClone(prepared)),
+    findRequestCode: vi.fn(async (_source: CodeSource, _text: string | null): Promise<number | null> => 3),
+    importCurl: vi.fn(async (_folders: ImportFolder[]) => {}),
     sendRequest: vi.fn(async () => answer()),
     stopRequest: vi.fn(async () => {}),
     listCurl: vi.fn(async () => structuredClone(kept)),
@@ -120,6 +122,9 @@ describe("Addresses", () => {
     });
     // A setting that is not known can only be replaced in the address.
     expect(finalUrl(request({ url: "${a.url}/x", variables: { "a.url": "y" } })).missing).toEqual(["a.url"]);
+    // Before the path it can be a whole address.
+    const base = request({ url: "{base}/a/{id}", variables: { base: "https://a.test:1/v1", id: "x/y" } });
+    expect(finalUrl(base).url).toBe("https://a.test:1/v1/a/x%2Fy");
   });
 
   it("moves to another environment and keeps the rest of the address", () => {
@@ -223,6 +228,179 @@ describe("Run buttons", () => {
     api.prepareRequest.mockRejectedValue("this endpoint is not there any more");
     await run();
     expect(byId(root, "notice").textContent).toBe("this endpoint is not there any more");
+  });
+});
+
+describe("The code of a request", () => {
+  const source: CodeSource = {
+    space_id: 1,
+    project: null,
+    path: "src/A.java",
+    class: "A",
+    function: "a",
+    method: "POST",
+    url: "/a/{id}",
+  };
+  const cursorLine = (): number => {
+    const { state } = EditorView.findFromDOM(byId(root, "editor"))!;
+    return state.doc.lineAt(state.selection.main.head).number;
+  };
+
+  it("opens in the tab that the file has, with the text on screen", async () => {
+    const { api, run, titles } = await openApp({ name: "a", request: request({ source }), notes: [] });
+    EditorView.findFromDOM(byId(root, "editor"))!.dispatch({ changes: { from: 0, insert: "//\n" } });
+    await run();
+    expect(byId(root, "curl-source").textContent).toBe("ƒ A.a()");
+    click(byId(root, "curl-source"));
+    await flush();
+    expect(api.findRequestCode).toHaveBeenCalledWith(source, `//\n${CODE}`);
+    expect(titles()).toEqual(["A.java ●", "a"]);
+    expect(root.querySelector('.tab.active')!.textContent).toContain("A.java");
+    expect(cursorLine()).toBe(3);
+  });
+
+  it("opens in a new tab from the list, and says when the method is gone", async () => {
+    const { api, kept, run, titles } = await openApp({ name: "a", request: request({ source }), notes: [] });
+    kept.requests.push(
+      { id: 1, folder_id: null, name: "Code", request: request({ source }) },
+      { id: 2, folder_id: null, name: "Mine", request: request() },
+    );
+    await run();
+    // One is kept for this method already.
+    click(byId(root, "run-new"));
+    await flush();
+    expect(all(root, "curl-from-code")).toHaveLength(1);
+    const menuOf = (index: number): void => {
+      const row = all(root, "curl-request-row")[index];
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    };
+    menuOf(1);
+    expect(maybe(root, "curl-code")).toBeNull();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+
+    click(all(root, "tab-close")[0]);
+    await flush();
+    expect(titles()).toEqual(["a"]);
+    menuOf(0);
+    click(byId(root, "curl-code"));
+    await flush();
+    expect(api.findRequestCode).toHaveBeenCalledWith(source, null);
+    expect(titles()).toEqual(["a", "A.java"]);
+    expect(cursorLine()).toBe(3);
+
+    api.findRequestCode.mockResolvedValue(null);
+    menuOf(0);
+    click(byId(root, "curl-code"));
+    await flush();
+    expect(titles()).toHaveLength(2);
+    expect(byId(root, "notice").textContent).toBe("A.a() is not in src/A.java any more.");
+  });
+
+  it("lets the user open one that is kept, or make a new one", async () => {
+    const { api, kept, run, titles } = await openApp({ name: "a", request: request({ source }), notes: [] });
+    const keep = (id: number, name: string, more: Partial<CodeSource>, folder_id: number | null = null): void => {
+      kept.requests.push({ id, folder_id, name, request: request({ url: `http://a.test/${id}`, source: { ...source, ...more } }) });
+    };
+    kept.folders.push({ id: 50, name: "Shop", parent_id: null }, { id: 51, name: "Orders", parent_id: 50 });
+    keep(1, "Good", {}, 51);
+    // The path in the annotation was changed since.
+    keep(2, "Before", { url: "/old" });
+    keep(3, "Overload", { url: "/a/all" });
+    keep(4, "Other project", { space_id: 2 });
+    keep(5, "Other class", { class: "B" });
+    kept.requests.push({ id: 6, folder_id: null, name: "Imported", request: request() });
+    api.findRequestCode.mockImplementation(async ({ url }) => (url === "/a/all" ? 9 : 3));
+
+    await run();
+    const labels = (): Array<string | null> => Array.from(byId(root, "menu").children, (item) => item.textContent);
+    expect(labels()).toEqual(["Open “Good” · Shop / Orders", "Open “Before”", "New request"]);
+    // The text on screen decides, as it may not be saved.
+    expect(api.findRequestCode).toHaveBeenCalledWith(expect.objectContaining({ url: "/old" }), CODE);
+    expect(titles()).toEqual(["A.java"]);
+    click(all(root, "run-saved")[1]);
+    await flush();
+    expect(titles()).toEqual(["A.java", "Before"]);
+    expect(byId<HTMLInputElement>(root, "curl-url").value).toBe("http://a.test/2");
+
+    // Its tab is used again, with what the user changed in it.
+    type(byId(root, "curl-url"), "http://a.test/mine");
+    await run();
+    click(all(root, "run-saved")[1]);
+    await flush();
+    expect(titles()).toEqual(["A.java", "Before ●"]);
+    expect(byId<HTMLInputElement>(root, "curl-url").value).toBe("http://a.test/mine");
+
+    await run();
+    click(byId(root, "run-new"));
+    await flush();
+    expect(titles()).toEqual(["A.java", "Before ●", "a"]);
+  });
+
+  it("offers what is kept for the path that was chosen", async () => {
+    const own = { ...source, function: "b", url: "/b" };
+    const { kept, run } = await openApp({ name: "b", request: request({ source: own }), notes: [] });
+    kept.requests.push(
+      { id: 1, folder_id: null, name: "B", request: request({ source: own }) },
+      { id: 2, folder_id: null, name: "C", request: request({ source: { ...own, url: "/c" } }) },
+    );
+    await run(1);
+    click(all(root, "run-url")[0]);
+    await flush();
+    expect(all(root, "run-saved").map((item) => item.textContent)).toEqual(["Open “B”"]);
+  });
+
+  it("goes to the project that it is in, unless that was removed", async () => {
+    const { api, kept, run } = await openApp({ name: "a", request: request(), notes: [] });
+    const other = { ...space, id: 2, name: "two" };
+    api.listSpaces.mockResolvedValue([space, other]);
+    kept.requests.push(
+      { id: 1, folder_id: null, name: "Other", request: request({ source: { ...source, space_id: 2 } }) },
+      { id: 2, folder_id: null, name: "Gone", request: request({ source: { ...source, space_id: 9 } }) },
+    );
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    await run();
+    expect(byId(root, "curl-source").hidden).toBe(true);
+    const go = async (index: number): Promise<void> => {
+      const row = all(root, "curl-request-row")[index];
+      row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      click(byId(root, "curl-code"));
+      await flush();
+    };
+    await go(1);
+    expect(byId(root, "notice").textContent).toContain("The project of A.a() is not in the list");
+    expect(all(root, "tab")).toHaveLength(2);
+    await go(0);
+    // Only the tab of the other project is there.
+    expect(all(root, "tab").map((tab) => tab.textContent)).toEqual([expect.stringContaining("A.java")]);
+  });
+});
+
+describe("Import", () => {
+  const choose = async (text: string): Promise<void> => {
+    const input = byId<HTMLInputElement>(root, "curl-import-file");
+    Object.defineProperty(input, "files", { configurable: true, value: [{ size: text.length, text: async () => text }] });
+    input.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => byId(root, "curl-import-result"));
+  };
+
+  it("adds what is in a file and says what was left out", async () => {
+    const { api, run } = await openApp({ name: "a", request: request(), notes: [] });
+    await run();
+    const item = { name: "One", request: { method: "POST", url: "http://a.test", body: { mode: "formdata" } } };
+    await choose(JSON.stringify({ info: { name: "Shop" }, item: [item] }));
+    const [[folders]] = api.importCurl.mock.calls;
+    expect(folders[0].requests[0].request.source).toBeUndefined();
+    const lines = Array.from(byId(root, "curl-import-result").children, (line) => line.textContent);
+    expect(lines).toEqual(["Added 1 request in “Shop”.", expect.stringContaining("form-data")]);
+  });
+
+  it("adds nothing from another file", async () => {
+    const { api, run } = await openApp({ name: "a", request: request(), notes: [] });
+    await run();
+    await choose('{"a": 1}');
+    expect(api.importCurl).not.toHaveBeenCalled();
+    expect(byId(root, "dialog").textContent).toContain("Nothing was imported");
   });
 });
 

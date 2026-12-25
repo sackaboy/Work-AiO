@@ -14,13 +14,13 @@ import { newSession } from "../database/api";
 import { look } from "../editor";
 import { findInFile } from "../searchPanel";
 import type { TerminalPane } from "../terminal";
-import type { Answer, CurlApi, CurlField, CurlRequest, PreparedRequest } from "./api";
+import type { Answer, CodeSource, CurlApi, CurlField, CurlRequest, PreparedRequest } from "./api";
 import { formatJson } from "./json";
 
 export const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const ENVIRONMENT_KEY = "carson-cli.curl-environment";
 /** Never chosen by itself for the next request. The same names as `rank` in `config.rs`; a module can follow. */
-const isProduction = (environment: string): boolean => /live|pro?d|real/i.test(environment.split(" · ")[0]);
+export const isProduction = (environment: string): boolean => /live|pro?d|real/i.test(environment.split(" · ")[0]);
 
 export const emptyRequest = (): CurlRequest => ({
   method: "GET",
@@ -41,10 +41,14 @@ export const variablesOf = (url: string): string[] => [
 /** The address with everything filled in, and what is still missing for that. */
 export function finalUrl({ url, variables, params }: CurlRequest): { url: string; missing: string[] } {
   const missing: string[] = [];
-  let text = url.trim().replace(/\$?\{([^{}]+)\}/g, (all: string, name: string) => {
+  const address = url.trim();
+  // Before the path a variable can be a whole address, as in `{baseUrl}/orders`.
+  const server = /^([^/?#]*:\/\/)?[^/?#]*/.exec(address)![0].length;
+  let text = address.replace(/\$?\{([^{}]+)\}/g, (all: string, name: string, at: number) => {
     const value = all.startsWith("$") ? "" : (variables[name] ?? "");
     if (!value) missing.push(name);
-    return value ? encodeURIComponent(value) : all;
+    if (!value) return all;
+    return at < server ? value : encodeURIComponent(value);
   });
   if (text && !/^[a-z][a-z\d+.-]*:\/\//i.test(text)) text = `http://${text}`;
   const query = params
@@ -77,6 +81,9 @@ export function moveTo(request: CurlRequest, name: string): void {
   request.environment = name;
 }
 
+/** `OrderController.cancel()` */
+export const codeName = (source: CodeSource): string => `${source.class ? `${source.class}.` : ""}${source.function}()`;
+
 /** Folders with the names of those they are in: `Shop / Orders`. */
 export function withPaths(folders: Folder[]): Folder[] {
   const pathOf = (folder: Folder): string => {
@@ -103,6 +110,7 @@ export function createCurlPane(
   start: PreparedRequest & { id: number | null },
   onTitle: (title: string) => void,
   onSaved: (id: number) => void,
+  openCode: (source: CodeSource) => void,
 ): CurlPane {
   let { id, name, notes } = start;
   let request = structuredClone(start.request);
@@ -150,6 +158,12 @@ export function createCurlPane(
   });
   const saveButton = button("curl-save", "Save (⌘S)", "Save", () => void save());
   const address = h("div", { class: "curl-address", testid: "curl-final" });
+  const code = h("button", {
+    type: "button",
+    class: "curl-source",
+    testid: "curl-source",
+    on: { click: () => request.source && openCode(request.source) },
+  });
   const remarks = h("div", { class: "curl-notes", testid: "curl-notes" });
   const sections = h("div", { class: "curl-tabs", role: "tablist" });
   const fields = h("div", { class: "curl-fields", testid: "curl-fields" });
@@ -162,6 +176,7 @@ export function createCurlPane(
     { class: "db-pane curl-pane", testid: "curl" },
     h("div", { class: "db-toolbar" }, method, url, environment, send, stop, saveButton),
     address,
+    code,
     remarks,
     sections,
     h("div", { class: "curl-section" }, fields, body),
@@ -357,6 +372,10 @@ export function createCurlPane(
       ...request.environments.map((item) => h("option", { value: item.name, title: item.url, text: item.name })),
     );
     environment.value = request.environment ?? "";
+    const { source } = request;
+    code.hidden = !source;
+    code.textContent = source ? `ƒ ${codeName(source)}` : "";
+    code.title = source ? `Go to ${codeName(source)} in ${source.path}` : "";
     remarks.hidden = !notes.length;
     remarks.replaceChildren(...notes.map((text) => h("p", { text })));
     setText(bodyView, request.body);

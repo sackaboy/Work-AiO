@@ -1445,6 +1445,28 @@ input {
   color: #ffd166;
 }
 
+.curl-source {
+  flex: none;
+  align-self: flex-start;
+  margin: 0 16px 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #c9a0e8;
+  font: 12px/1.6 "JetBrains Mono", Menlo, monospace;
+  cursor: pointer;
+}
+
+.curl-source:hover {
+  text-decoration: underline;
+}
+
+.curl-from-code {
+  flex: none;
+  margin-left: auto;
+  color: #c9a0e8;
+}
+
 .curl-notes {
   flex: none;
   padding: 0 16px 8px;

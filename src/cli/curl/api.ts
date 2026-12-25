@@ -30,6 +30,27 @@ export interface CurlRequest {
   environments: CurlEnvironment[];
   /** The one that `url` starts with. */
   environment: string | null;
+  /** The method that it was made from. Not there when the user wrote or imported it. */
+  source?: CodeSource;
+}
+
+/** A method in the code of a project. */
+export interface CodeSource {
+  space_id: number;
+  project: string | null;
+  path: string;
+  class: string;
+  function: string;
+  /** With `url` it tells methods of the same name apart. */
+  method: string;
+  url: string;
+}
+
+/** A folder of a file that is imported, with all that is in it. */
+export interface ImportFolder {
+  name: string;
+  folders: ImportFolder[];
+  requests: Array<{ name: string; request: CurlRequest }>;
 }
 
 /** An annotation that can be run. */
@@ -85,12 +106,19 @@ export interface CurlApi {
   listRunPoints(target: Target, path: string, text: string): Promise<RunPoint[]>;
   /** `index` is the place of the path in an annotation that has several. */
   prepareRequest(target: Target, path: string, text: string, line: number, index: number): Promise<PreparedRequest>;
+  /**
+   * The line of the method that a request was made from, or null when its file does not have it
+   * any more. Without `text`, which the editor shows, the file is read.
+   */
+  findRequestCode(source: CodeSource, text: string | null): Promise<number | null>;
   /** `id` is for stopping it. */
   sendRequest(id: string, request: Outgoing): Promise<Answer>;
   stopRequest(id: string): Promise<void>;
   listCurl(): Promise<SavedCurl>;
   /** Resolves to its id. */
   saveCurlRequest(input: SavedRequest): Promise<number>;
+  /** Adds all of it or nothing. */
+  importCurl(folders: ImportFolder[]): Promise<void>;
   deleteCurlRequest(id: number): Promise<void>;
   /** Resolves to its id. */
   saveCurlFolder(input: { id: number | null; parent_id: number | null; name: string }): Promise<number>;
@@ -102,10 +130,13 @@ export const tauriCurlApi: CurlApi = {
   listRunPoints: ({ spaceId, project }, path, text) => invoke("list_run_points", { spaceId, project, path, text }),
   prepareRequest: ({ spaceId, project }, path, text, line, index) =>
     invoke("prepare_request", { spaceId, project, path, text, line, index }),
+  findRequestCode: ({ space_id, project, ...place }, text) =>
+    invoke("find_request_code", { spaceId: space_id, project, place, text }),
   sendRequest: (id, request) => invoke("send_request", { id, request }),
   stopRequest: (id) => invoke("stop_request", { id }),
   listCurl: () => invoke("list_curl"),
   saveCurlRequest: (input) => invoke("save_curl_request", { input }),
+  importCurl: (folders) => invoke("import_curl", { folders }),
   deleteCurlRequest: (id) => invoke("delete_curl_request", { id }),
   saveCurlFolder: (input) => invoke("save_curl_folder", { input }),
   deleteCurlFolder: (id) => invoke("delete_curl_folder", { id }),

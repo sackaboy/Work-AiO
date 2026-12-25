@@ -201,10 +201,12 @@ pub fn run() {
             commands::notes::set_ai_access,
             commands::curl::list_run_points,
             commands::curl::prepare_request,
+            commands::curl::find_request_code,
             commands::curl::send_request,
             commands::curl::stop_request,
             commands::curl::list_curl,
             commands::curl::save_curl_request,
+            commands::curl::import_curl,
             commands::curl::delete_curl_request,
             commands::curl::save_curl_folder,
             commands::curl::delete_curl_folder
