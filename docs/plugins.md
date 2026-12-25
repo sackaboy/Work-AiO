@@ -110,7 +110,7 @@ SVG files of 64 KB at most, shown at 16 × 16.
 "panels": [{ "id": "main", "title": "Go", "page": "panel/index.html" }]
 ```
 
-A panel gets a button at the top right. Its page is in a frame of its own: it can load scripts, styles, pictures
+A panel gets a button at the top right, behind those of the app, or before *Files* with `"first": true`. Its page is in a frame of its own: it can load scripts, styles, pictures
 and fonts of the plugin, but it can load nothing from the network, and has no storage and no access to the app. File names in the plugin that
 a page loads can have letters, digits, `.`, `_` and `-`. It asks for things with messages:
 
@@ -138,6 +138,7 @@ const { code, output, error } = await ask("run", { command: "list", input: "text
 | `project` | `{ name }` of the project on screen, or null |
 | `run` with `command`, `input` | Runs one of the `commands` in the project, in the background, and gives it `input` to read. It cannot use `${file}` or `${line}`. Stopped after 2 minutes |
 | `get` with `key` | What was saved under this key, or null |
+| `open` with `command` | Runs one of the `commands` in a tab of the project, as a menu does. It has no input, and no `${file}` or `${line}`. Answers when the tab is open, not when the command has ended |
 | `set` with `key`, `value` | Saves a text of 1 MB at most; null removes it. Not encrypted, and gone when the plugin is removed |
 
 A panel that needs the network, such as one that sends requests, does that with a command.

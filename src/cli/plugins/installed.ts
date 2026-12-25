@@ -29,7 +29,7 @@ export interface InstalledHost {
 
 export interface Installed {
   update(plugins: Plugin[]): void;
-  views(): Array<{ id: string; label: string; panel: SidePanel }>;
+  views(): Array<{ id: string; label: string; first: boolean; panel: SidePanel }>;
   /** What plugins add to a menu. `place` is the file and the line that it is for. */
   menu(where: PluginMenu["in"], target: Target, place?: { path: string; line?: number }): MenuItem[];
   /** To check a file now; nothing when no plugin does that. */
@@ -53,7 +53,7 @@ export function setChecked(projectPath: string, on: boolean): void {
 /** What the installed plugins that are on add to the window. */
 export function createInstalled(api: CliApi, host: InstalledHost): Installed {
   let plugins: Array<{ id: string; manifest: Manifest }> = [];
-  const panels = new Map<string, { version: string; label: string; panel: PagePanel }>();
+  const panels = new Map<string, { version: string; label: string; first: boolean; panel: PagePanel }>();
   /** What is checked in each project now, with what waits for it. */
   const queues = new Map<string, Promise<void>>();
   /** The last check of each file. */
@@ -64,6 +64,12 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
     plugins.flatMap(({ id, manifest }) =>
       manifest.checks.filter(({ files }) => matchesFile(files, path)).map((check) => ({ plugin: id, check: check.id })),
     );
+
+  function openCommand(plugin: string, command: string, target: Target, place: { path?: string; line?: number } = {}): void {
+    const found = plugins.find(({ id }) => id === plugin)?.manifest.commands.find(({ id }) => id === command);
+    if (!found) throw new Error(`${plugin} has no command ${command}`);
+    host.open(target, plugin, found.title, (size, events) => api.openPluginCommand(plugin, command, target, place, size, events));
+  }
 
   /**
    * One after the other in a project: two builds at once would write to the same files. What
@@ -126,12 +132,12 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
       }
       for (const [id, { plugin, version, item }] of wanted) {
         if (panels.has(id)) continue;
-        const panel = createPluginPanel(api, plugin, item, host.nameOf);
-        panels.set(id, { version, label: item.title, panel });
+        const panel = createPluginPanel(api, plugin, item, host.nameOf, (target, command) => openCommand(plugin, command, target));
+        panels.set(id, { version, label: item.title, first: item.first, panel });
         host.addPanel(panel.element);
       }
     },
-    views: () => Array.from(panels, ([id, { label, panel }]) => ({ id, label, panel })),
+    views: () => Array.from(panels, ([id, { label, first, panel }]) => ({ id, label, first, panel })),
     menu: (where, target, place) =>
       plugins.flatMap(({ id, manifest }) =>
         manifest.menus
@@ -141,8 +147,7 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
             label: title,
             icon: h("span", { class: "tool-icon", "aria-hidden": "true", text: KIND_ICONS[kind] }),
             testid: "plugin-command",
-            run: () =>
-              host.open(target, id, title, (size, events) => api.openPluginCommand(id, command, target, place ?? {}, size, events)),
+            run: () => openCommand(id, command, target, place),
           })),
       ),
     checkMenu: (target, path) =>

@@ -277,9 +277,12 @@ fn a_manifest_is_checked_before_it_is_used() {
         ],
         "menus": [{ "in": "file", "command": "run", "files": ["*.go"] }, { "in": "code", "command": "test" }],
         "checks": [{ "id": "vet", "title": "Vet", "run": ["go", "vet"], "files": ["*.go"], "pattern": "(?<line>\\d+): (?<message>.+)" }],
-        "panels": [{ "id": "main", "title": "Go", "page": "page.html" }],
+        "panels": [{ "id": "main", "title": "Go", "page": "page.html" }, { "id": "other", "title": "Other", "page": "page.html", "first": true }],
     });
-    assert_eq!(read(&whole).unwrap().programs().len(), 3);
+    let manifest = read(&whole).unwrap();
+    assert_eq!(manifest.programs().len(), 3);
+    let first: Vec<bool> = manifest.panels.iter().map(|panel| panel.first).collect();
+    assert_eq!(first, [false, true]);
 
     for (pointer, value, reason) in [
         ("/api", json!(2), "needs a newer version"),

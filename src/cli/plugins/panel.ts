@@ -29,6 +29,8 @@ export function createPluginPanel(
   plugin: string,
   { id, title }: PluginPanel,
   nameOf: (target: Target) => string,
+  /** Runs a command of the plugin in a tab. */
+  open: (target: Target, command: string) => void,
 ): PagePanel {
   let target: Target | null = null;
   let frame: HTMLIFrameElement | null = null;
@@ -56,6 +58,9 @@ export function createPluginPanel(
       case "run":
         if (!target) throw new Error("choose a project first");
         return api.runPluginTask(plugin, text(params.command, "command"), target, text(params.input ?? "", "input"));
+      case "open":
+        if (!target) throw new Error("choose a project first");
+        return open(target, text(params.command, "command"));
       default:
         throw new Error(`there is no method ${String(method)}`);
     }

@@ -33,6 +33,8 @@ export interface PluginCheck {
 export interface PluginPanel {
   id: string;
   title: string;
+  /** Its button is before those of the app. */
+  first: boolean;
 }
 
 /** What an installed plugin declares in its `plugin.json`. */

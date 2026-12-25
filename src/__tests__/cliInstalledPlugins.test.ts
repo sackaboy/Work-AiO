@@ -37,7 +37,7 @@ const manifest: Manifest = {
     { in: "tab", command: "run", files: ["*.go"] },
   ],
   checks: [{ id: "vet", title: "Go vet", run: ["go", "vet", "my file"], files: ["*.go"] }],
-  panels: [{ id: "main", title: "Go panel" }],
+  panels: [{ id: "main", title: "Go panel", first: false }],
 };
 const goPlugin = (more: Partial<Plugin> = {}): Plugin => ({
   id: ID,
@@ -383,6 +383,33 @@ describe("Checks", () => {
 });
 
 describe("Panels", () => {
+  it("have their button behind the others, or before them", async () => {
+    const first = { id: "first", title: "Go first", first: true };
+    await openApp([goPlugin({ manifest: { ...manifest, panels: [...manifest.panels, first] } })]);
+    const buttons = Array.from(root.querySelectorAll(".changes-toggle"), (button) => button.textContent);
+    expect(buttons).toEqual(["Go first", "Files", "Changes", "Git", "DB", "Curl", "Go panel"]);
+  });
+
+  it("can open a command of their plugin in a tab", async () => {
+    const { api } = await openApp();
+    click(byId(root, `toggle-panel:${ID}:main`));
+    await flush();
+    const from = byId(root, "plugin-panel").querySelector("iframe")!.contentWindow!;
+    const answers: unknown[] = [];
+    vi.spyOn(from, "postMessage").mockImplementation((message: unknown) => void answers.push(message));
+    const ask = async (data: unknown): Promise<void> => {
+      window.dispatchEvent(new MessageEvent("message", { data, source: from }));
+      await flush();
+    };
+    await ask({ id: 1, method: "open", params: { command: "build" } });
+    expect(titles()).toEqual(["Go: Build"]);
+    expect(api.openPluginCommand.mock.calls[0].slice(0, 4)).toEqual([ID, "build", TARGET, {}]);
+    await ask({ id: 2, method: "open", params: { command: "rm" } });
+    expect(titles()).toEqual(["Go: Build"]);
+    expect(answers).toContainEqual({ id: 1, result: null });
+    expect(answers).toContainEqual({ id: 2, error: `${ID} has no command rm` });
+  });
+
   it("are in a frame without rights, and get only what they may ask for", async () => {
     const { api } = await openApp();
     expect(api.openPluginPanel).not.toHaveBeenCalled();

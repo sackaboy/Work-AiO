@@ -160,6 +160,9 @@ pub struct Panel {
     pub title: String,
     /// An HTML file of the plugin.
     pub page: String,
+    /// Its button is before those of the app, rather than behind them.
+    #[serde(default)]
+    pub first: bool,
 }
 
 impl Manifest {

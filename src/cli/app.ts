@@ -240,7 +240,10 @@ export function createCliApp(
     { id: "databases", label: "DB", panel: databases },
   ];
   /** Without those of plugins that are off. */
-  const rightViews = (): RightView[] => [...coreViews, ...plugins.enabled(), ...installed.views()];
+  const rightViews = (): RightView[] => {
+    const added = installed.views();
+    return [...added.filter(({ first }) => first), ...coreViews, ...plugins.enabled(), ...added.filter(({ first }) => !first)];
+  };
   const right = h(
     "aside",
     { class: "changes", "aria-label": "Project", hidden: true },
