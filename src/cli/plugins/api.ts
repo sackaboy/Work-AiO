@@ -102,12 +102,12 @@ export interface PluginsApi {
   preparePlugin(source: string): Promise<Preview>;
   installPlugin(token: string): Promise<void>;
   removePlugin(id: string): Promise<void>;
-  /** Runs a command in a terminal. Resolves to the id of that. */
+  /** Runs a command in a terminal, for a file or with the input of a panel. Resolves to the id of that. */
   openPluginCommand(
     plugin: string,
     command: string,
     target: Target,
-    place: { path?: string; line?: number },
+    place: { path?: string; line?: number; input?: string },
     size: TerminalSize,
     events: TerminalEvents,
   ): Promise<number>;
@@ -137,8 +137,8 @@ export const tauriPluginsApi: PluginsApi = {
   preparePlugin: (source) => invoke("prepare_plugin", { source }),
   installPlugin: (token) => invoke("install_plugin", { token }),
   removePlugin: (id) => invoke("remove_plugin", { id }),
-  openPluginCommand: (plugin, command, { spaceId, project }, { path, line }, { rows, cols }, events) =>
-    invoke("open_plugin_command", { plugin, command, spaceId, project, path, line, rows, cols, onEvent: terminalChannel(events) }),
+  openPluginCommand: (plugin, command, { spaceId, project }, { path, line, input }, { rows, cols }, events) =>
+    invoke("open_plugin_command", { plugin, command, spaceId, project, path, line, input, rows, cols, onEvent: terminalChannel(events) }),
   runPluginCheck: (plugin, check, { spaceId, project }, path) =>
     invoke("run_plugin_check", { plugin, check, spaceId, project, path }),
   readPluginIcons: (plugin) => invoke("read_plugin_icons", { plugin }),

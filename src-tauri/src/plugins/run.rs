@@ -29,6 +29,8 @@ pub struct Values<'a> {
     pub plugin: &'a Path,
     pub file: Option<&'a Path>,
     pub line: Option<usize>,
+    /// What a panel sends along. Empty for menus and checks.
+    pub input: &'a str,
 }
 
 impl Values<'_> {
@@ -44,6 +46,7 @@ impl Values<'_> {
                         "plugin" => Some(self.plugin.to_string_lossy().into_owned()),
                         "file" => self.file.map(|file| file.to_string_lossy().into_owned()),
                         "line" => self.line.map(|line| line.to_string()),
+                        "input" => Some(self.input.to_owned()),
                         _ => None,
                     };
                     value.unwrap_or_else(|| {

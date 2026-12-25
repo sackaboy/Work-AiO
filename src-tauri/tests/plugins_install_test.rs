@@ -300,6 +300,7 @@ fn a_manifest_is_checked_before_it_is_used() {
         ("/icons", json!({ "*.go": "large.svg" }), "too large"),
         ("/commands/0/run", json!([]), "without a program"),
         ("/commands/0/run", json!(["a", "${home}"]), "is not known"),
+        ("/commands/0/run", json!(["${input}"]), "cannot be ${input}"),
         ("/commands/0/run", json!(["a", "b\nc"]), "cannot be shown"),
         ("/commands/0/id", json!("A b"), "can only have"),
         ("/commands/0/id", json!("test"), "there are two"),
@@ -341,6 +342,7 @@ fn arguments_reach_the_program_as_they_are() {
         "${file}",
         "a'b\"c",
         "${line}",
+        "${input}",
         "",
     ];
     place.release("v1.0.0", &with_command(&run));
@@ -349,15 +351,24 @@ fn arguments_reach_the_program_as_they_are() {
     let name = "src/$(touch x) ${line}.go";
     fs::write(place.project().join(name), "").unwrap();
     let arguments = |file: Option<&str>| {
-        place
-            .plugins
-            .command(&place.repository, ID, "a", &place.project(), file, Some(7))
+        place.plugins.command(
+            &place.repository,
+            ID,
+            "a",
+            &place.project(),
+            file,
+            Some(7),
+            "-x $(id) ${line}",
+        )
     };
     assert!(arguments(None).unwrap_err().contains("needs ${file}"));
     assert!(arguments(Some("../carson/tools/plugin.json")).is_err());
     let filled = arguments(Some(name)).unwrap();
     let file = place.project().join(name).to_string_lossy().into_owned();
-    assert_eq!(filled[4..], ["$HOME; `id`", &file, "a'b\"c", "7", ""]);
+    assert_eq!(
+        filled[4..],
+        ["$HOME; `id`", &file, "a'b\"c", "7", "-x $(id) ${line}", ""]
+    );
 
     let terminals = Terminals::default();
     let (sender, events) = channel();
@@ -379,7 +390,7 @@ fn arguments_reach_the_program_as_they_are() {
         }
     };
     let output = String::from_utf8_lossy(&output);
-    let expected = format!("<$HOME; `id`><{file}><a'b\"c><7><>");
+    let expected = format!("<$HOME; `id`><{file}><a'b\"c><7><-x $(id) ${{line}}><>");
     assert!(output.contains(&expected), "{output}");
     assert_eq!(code, 0);
 

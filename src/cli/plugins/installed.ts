@@ -65,7 +65,7 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
       manifest.checks.filter(({ files }) => matchesFile(files, path)).map((check) => ({ plugin: id, check: check.id })),
     );
 
-  function openCommand(plugin: string, command: string, target: Target, place: { path?: string; line?: number } = {}): void {
+  function openCommand(plugin: string, command: string, target: Target, place: { path?: string; line?: number; input?: string } = {}): void {
     const found = plugins.find(({ id }) => id === plugin)?.manifest.commands.find(({ id }) => id === command);
     if (!found) throw new Error(`${plugin} has no command ${command}`);
     host.open(target, plugin, found.title, (size, events) => api.openPluginCommand(plugin, command, target, place, size, events));
@@ -132,7 +132,7 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
       }
       for (const [id, { plugin, version, item }] of wanted) {
         if (panels.has(id)) continue;
-        const panel = createPluginPanel(api, plugin, item, host.nameOf, (target, command) => openCommand(plugin, command, target));
+        const panel = createPluginPanel(api, plugin, item, host.nameOf, (target, command, input) => openCommand(plugin, command, target, { input }));
         panels.set(id, { version, label: item.title, first: item.first, panel });
         host.addPanel(panel.element);
       }

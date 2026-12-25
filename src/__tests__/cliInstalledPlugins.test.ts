@@ -401,9 +401,9 @@ describe("Panels", () => {
       window.dispatchEvent(new MessageEvent("message", { data, source: from }));
       await flush();
     };
-    await ask({ id: 1, method: "open", params: { command: "build" } });
+    await ask({ id: 1, method: "open", params: { command: "build", input: "core\tinstall" } });
     expect(titles()).toEqual(["Go: Build"]);
-    expect(api.openPluginCommand.mock.calls[0].slice(0, 4)).toEqual([ID, "build", TARGET, {}]);
+    expect(api.openPluginCommand.mock.calls[0].slice(0, 4)).toEqual([ID, "build", TARGET, { input: "core\tinstall" }]);
     await ask({ id: 2, method: "open", params: { command: "rm" } });
     expect(titles()).toEqual(["Go: Build"]);
     expect(answers).toContainEqual({ id: 1, result: null });

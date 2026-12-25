@@ -380,12 +380,15 @@ fn check_run(run: &[String]) -> Result<(), String> {
         return Err("a command without a program".to_owned());
     };
     check_text("program of a command", program)?;
+    if uses(std::slice::from_ref(program), "input") {
+        return Err("the program of a command cannot be ${input}".to_owned());
+    }
     for part in run {
         if part.chars().any(is_hidden) {
             return Err("a command has characters that cannot be shown".to_owned());
         }
         for found in VARIABLE.captures_iter(part) {
-            if !["project", "file", "line", "plugin"].contains(&&found[1]) {
+            if !["project", "file", "line", "plugin", "input"].contains(&&found[1]) {
                 return Err(format!("{} is not known", &found[0]));
             }
         }

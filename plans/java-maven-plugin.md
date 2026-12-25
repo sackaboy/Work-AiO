@@ -20,14 +20,16 @@ Một tab **Maven** nằm bên trái tab **Files**: tìm Maven đang có trên m
 - **Lệnh:** Load, Clean, Compile, Test, Package, Verify, Install, Deploy. Mỗi lệnh mở một tab terminal, xem log trực tiếp và dừng bằng `Ctrl+C`.
   - *Load* đọc lại `pom.xml` và tải thư viện.
   - *Deploy* đẩy lên kho chung, nên phải bấm xác nhận lần hai.
-- **Tùy chọn:** chọn module, chọn profile, bỏ qua test.
+- **Giao diện:** cây như IntelliJ (boss yêu cầu sau khi xem bản đầu): Profiles, rồi từng project với Lifecycle, Plugins, Dependencies, Repositories và các module con. Bấm đúp để chạy.
+- **Project con:** mọi `pom.xml` trong repo đều được nhận ra, kể cả project không nằm trong `<modules>`.
+- **Tùy chọn:** profile, bỏ qua test. Module được chọn ngay trên cây.
 - Project không có `pom.xml` thì tab nói rõ như vậy.
 - Các lệnh chính cũng có trong menu chuột phải của project.
 
 ### App
 
 - `"first": true` ở `panels`: nút đứng trước **Files**.
-- Panel có thêm lệnh `open`: mở một lệnh của chính plugin đó trong tab terminal. Vẫn chỉ là các lệnh đã khai báo và đã hiện ra khi cài. Trang không gửi được tham số, nên phạm vi an toàn giữ nguyên.
+- Panel có thêm lệnh `open`: mở một lệnh của chính plugin đó trong tab terminal. Vẫn chỉ là các lệnh đã khai báo và đã hiện ra khi cài. Trang gửi kèm được một đoạn chữ cho biến `${input}`, luôn là một tham số và không bao giờ là tên chương trình.
 
 ## 3. File cần sửa
 

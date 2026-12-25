@@ -121,6 +121,7 @@ pub fn open_plugin_command<R: Runtime>(
     project: Option<String>,
     path: Option<String>,
     line: Option<usize>,
+    input: Option<String>,
     rows: u16,
     cols: u16,
     on_event: Channel<InvokeResponseBody>,
@@ -134,6 +135,7 @@ pub fn open_plugin_command<R: Runtime>(
         &directory,
         path.as_deref(),
         line,
+        input.as_deref().unwrap_or_default(),
     )?;
     let command = program_command(&arguments, &directory);
     start_terminal(&terminals, command, Size { rows, cols }, on_event)

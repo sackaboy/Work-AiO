@@ -27,6 +27,8 @@ pub const CURL: &str = "curl";
 
 const MAX_KEY: usize = 200;
 const MAX_VALUE: usize = 1024 * 1024;
+/// Arguments of programs cannot be much longer.
+const MAX_INPUT: usize = 64 * 1024;
 
 /// Id, name and description of the plugins that come with the app.
 const BUILT_IN: [(&str, &str, &str); 1] = [(
@@ -132,7 +134,9 @@ impl Plugins {
         self.runs.stop(None);
     }
 
-    /// What a command starts, for a terminal. `file` is a path in the project.
+    /// What a command starts, for a terminal. `file` is a path in the project, and `input` what
+    /// a panel sends along.
+    #[allow(clippy::too_many_arguments)]
     pub fn command(
         &self,
         repository: &Repository,
@@ -141,7 +145,13 @@ impl Plugins {
         directory: &Path,
         file: Option<&str>,
         line: Option<usize>,
+        input: &str,
     ) -> Result<Vec<String>, String> {
+        if input.contains('\0') || input.len() > MAX_INPUT {
+            return Err(format!(
+                "the input must be a text of {MAX_INPUT} bytes at most"
+            ));
+        }
         let (plugin, manifest) = self.active(repository, id)?;
         let command = manifest
             .commands
@@ -156,6 +166,7 @@ impl Plugins {
             plugin: &plugin,
             file: file.as_deref(),
             line,
+            input,
         }
         .fill(&command.run)
     }
@@ -169,7 +180,7 @@ impl Plugins {
         directory: &Path,
         input: String,
     ) -> Result<Done, String> {
-        let arguments = self.command(repository, id, command, directory, None, None)?;
+        let arguments = self.command(repository, id, command, directory, None, None, "")?;
         self.runs.run(id, &arguments, directory, Some(input), || {
             is_on(repository, id)
         })
@@ -196,6 +207,7 @@ impl Plugins {
             plugin: &plugin,
             file: Some(&place),
             line: None,
+            input: "",
         }
         .fill(&check.run)?;
         self.runs

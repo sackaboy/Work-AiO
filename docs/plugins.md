@@ -58,6 +58,7 @@ in the plugin when you need those. These are filled in:
 | `${project}` | The folder of the project, where the program also starts |
 | `${file}` | The file that the menu was opened for |
 | `${line}` | The first selected line, only from the menu of selected code |
+| `${input}` | What a panel sends along with `open`. Empty in menus. It cannot be the program itself |
 | `${plugin}` | The folder of the plugin, such as in `${plugin}/scripts/test.sh` |
 
 `kind` is `run`, `debug` or `task`, and only changes the icon. All of them run in a terminal tab with the profile
@@ -138,7 +139,7 @@ const { code, output, error } = await ask("run", { command: "list", input: "text
 | `project` | `{ name }` of the project on screen, or null |
 | `run` with `command`, `input` | Runs one of the `commands` in the project, in the background, and gives it `input` to read. It cannot use `${file}` or `${line}`. Stopped after 2 minutes |
 | `get` with `key` | What was saved under this key, or null |
-| `open` with `command` | Runs one of the `commands` in a tab of the project, as a menu does. It has no input, and no `${file}` or `${line}`. Answers when the tab is open, not when the command has ended |
+| `open` with `command`, `input` | Runs one of the `commands` in a tab of the project, as a menu does. `input` is a text for `${input}`. It cannot use `${file}` or `${line}`. Answers when the tab is open, not when the command has ended |
 | `set` with `key`, `value` | Saves a text of 1 MB at most; null removes it. Not encrypted, and gone when the plugin is removed |
 
 A panel that needs the network, such as one that sends requests, does that with a command.
