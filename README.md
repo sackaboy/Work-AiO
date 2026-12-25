@@ -1,57 +1,225 @@
 # Work-AiO
 
-A small macOS menu-bar app that watches Jira and Confluence for you. It lists your
-tickets, keeps bookmarks in folders, and sends a notification when something needs
-your attention. Built with Tauri 2 (Rust) and a TypeScript/Vite frontend. It runs
-locally, needs no Apple Developer account and never changes anything in Jira or
-Confluence: it only reads.
+An all-in-one workspace for developers on **macOS**. At its heart is **Carson CLI**: a
+home for terminals and AI coding agents for all your projects. Around it are the tools
+you would otherwise keep open in separate apps: Jira and Confluence, an HTTP client,
+a database client and your notes.
 
-## What you get
+- **Carson CLI** *(main window)* – terminals and coding agents (Claude Code, Codex,
+  Gemini, OpenCode) in tabs per project. See which agents are working or idle, pick up
+  past chats, and restore agents after a restart. Comes with a file tree, an editor
+  with IntelliJ-style navigation and search, and Git: changes, commits, branches, pull
+  and merge requests, and history.
+- **Jira & Confluence notifications** – tickets assigned to you or created by you,
+  bookmarks and JQL queries, and an Activity feed with macOS notifications for new
+  assignments, ticket progress, comments and wiki mentions. Read-only: nothing is ever
+  changed in Jira or Confluence.
+- **CarsonCurl** – a `▶` on every Spring or Quarkus endpoint and HTTP client in your
+  code opens a ready-made request. Save requests in folders, switch environments taken
+  from the project's config, and import or export Postman, Hoppscotch and OpenAPI.
+- **Databases** – MySQL, MariaDB, PostgreSQL, Oracle, SQL Server, Redis and MongoDB per
+  project and environment, with table editing and a console. Read-only by default.
+- **Carson Notes** – Markdown notes in vaults that are compatible with Obsidian: Live
+  Preview, `[[links]]`, tags, templates, daily notes and Mermaid.
+- **Notes MCP for AI agents** – one switch gives Claude Code and Codex an MCP server and
+  a skill (`carson-notes`), so they can search, read, create and update your notes.
+- **Plugins** – add themes, file icons, run and debug commands, code checks and panels
+  from GitHub, for example Java, Maven and Go
+  ([all plugins](https://github.com/orgs/work-aio/repositories)).
 
-- **Assigned to me** – every ticket currently assigned to you (open ones by
-  default, with an *All* switch), with search, status filter, sort, paging and a
-  read-only quick view.
-- **Created by me** and **Activity** – tickets you created, and a feed of events
-  (new assignment, ticket progress, comments, wiki mentions) with unread badges.
-- **Bookmarks** – nested folders holding Jira issues, JQL queries, Confluence
-  pages and any web page. JQL bookmarks run on the Jira server.
-- **Settings** – connections, the date and time from which new assignments are
-  announced, which notification types are on, the check interval, *Run at login*
-  and where tickets and wiki pages open (in the app or in the browser). The choice
-  applies to clicking a system notification and to Activity entries; every ticket
-  and Activity entry also has an *Open in browser* button. Wiki pages have no
-  in-app reader, so the app setting shows them in Activity.
+It runs locally, keeps its data on your Mac and needs no Apple Developer account. Built
+with [Tauri 2](https://tauri.app) (Rust) and a TypeScript/Vite frontend.
 
-- **Carson CLI** – the window the app starts with: terminals and coding agents for
-  your projects, see [below](#carson-cli).
-- **Carson Notes** – your notes in Markdown, as in Obsidian, which Claude Code and
-  Codex can work with too, see [below](#carson-notes).
+> **Platform:** only macOS is supported. The code uses macOS APIs (Trash, Keychain,
+> `java_home`, Unix file system calls), so it does not build for Windows or Linux.
 
-Jira and the wiki have their own window: choose **Window → Open Jira & Wiki**, press
-`Cmd+Shift+J`, or use the menu bar icon.
+**Contents:** [Features](#features) · [Requirements](#requirements) ·
+[Run locally](#run-locally) · [Build for macOS](#build-for-macos) · [First run](#first-run) ·
+[Carson CLI](#carson-cli) · [Carson Notes](#carson-notes) ·
+[Notifications](#notification-start-time) · [Known limits](#known-limits)
+
+## Features
+
+**Carson CLI** – the window the app starts with ([details](#carson-cli)):
+
+- Spaces for your projects, with tabs for terminals and coding agents, an overview of
+  running agents, and the past chats of Claude Code and Codex to go on with.
+- A file tree and an editor with *go to declaration*, usages and search everywhere, as
+  in IntelliJ, without an index to build.
+- Changes, commits, branches, pull and merge requests, and the history of a branch.
+- **DB** – MySQL, MariaDB, PostgreSQL, Oracle, SQL Server, Redis and MongoDB, read-only by
+  default ([details](#databases)).
+- **CarsonCurl** – run the HTTP endpoints of Spring and Quarkus code, keep requests, import
+  and export Postman, Hoppscotch and OpenAPI ([details](#carsoncurl)).
+- **Plugins** from GitHub: themes, file icons, run and debug commands, checks and panels
+  ([details](#plugins), [all plugins](https://github.com/orgs/work-aio/repositories)).
+
+**Jira & Wiki** – open with `Cmd+Shift+J`, **Window → Open Jira & Wiki** or the menu bar icon:
+
+- **Assigned to me** – every ticket currently assigned to you (open ones by default, with
+  an *All* switch), with search, status filter, sort, paging and a read-only quick view.
+- **Created by me** and **Activity** – tickets you created, and a feed of events (new
+  assignment, ticket progress, comments, wiki mentions) with unread badges.
+- **Bookmarks** – nested folders holding Jira issues, JQL queries, Confluence pages and
+  any web page. JQL bookmarks run on the Jira server.
+- **Settings** – connections, the date and time from which new assignments are announced,
+  which notification types are on, the check interval, *Run at login* and where tickets
+  and wiki pages open (in the app or in the browser). The choice applies to clicking a
+  system notification and to Activity entries; every ticket and Activity entry also has an
+  *Open in browser* button. Wiki pages have no in-app reader, so the app setting shows
+  them in Activity.
+
+**Carson Notes** – open with `Cmd+Shift+N` ([details](#carson-notes)): vaults of Markdown
+files, Live Preview, `[[links]]`, tags, templates, daily notes, Mermaid, and optional
+access for AI agents.
 
 ## Requirements
 
-- macOS, Node.js (with `npx`), Rust (`cargo`).
-- A Jira and/or Confluence MCP endpoint and a personal token.
-- For the DB panel, a JDK of version 17 or newer.
+To build and run from source:
 
-The app talks to the servers through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote)
-(pinned to `0.17.2`), started with `npx` on demand. The first start downloads it.
+| Tool | Version | Check | Install |
+| --- | --- | --- | --- |
+| macOS | Apple Silicon or Intel | | |
+| Xcode Command Line Tools | | `xcode-select -p` | `xcode-select --install` |
+| Node.js (with `npm`, `npx`) | **22.13+** or 24+ | `node -v` | [nodejs.org](https://nodejs.org), `brew install node` or nvm |
+| Rust (`cargo`) | **1.85+** (edition 2024) | `cargo -V` | [rustup.rs](https://rustup.rs), then `rustup update` |
 
-## Develop, test, build
+Vitest and jsdom refuse older versions of Node, so `npm run verify` fails on Node 20.
+
+Optional, for some features:
+
+- **Jira / Confluence** – an MCP endpoint and a personal token for each. The app talks to
+  them through [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) (pinned to
+  `0.17.2`), started with `npx` on demand; the first start downloads it. Node.js is
+  therefore also needed on Macs that only run the built app.
+- **DB panel** – a JDK, version 17 or newer, that includes `javac`. The app finds it with
+  `/usr/libexec/java_home -v 17+`, or uses the JDK that comes with IntelliJ IDEA.
+  `brew install openjdk@21` works, once it is linked as Homebrew explains.
+- **Coding agents** – Claude Code, Codex, Gemini or OpenCode, installed and signed in as
+  usual. The app offers those it finds.
+- **Git accounts** – `glab` for GitLab, GitHub Desktop for GitHub.
+
+## Run locally
+
+```bash
+git clone https://github.com/sackaboy/Work-AiO.git
+cd Work-AiO
+npm install
+npm run tauri dev
+```
+
+`npm run tauri dev` starts Vite on `http://127.0.0.1:1420` and opens the app with hot
+reload for the frontend. Changes to Rust code rebuild and restart the app; the first
+build of the Rust part takes a few minutes.
+
+> **The development build uses the same data as the installed app**
+> (`~/Library/Application Support/net.carson.worknoti/`: settings, tokens, bookmarks,
+> spaces, connections). Quit an installed Work-AiO before you start it, and back the
+> folder up before you work on database migrations.
+
+Other commands:
+
+```bash
+npm run verify    # typecheck + build, frontend tests, Rust fmt + tests, secret scan
+npm test          # frontend tests in watch mode (Vitest)
+cargo test --manifest-path src-tauri/Cargo.toml   # Rust tests only
+```
+
+Run `npm run verify` before every commit. Tests against real database servers are left
+out by default; `src-tauri/tests/database_test.rs` says how to run them.
+
+### Project layout
+
+| Path | What it holds |
+| --- | --- |
+| `index.html`, `cli.html`, `notes.html` | The three windows: Jira & Wiki, Carson CLI, Carson Notes |
+| `src/` | Frontend (TypeScript, no UI framework); `src/cli/` and `src/notes/` for those windows, tests in `__tests__` |
+| `src-tauri/src/` | Rust backend: commands, Jira/Confluence sync, terminals, Git, databases, plugins, notes |
+| `src-tauri/bridge/` | Java programs that talk to database drivers, compiled on the user's Mac |
+| `src-tauri/migrations/` | SQLite schema, applied in order at start |
+| `docs/plugins.md` | How to write a plugin |
+| `docs/release-notes/` | Release notes per version |
+| `plans/`, `docs/superpowers/` | Design plans of features |
+
+## Build for macOS
 
 ```bash
 npm install
-npm run tauri dev          # run the app with hot reload
-npm run verify             # typecheck + build, frontend tests, Rust fmt + tests, secret scan
-npm run tauri build        # produces the .app bundle
+npm run tauri build
 ```
 
-The bundle is written to `src-tauri/target/release/bundle/macos/Work-AiO.app`.
-Open it from Finder or with `open "src-tauri/target/release/bundle/macos/Work-AiO.app"`.
-Because the app is started by Finder, it looks for `npx` in the usual places
-(Homebrew, nvm, Volta). Set `WORK_NOTI_NPX` to a full path if yours is elsewhere.
+This typechecks and builds the frontend, compiles Rust in release mode and writes:
+
+- `src-tauri/target/release/bundle/macos/Work-AiO.app` – the app
+- `src-tauri/target/release/bundle/dmg/Work-AiO_<version>_<arch>.dmg` – a disk image to hand out
+
+The build runs on the chip of the Mac that builds it: `aarch64` on Apple Silicon, `x64`
+on Intel. For one app that runs on both:
+
+```bash
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+npm run tauri build -- --target universal-apple-darwin
+```
+
+It is then written to `src-tauri/target/universal-apple-darwin/release/bundle/`.
+
+### Install
+
+Drag `Work-AiO.app` into *Applications* (or open the `.dmg` and drag it there), then
+start it from Launchpad or Finder. To try the build where it is:
+
+```bash
+open "src-tauri/target/release/bundle/macos/Work-AiO.app"
+```
+
+The app is **not signed or notarized**. On the Mac that built it, it opens as usual. On
+another Mac, Gatekeeper says that it cannot be checked: right-click the app, choose
+*Open* and confirm, or allow it in *System Settings → Privacy & Security*. Or remove the
+quarantine flag once:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Work-AiO.app
+```
+
+### Release a new version
+
+1. Raise the version in `package.json`, `src-tauri/Cargo.toml` and
+   `src-tauri/tauri.conf.json` (all three must agree).
+2. Add `docs/release-notes/<version>.md`.
+3. `npm run verify`, then `npm run tauri build`.
+
+### Troubleshooting
+
+- **"could not find npx"** – an app started from Finder has a minimal PATH, so Work-AiO
+  looks for `npx` in the usual places (Homebrew, nvm, Volta). Set `WORK_NOTI_NPX` to the
+  full path of `npx` if yours is elsewhere.
+- **No notifications** – allow them for Work-AiO in *System Settings → Notifications*.
+  **Send test notification** and **Open notification settings** in Settings help to check.
+- **"Database drivers need Java"** – install a JDK 17+ as above; a JRE without `javac`
+  is not enough.
+- **Rust build fails with "edition 2024"** – run `rustup update`.
+
+## First run
+
+1. Press `Cmd+Shift+J`, open **Settings → Connections** and enter your username, the MCP
+   endpoint and a token for Jira (and Confluence if you want wiki mentions). Choose
+   **Save connection**, then **Test connection**.
+2. Optionally set the **Link URL** (for example `https://jira.example.com`) so that
+   *Open in Jira* works. It is separate from the MCP endpoint.
+3. Choose when new-assignment notifications should start, then **Save settings**.
+4. In **Carson CLI**, press `＋` under *Spaces* to add a project or a folder of projects.
+
+### Credentials
+
+Tokens are stored in the app's SQLite database
+(`~/Library/Application Support/net.carson.worknoti/work-noti.sqlite`), **not
+encrypted**. Only your macOS account can read the file, but copies of it, such as
+backups, contain the tokens too: do not share it. Tokens are never written to logs or
+to Git, and the interface never shows a saved token again. They are handed to
+`mcp-remote` through environment variables, not command-line arguments.
+
+Earlier versions kept tokens in the Keychain. They are not taken over: after the update,
+enter each token once more in **Settings → Connections**.
 
 ## Carson CLI
 
@@ -279,7 +447,8 @@ says how to run them.
 and the file icons, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
 it is off: *Curl*, the one that comes with the app, then has no list, no `▶` and no tabs, and keeps your requests.
 
-Others are installed from GitHub. *Plugins → Marketplace* suggests some: themes, Java, Maven and Go. For any other, enter `github.com/owner/repo`, or `github.com/owner/repo@v1.2.0` for a certain
+Others are installed from GitHub. *Plugins → Marketplace* suggests some: themes, Java, Maven and Go. The full list of plugins is at
+[github.com/orgs/work-aio/repositories](https://github.com/orgs/work-aio/repositories). For any other, enter `github.com/owner/repo`, or `github.com/owner/repo@v1.2.0` for a certain
 version. A plugin can add themes, file icons, commands to run or debug code, checks that mark problems in it, and
 panels. Before it is installed you see its version and every program that it can start. These programs can do
 whatever you can, so install only what you trust. The app starts nothing else of a plugin, and nothing at all while
@@ -351,35 +520,6 @@ works while Work-AiO is closed. Turning access off ends it at once, also for ses
 and takes the server and the skill away. A server or a skill of that name that you made yourself is
 never replaced. When you move the app, turn access off and on again.
 
-## Updating from Carson
-
-Until version 0.1.0 the app was called Carson. Your data stays where it is, but macOS and the agents
-still point to `Carson.app`:
-
-1. In Carson, turn off *Run at login* and, if you use it, **AI access**. Then quit it.
-2. Put `Work-AiO.app` into *Applications*, delete `Carson.app` and turn both on again in Work-AiO.
-
-## First run
-
-1. Press `Cmd+Shift+J`, open **Settings → Connections** and enter your username, the MCP
-   endpoint and a token for Jira (and Confluence if you want wiki mentions). Choose
-   **Save connection**, then **Test connection**.
-2. Optionally set the **Link URL** (for example `https://jira.example.com`) so that
-   *Open in Jira* works. It is separate from the MCP endpoint.
-3. Choose when new-assignment notifications should start, then **Save settings**.
-
-### Credentials
-
-Tokens are stored in the app's SQLite database
-(`~/Library/Application Support/net.carson.worknoti/work-noti.sqlite`), **not
-encrypted**. Only your macOS account can read the file, but copies of it, such as
-backups, contain the tokens too: do not share it. Tokens are never written to logs or
-to Git, and the interface never shows a saved token again. They are handed to
-`mcp-remote` through environment variables, not command-line arguments.
-
-Earlier versions kept tokens in the Keychain. They are not taken over: after the update,
-enter each token once more in **Settings → Connections**.
-
 ## Notification start time
 
 *Notify about new assignments from* decides which assignments can notify you:
@@ -422,6 +562,14 @@ again.
 - If a notification cannot be shown (for example macOS permission is denied) the event
   still appears in Activity. Use **Send test notification** and **Open notification
   settings** in Settings to check.
+
+## Updating from Carson
+
+Until version 0.1.0 the app was called Carson. Your data stays where it is, but macOS and the agents
+still point to `Carson.app`:
+
+1. In Carson, turn off *Run at login* and, if you use it, **AI access**. Then quit it.
+2. Put `Work-AiO.app` into *Applications*, delete `Carson.app` and turn both on again in Work-AiO.
 
 ## Known limits
 
