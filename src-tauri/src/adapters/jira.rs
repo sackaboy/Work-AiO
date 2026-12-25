@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -397,40 +399,59 @@ impl JiraAdapter {
         })
     }
 
+    /// Every ticket of a JQL result. One that moves while the pages are read counts once.
+    fn search_all(
+        &self,
+        tools: &mut impl ReadTools,
+        jql: &str,
+        page_size: u32,
+    ) -> Result<Vec<Ticket>, String> {
+        let mut seen = HashSet::new();
+        let mut tickets = Vec::new();
+        let mut start = Some(0);
+        while let Some(from) = start {
+            let page = self.search_jql(tools, jql, from, page_size)?;
+            let items = page.items.into_iter();
+            tickets.extend(items.filter(|ticket| seen.insert(ticket.key.clone())));
+            start = page.next_start;
+        }
+        Ok(tickets)
+    }
+
     /// Tickets I created that are assigned to someone else, touched in the last
     /// 30 days; used to follow their progress.
     pub fn list_delegated(
         &self,
         tools: &mut impl ReadTools,
-        limit: u32,
+        page_size: u32,
     ) -> Result<Vec<Ticket>, String> {
-        let page = self.search_jql(
+        self.search_all(
             tools,
             "reporter = currentUser() AND assignee != currentUser() AND updated >= -30d ORDER BY updated DESC",
-            0,
-            limit,
-        )?;
-        Ok(page.items)
+            page_size,
+        )
     }
 
     /// Comments by other people, created at or after `since`, on tickets I am
-    /// assigned to or reported. One extra call per candidate ticket, so the
-    /// candidate list is bounded by `max_issues`.
+    /// assigned to or reported. One extra call for each ticket that changed since.
     pub fn comments_since(
         &self,
         tools: &mut impl ReadTools,
         user: &CurrentUser,
         since: DateTime<Utc>,
-        max_issues: u32,
+        page_size: u32,
     ) -> Result<Vec<CommentEntry>, String> {
         let jql = format!(
             "(assignee = currentUser() OR reporter = currentUser()) AND updated >= \"{}\" ORDER BY updated DESC",
             (since - Duration::hours(24)).format("%Y/%m/%d %H:%M")
         );
-        let page = self.search_jql(tools, &jql, 0, max_issues)?;
-
         let mut entries = Vec::new();
-        for ticket in page.items {
+        for ticket in self.search_all(tools, &jql, page_size)? {
+            // The search begins a day earlier. A comment also counts as an update.
+            let updated = ticket.updated_utc.as_deref().and_then(parse_server_time);
+            if updated.is_some_and(|updated| updated < since - Duration::minutes(1)) {
+                continue;
+            }
             let result =
                 tools.call_read_tool("issue_get_comments", json!({"issue_key": ticket.key}))?;
             for comment in result["comments"].as_array().into_iter().flatten() {

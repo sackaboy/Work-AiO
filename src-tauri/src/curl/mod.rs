@@ -10,7 +10,7 @@ use std::{collections::BTreeMap, path::Path, rc::Rc};
 use serde::{Deserialize, Serialize};
 
 use self::{
-    config::{Config, DEFAULT, Environment, module_of, with_scheme},
+    config::{Config, DEFAULT, Environment, is_production, module_of, with_scheme},
     example::{Annotation, Json, Place, Types, Variable, find, parameters, unknown_constant},
 };
 use crate::endpoints::{Handler, end_of_brackets, handlers, joined, without_comments};
@@ -167,7 +167,16 @@ pub fn prepare(
         }
         Some(server) => {
             request.environments = config.environments(server, module, &handler.headers);
+            // The name can go on with a module.
+            let profile_of = |name: &str| name.split(" · ").next().unwrap_or(name).to_owned();
             let base = match request.environments.first() {
+                Some(first) if is_production(&profile_of(&first.name)) => {
+                    notes.push(
+                        "The settings have an address for production only, so nothing is chosen."
+                            .to_owned(),
+                    );
+                    "{server}".to_owned()
+                }
                 Some(first) => {
                     request.environment = Some(first.name.clone());
                     first.url.clone()
@@ -178,10 +187,8 @@ pub fn prepare(
                 }
                 None => with_scheme(&config.resolve(server, module, DEFAULT)),
             };
-            // Of the environment that is chosen, whose name can go on with a module.
-            let name = request.environment.as_deref().unwrap_or(DEFAULT);
-            let profile = name.split(" · ").next().unwrap_or(name);
-            let path = plain_path(&config.resolve(url, module, profile));
+            let profile = profile_of(request.environment.as_deref().unwrap_or(DEFAULT));
+            let path = plain_path(&config.resolve(url, module, &profile));
             request.url = base + path.trim_end_matches('/');
         }
     }
@@ -195,10 +202,13 @@ pub fn prepare(
     for (name, value) in &handler.headers {
         let mut places = request.environments.iter();
         let own = |item: &Environment| item.headers.iter().find(|own| own.name == *name).cloned();
-        let header = places
-            .next()
-            .and_then(own)
-            .unwrap_or_else(|| config.header(name, value, module, DEFAULT));
+        // Its value comes with the environment, once that is chosen.
+        let is_open = request.environment.is_none() && !request.environments.is_empty();
+        let header = match places.next().and_then(own) {
+            Some(_) if is_open => field(name, "", false),
+            Some(header) => header,
+            None => config.header(name, value, module, DEFAULT),
+        };
         // `{method}` is worked out by the code of the client.
         if name.is_empty() || header.value.contains('{') {
             continue;
@@ -214,7 +224,7 @@ pub fn prepare(
                 "The settings do not say what the header {name} is in {}.",
                 unset.join(", ")
             ));
-        } else if !header.enabled {
+        } else if !header.enabled && !is_open {
             notes.push(format!(
                 "The settings do not say what the header {name} is."
             ));

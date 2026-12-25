@@ -238,6 +238,23 @@ fn child_transport_reports_closed_stream_when_child_exits() {
     assert!(matches!(error, TransportError::Closed(_)), "{error:?}");
 }
 
+/// By these words a connection is known to be of no use any more, and is made anew.
+#[test]
+fn child_transport_says_that_the_connection_is_gone_when_it_cannot_write() {
+    let mut command = Command::new("sh");
+    command.args(["-c", "exit 0"]);
+    let mut transport = ChildTransport::spawn(command).unwrap();
+    transport.recv(Duration::from_secs(5)).unwrap_err();
+
+    let error = (0..50)
+        .find_map(|_| {
+            std::thread::sleep(Duration::from_millis(20));
+            transport.send(&json!({"jsonrpc": "2.0", "id": 1})).err()
+        })
+        .expect("nobody reads any more");
+    assert!(error.contains("MCP server closed"), "{error}");
+}
+
 #[test]
 fn find_npx_searches_given_directories_then_nvm_installs() {
     let root = std::env::temp_dir().join(format!("work-noti-npx-{}", std::process::id()));

@@ -139,6 +139,29 @@ describe("Addresses", () => {
     expect(made.environment).toBe("dev");
   });
 
+  it("takes the address and the headers of the first environment that is chosen", () => {
+    const made = request({
+      url: "{server}/v1",
+      headers: [
+        { name: "X-Key", value: "", enabled: false },
+        { name: "X-Own", value: "typed", enabled: true },
+      ],
+      environments: [
+        {
+          name: "live",
+          url: "https://live.test",
+          headers: [
+            { name: "X-Key", value: "secret", enabled: true },
+            { name: "X-Own", value: "other", enabled: true },
+          ],
+        },
+      ],
+    });
+    moveTo(made, "live");
+    expect(made).toMatchObject({ url: "https://live.test/v1", environment: "live" });
+    expect(made.headers.map(({ value, enabled }) => [value, enabled])).toEqual([["secret", true], ["typed", true]]);
+  });
+
   it("takes the headers of the other environment, but not over what was typed", () => {
     const header = (name: string, value: string) => ({ name, value, enabled: value !== "" });
     const made = request({
@@ -548,6 +571,25 @@ describe("CarsonCurl", () => {
     expect(localStorage.getItem("carson-cli.curl-environment")).toBeNull();
     await run();
     expect(byId<HTMLSelectElement>(root, "curl-environment").value).toBe("dev");
+  });
+
+  it("sends nothing before an environment is chosen when there is only production", async () => {
+    const { api, run } = await openApp({
+      name: "a",
+      request: request({ url: "{server}/v1", environments: [environments[1]], environment: null }),
+      notes: [],
+    });
+    await run();
+    const choice = byId<HTMLSelectElement>(root, "curl-environment");
+    expect(choice.selectedOptions[0].textContent).toBe("Choose…");
+    click(byId(root, "curl-send"));
+    await flush();
+    expect(api.sendRequest).not.toHaveBeenCalled();
+    type(choice, "live");
+    expect(byId<HTMLInputElement>(root, "curl-url").value).toBe("https://live.test/pay/v1");
+    click(byId(root, "curl-send"));
+    await flush();
+    expect(api.sendRequest).toHaveBeenCalledOnce();
   });
 
   it("remembers an environment by its profile, whatever its module is called", async () => {

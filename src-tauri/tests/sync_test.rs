@@ -828,6 +828,29 @@ fn delegated_ticket_status_changes_notify_after_the_first_snapshot() {
 }
 
 #[test]
+fn a_delegated_ticket_is_still_known_after_it_was_quiet_for_long() {
+    let (repository, notifier, engine) = setup();
+    set_settings(
+        &repository,
+        "2026-11-30T02:00:00Z",
+        &[EventKind::DelegatedTicketProgress],
+    );
+    let jira = FakeJira::new("carson");
+    let delegated = |tickets: Vec<Ticket>| jira.state.lock().unwrap().delegated = tickets;
+    delegated(vec![ticket("D-1", "To Do"), ticket("D-2", "To Do")]);
+    engine.run(&mut jira_only(&jira), at(4, 0, 0)).unwrap();
+
+    // Nothing happened to it for more than a month, so the server leaves it out.
+    delegated(vec![ticket("D-2", "To Do")]);
+    engine.run(&mut jira_only(&jira), at(4, 10, 0)).unwrap();
+    delegated(vec![ticket("D-1", "Done"), ticket("D-2", "To Do")]);
+    let last = engine.run(&mut jira_only(&jira), at(4, 20, 0)).unwrap();
+
+    assert_eq!(last.new_events, 1);
+    assert!(sent(&notifier)[0].body.contains("To Do → Done"));
+}
+
+#[test]
 fn wiki_mentions_are_seeded_silently_then_notified_once() {
     let (repository, notifier, engine) = setup();
     set_settings(

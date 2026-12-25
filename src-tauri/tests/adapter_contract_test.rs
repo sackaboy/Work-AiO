@@ -564,6 +564,42 @@ fn comments_since_ignores_own_and_older_comments() {
 }
 
 #[test]
+fn comments_since_reads_every_page_but_only_tickets_that_changed() {
+    let adapter = JiraAdapter::from_capabilities(jira_capabilities());
+    let since = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();
+    let mut tools = FakeTools::new(|name, arguments| {
+        if name == "jql_search" {
+            let start = arguments["start"].as_u64().unwrap();
+            let issues: Vec<Value> = (start..(start + 50).min(120))
+                .map(|number| {
+                    // The search begins a day earlier: the last twenty have nothing new.
+                    let day = if number < 100 { 30 } else { 29 };
+                    json!({"key": format!("A-{number}"), "fields": {"summary": "x",
+                        "status": {"name": "To Do"},
+                        "updated": format!("2026-11-{day}T12:00:00.000+0900")}})
+                })
+                .collect();
+            return Ok(json!({"total": 120, "startAt": start, "issues": issues}));
+        }
+        let key = arguments["issue_key"].as_str().unwrap();
+        Ok(json!({"total": 1, "comments": [{"id": key, "body": "x",
+            "author": {"key": "JIRAUSER7", "displayName": "Alex"},
+            "created": "2026-11-30T12:00:00.000+0900"}]}))
+    });
+
+    let comments = adapter
+        .comments_since(&mut tools, &me(), since, 50)
+        .unwrap();
+
+    assert_eq!(comments.len(), 100);
+    let calls = tools.calls();
+    let read = calls
+        .iter()
+        .filter(|(name, _)| name == "issue_get_comments");
+    assert_eq!(read.count(), 100);
+}
+
+#[test]
 fn comments_since_tolerates_issues_without_comments() {
     let adapter = JiraAdapter::from_capabilities(jira_capabilities());
     let since = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();

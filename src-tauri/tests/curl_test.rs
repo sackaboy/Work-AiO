@@ -563,6 +563,43 @@ fn keeps_production_last_and_headers_with_their_environment() {
 }
 
 #[test]
+fn never_begins_with_production() {
+    let client = "package a;\n@FeignClient(name = \"a\", url = \"${a.url}\")\ninterface A {\n  @GetMapping(value = \"/x\", headers = \"X-Key=${a.key}\") void one();\n}\n";
+    let live = (
+        "src/main/resources/application-prd.yml",
+        "a:\n  url: https://prd.test\n  key: secret\n",
+    );
+    let project = Project::new("only-prd", &[("src/main/java/a/A.java", client), live]);
+    let one = project.run("src/main/java/a/A.java", "one");
+    assert_eq!(environments(&one), ["prd https://prd.test"]);
+    assert_eq!(one.request.environment, None);
+    // Something that has to be filled in, so that it cannot be sent as it is.
+    assert_eq!(one.request.url, "{server}/x");
+    assert_eq!(fields(&one.request.headers), ["-X-Key="]);
+    assert_eq!(one.notes.len(), 1, "{:?}", one.notes);
+    assert!(one.notes[0].contains("production"), "{:?}", one.notes);
+
+    // What is set for all can be that of production, and is not what `local` uses.
+    let project = Project::new(
+        "local",
+        &[
+            ("src/main/java/a/A.java", client),
+            (
+                "src/main/resources/application.yml",
+                "a:\n  url: https://shop.test\n",
+            ),
+            (
+                "src/main/resources/application-local.yml",
+                "a:\n  url: http://localhost:9000\n",
+            ),
+        ],
+    );
+    let one = project.run("src/main/java/a/A.java", "one");
+    assert_eq!(one.request.environment.as_deref(), Some("local"));
+    assert_eq!(one.request.url, "http://localhost:9000/x");
+}
+
+#[test]
 fn writes_enums_as_their_json_value() {
     let project = Project::new(
         "enums",

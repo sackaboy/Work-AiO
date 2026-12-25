@@ -74,8 +74,8 @@ export function moveTo(request: CurlRequest, name: string): void {
     const own = request.headers.find((item) => item.name === header);
     const old = now?.headers?.find((item) => item.name === header);
     // What the user typed stays.
-    if (!own || !old || own.value !== old.value) continue;
-    if (own.enabled === old.enabled) own.enabled = enabled;
+    if (!own || (now && !old) || own.value !== (old?.value ?? "")) continue;
+    if (!old || own.enabled === old.enabled) own.enabled = enabled;
     own.value = value;
   }
   request.environment = name;
@@ -369,6 +369,8 @@ export function createCurlPane(
     url.value = request.url;
     environment.hidden = !request.environments.length;
     environment.replaceChildren(
+      // Nothing is chosen when there is only production.
+      request.environment === null ? h("option", { value: "", text: "Choose…", disabled: true }) : "",
       ...request.environments.map((item) => h("option", { value: item.name, title: item.url, text: item.name })),
     );
     environment.value = request.environment ?? "";

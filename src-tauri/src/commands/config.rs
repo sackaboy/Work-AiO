@@ -29,7 +29,7 @@ pub fn save_connection(
 }
 
 #[tauri::command]
-pub fn test_connection(
+pub async fn test_connection(
     repository: State<'_, Arc<Repository>>,
     profile: ConnectionProfile,
 ) -> Result<ConnectionView, String> {
@@ -38,8 +38,13 @@ pub fn test_connection(
     let token = credentials
         .load(profile.kind)?
         .ok_or_else(|| "no saved credential for this connection".to_owned())?;
-    McpClient::probe(&profile, &token)?;
-    Ok(profile.view(true))
+    // Starting `mcp-remote` and waiting for the server can take minutes.
+    tauri::async_runtime::spawn_blocking(move || {
+        McpClient::probe(&profile, &token)?;
+        Ok(profile.view(true))
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 fn validate_profile(profile: &ConnectionProfile) -> Result<(), String> {

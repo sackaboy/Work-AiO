@@ -15,8 +15,8 @@ use crate::{
 };
 
 const SCAN_ISSUE_LIMIT: u32 = 200;
-const COMMENT_ISSUE_LIMIT: u32 = 50;
-const DELEGATED_LIMIT: u32 = 100;
+const COMMENT_PAGE_SIZE: u32 = 50;
+const DELEGATED_PAGE_SIZE: u32 = 100;
 const MENTION_LIMIT: u32 = 50;
 
 type Session = McpSession<ChildTransport>;
@@ -201,7 +201,7 @@ impl JiraSource for LiveJira {
         guard(
             &mut self.broken,
             self.adapter
-                .list_delegated(&mut self.session, DELEGATED_LIMIT),
+                .list_delegated(&mut self.session, DELEGATED_PAGE_SIZE),
         )
     }
 
@@ -213,7 +213,7 @@ impl JiraSource for LiveJira {
         guard(
             &mut self.broken,
             self.adapter
-                .comments_since(&mut self.session, user, since, COMMENT_ISSUE_LIMIT),
+                .comments_since(&mut self.session, user, since, COMMENT_PAGE_SIZE),
         )
     }
 }

@@ -44,7 +44,7 @@ export async function writeCollection(folder: ImportFolder, format: Format, sign
 
 /** Rather a name too many than a key that gets out. */
 const SECRET =
-  /authori[sz]ation|cookie|token|secret|pass(w|phrase|code)|pwd|credential|session|signature|jwt|key(?!word|board)|(^|[-_.])(auth|pass|otp|pin|sid)([-_.]|$)/i;
+  /authori[sz]ation|authenticat|cookie|token|secret|pass(w|phrase|code)|pwd|credential|session|signature|jwt|key(?!word|board)|(^|[-_.])(auth|pass|otp|pin|sid)([-_.]|$)/i;
 
 /** `userAuth` is read as `user-Auth`. */
 const isSecret = (name: string): boolean => SECRET.test(name.replace(/([a-z\d])([A-Z])/g, "$1-$2"));

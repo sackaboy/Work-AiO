@@ -289,7 +289,7 @@ impl Transport for ChildTransport {
         stdin
             .write_all(&encode_line_message(message))
             .and_then(|()| stdin.flush())
-            .map_err(|error| error.to_string())
+            .map_err(|error| format!("MCP server closed the connection: {error}"))
     }
 
     fn recv(&mut self, timeout: Duration) -> Result<Value, TransportError> {

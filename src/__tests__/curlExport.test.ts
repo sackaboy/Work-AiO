@@ -119,7 +119,7 @@ describe("What was lost before", () => {
   };
 
   it.each(all)("knows keys however they are written: %s", async (format) => {
-    const secret = ["accessKey", "appKey", "authKey", "privateKey", "X-AccessKey", "accesskey", "pwd", "userAuth", "passphrase", "sid"];
+    const secret = ["accessKey", "appKey", "authKey", "privateKey", "X-AccessKey", "accesskey", "pwd", "userAuth", "passphrase", "sid", "Authentication", "X-Authentication"];
     const open = ["keyword", "page", "author", "X-Pinned", "passenger"];
     const fields = [...secret.map((name) => on(name, `hidden-${name}`)), ...open.map((name) => on(name, `open-${name}`))];
     const made = folder("F", [["One", { params: fields, headers: [on("Cookie", "hidden; a=hidden; b=hidden=")] }]]);

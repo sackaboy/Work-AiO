@@ -430,16 +430,19 @@ impl SyncEngine {
                 });
             }
         }
+        // The server leaves out tickets that were quiet for long. Their last status is
+        // still needed for when something happens to them again.
+        let mut statuses = previous;
+        statuses.extend(
+            tickets
+                .into_iter()
+                .map(|ticket| (ticket.key, ticket.status)),
+        );
         Ok(Output {
             events,
             plan: Plan::Each,
             checkpoint: Some(format_utc(run.now)),
-            snapshot: Some(
-                tickets
-                    .into_iter()
-                    .map(|ticket| (ticket.key, ticket.status))
-                    .collect(),
-            ),
+            snapshot: Some(statuses.into_iter().collect()),
             health: SyncHealth::Available,
             message: None,
         })

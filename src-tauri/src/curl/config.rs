@@ -292,19 +292,21 @@ impl Config {
 
 /// Production must never be what is chosen by itself. `isProduction` in `pane.ts`
 /// goes by the same names.
-fn rank(profile: &str) -> u8 {
+pub fn is_production(profile: &str) -> bool {
     let profile = profile.to_lowercase();
-    if ["live", "prod", "prd", "real"]
+    ["live", "prod", "prd", "real"]
         .iter()
         .any(|name| profile.contains(name))
-    {
-        3
-    } else if profile == "local" || profile == DEFAULT {
-        0
-    } else if profile.starts_with("dev") {
-        1
-    } else {
-        2
+}
+
+/// The first one is chosen. What is set for all may be the address of production.
+fn rank(profile: &str) -> u8 {
+    match profile.to_lowercase().as_str() {
+        profile if is_production(profile) => 4,
+        "local" => 0,
+        DEFAULT => 1,
+        profile if profile.starts_with("dev") => 2,
+        _ => 3,
     }
 }
 
