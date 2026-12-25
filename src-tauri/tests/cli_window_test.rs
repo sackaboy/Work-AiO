@@ -10,7 +10,7 @@ use tauri::{
     webview::InvokeRequest,
 };
 use work_noti::{
-    commands::{cli, curl, database},
+    commands::{cli, curl, database, plugins},
     curl::send::Requests,
     database::Databases,
     repository::Repository,
@@ -118,7 +118,9 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::save_curl_export,
             curl::delete_curl_request,
             curl::save_curl_folder,
-            curl::delete_curl_folder
+            curl::delete_curl_folder,
+            plugins::list_plugins,
+            plugins::set_plugin_enabled
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -289,6 +291,11 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "input": { "id": null, "parent_id": null, "name": "a" } }),
         ),
         ("delete_curl_folder", json!({ "id": 1 })),
+        ("list_plugins", json!({})),
+        (
+            "set_plugin_enabled",
+            json!({ "id": "curl", "enabled": false }),
+        ),
     ];
 
     for (command, arguments) in calls {

@@ -8,9 +8,18 @@ use crate::curl::{
     send::{Answer, Outgoing, Requests},
     store::{FolderInput, ImportFolder, Saved, SavedRequest},
 };
-use crate::files;
+use crate::{files, plugins::CURL, repository::Repository};
 
 type Running<'a> = State<'a, Arc<Requests>>;
+
+/// Curl is a plugin that can be turned off.
+fn require_curl<R: Runtime>(
+    window: &WebviewWindow<R>,
+    repository: &Repository,
+) -> Result<(), String> {
+    require_cli(window)?;
+    repository.require_plugin(CURL)
+}
 
 /// `text` is what the editor shows, which may not be saved.
 #[tauri::command(async)]
@@ -22,7 +31,7 @@ pub fn list_run_points<R: Runtime>(
     path: String,
     text: String,
 ) -> Result<Vec<RunPoint>, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     Ok(curl::run_points(&directory, &path, &text))
 }
@@ -39,7 +48,7 @@ pub fn prepare_request<R: Runtime>(
     line: usize,
     index: usize,
 ) -> Result<Prepared, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     let mut prepared = curl::prepare(&directory, &path, &text, line, index)?;
     prepared.request.source = Some(Source {
@@ -63,7 +72,7 @@ pub fn find_request_code<R: Runtime>(
     place: CodePlace,
     text: Option<String>,
 ) -> Result<Option<usize>, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     if root.is_some_and(|root| root != directory.to_string_lossy()) {
         return Err("the project of this request was removed from the list".to_owned());
@@ -80,17 +89,19 @@ pub fn find_request_code<R: Runtime>(
 #[tauri::command]
 pub async fn send_request<R: Runtime>(
     window: WebviewWindow<R>,
+    repository: Repo<'_>,
     running: Running<'_>,
     id: String,
     request: Outgoing,
 ) -> Result<Answer, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     let running = running.inner().clone();
     tauri::async_runtime::spawn_blocking(move || running.send(&id, &request))
         .await
         .map_err(|error| error.to_string())?
 }
 
+/// Also while Curl is off: what still runs then can be stopped.
 #[tauri::command]
 pub fn stop_request<R: Runtime>(
     window: WebviewWindow<R>,
@@ -107,7 +118,7 @@ pub fn list_curl<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
 ) -> Result<Saved, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     repository.list_curl()
 }
 
@@ -117,7 +128,7 @@ pub fn save_curl_request<R: Runtime>(
     repository: Repo<'_>,
     input: SavedRequest,
 ) -> Result<i64, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     repository.save_curl_request(&input)
 }
 
@@ -127,7 +138,7 @@ pub fn import_curl<R: Runtime>(
     repository: Repo<'_>,
     folders: Vec<ImportFolder>,
 ) -> Result<(), String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     repository.import_curl(&folders)
 }
 
@@ -135,10 +146,11 @@ pub fn import_curl<R: Runtime>(
 #[tauri::command(async)]
 pub fn save_curl_export<R: Runtime>(
     window: WebviewWindow<R>,
+    repository: Repo<'_>,
     name: String,
     text: String,
 ) -> Result<Option<String>, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     save_text(&window, "Export", name, &text)
 }
 
@@ -148,7 +160,7 @@ pub fn delete_curl_request<R: Runtime>(
     repository: Repo<'_>,
     id: i64,
 ) -> Result<(), String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     repository.delete_curl_request(id)
 }
 
@@ -158,7 +170,7 @@ pub fn save_curl_folder<R: Runtime>(
     repository: Repo<'_>,
     input: FolderInput,
 ) -> Result<i64, String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     repository.save_curl_folder(&input)
 }
 
@@ -168,6 +180,6 @@ pub fn delete_curl_folder<R: Runtime>(
     repository: Repo<'_>,
     id: i64,
 ) -> Result<(), String> {
-    require_cli(&window)?;
+    require_curl(&window, &repository)?;
     repository.delete_curl_folder(id)
 }

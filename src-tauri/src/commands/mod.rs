@@ -5,6 +5,7 @@ pub mod config;
 pub mod curl;
 pub mod database;
 pub mod notes;
+pub mod plugins;
 pub mod settings;
 pub mod system;
 pub mod tickets;

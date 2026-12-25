@@ -939,6 +939,45 @@ input {
   max-width: 55%;
 }
 
+/* ---------- settings ---------- */
+
+.dialog:has(.plugins) {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.plugins h3 {
+  margin: 0 0 8px;
+  font-size: 13px;
+}
+
+.plugins ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin {
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.plugin-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.plugin-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
 /* ---------- resizing ---------- */
 
 .resizer {

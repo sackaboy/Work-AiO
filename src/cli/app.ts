@@ -4,10 +4,8 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { createChangesPanel } from "./changes";
-import type { CodeSource, CurlRequest, SavedCurl } from "./curl/api";
-import { codeName, createCurlPane, type CurlPane, emptyRequest, withPaths } from "./curl/pane";
-import { createCurlPanel } from "./curl/panel";
-import type { RunChoice } from "./curl/runButtons";
+import type { CurlPane } from "./curl/pane";
+import { createCurlPlugin } from "./curl/plugin";
 import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
@@ -20,6 +18,8 @@ import { openImportDialog } from "./importChats";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
+import { createRegistry } from "./plugins/registry";
+import { openSettings } from "./plugins/settings";
 import { reorder } from "./reorder";
 import { createResizer } from "./resize";
 import { openEverywhere, openSymbolList, openTextSearch } from "./search";
@@ -28,7 +28,7 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
@@ -43,6 +43,13 @@ interface Tab extends TabView {
   open?: OpenPlace;
   /** It begins when it is shown, and not before: that would connect, or start an agent. */
   asleep?: boolean;
+}
+
+/** What a button at the top right shows. */
+interface RightView {
+  id: string;
+  label: string;
+  panel: SidePanel;
 }
 
 /** The tabs of one project. */
@@ -65,8 +72,6 @@ type OpenPlace = (source: DbSource) => { title: string; pane: Tab["pane"] };
 type View = Pick<Group, "tabs" | "active">;
 
 const RIGHT_KEY = "carson-cli.changes";
-const RIGHT_VIEWS = { files: "Files", changes: "Changes", git: "Git", databases: "DB", curl: "Curl" };
-type RightView = keyof typeof RIGHT_VIEWS;
 const AGENTS_KEY = "carson-cli.agents";
 const AGENTS_REFRESH_MS = 1000;
 const AGENTS_KEEP_MS = 5000;
@@ -188,20 +193,43 @@ export function createCliApp(
       for (const tab of databaseTabs([id])) tab.pane.disconnected?.();
     },
   });
-  const curl = createCurlPanel(api, host, {
-    open: ({ id, name, request }) => openCurl(selected, `curl:${id}`, { id, name, request, notes: [] }),
-    create: () => newRequest(selected),
-    openCode: (source) => void openCode(source),
-    renamed(id, name) {
-      for (const tab of allTabs()) if (tab.place === `curl:${id}`) tab.pane.rename?.(name);
+  const curl = createCurlPlugin(api, {
+    element: host,
+    selected: () => selected,
+    select,
+    isListed: (target) => findProject(spaces, target) !== null,
+    currentPath: () => currentTab()?.path ?? null,
+    openText: (target, path) => groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path)?.pane.text?.() ?? null,
+    openFile,
+    tabs: (target) => (target ? tabsIn(groups.get(keyOf(target)) ?? noProject) : allTabs()),
+    addTab: (target, create) => addTab(target, "curl", null, create),
+    selectTab,
+    showPanel() {
+      // Whoever closed the right side wants the room.
+      if (rightView) showRight("curl");
+    },
+    report(message) {
+      error = message;
+      if (message !== null) render();
     },
   });
-  const rightPanels: Record<RightView, SidePanel> = { files, changes, git, databases, curl };
-  const right = h("aside", { class: "changes", "aria-label": "Project" }, ...Object.values(rightPanels).map((panel) => panel.element));
-  const storedView = localStorage.getItem(RIGHT_KEY);
+  const builtIn = [curl];
+  const plugins = createRegistry(builtIn);
+  const coreViews: RightView[] = [
+    { id: "files", label: "Files", panel: files },
+    { id: "changes", label: "Changes", panel: changes },
+    { id: "git", label: "Git", panel: git },
+    { id: "databases", label: "DB", panel: databases },
+  ];
+  /** Without those of plugins that are off. */
+  const rightViews = (): RightView[] => [...coreViews, ...plugins.enabled()];
+  const right = h(
+    "aside",
+    { class: "changes", "aria-label": "Project", hidden: true },
+    ...[...coreViews, ...builtIn].map(({ panel }) => panel.element),
+  );
   /** Nothing when the right side is closed. */
-  let rightView: RightView | null = null;
-  showRight(storedView === "closed" ? null : storedView && storedView in RIGHT_VIEWS ? (storedView as RightView) : "changes");
+  let rightView: string | null = null;
   const work = h("div", { class: "work" }, h("div", { class: "panel" }, header, stage, empty), right);
   sidebar.append(
     createResizer({
@@ -227,10 +255,34 @@ export function createCliApp(
   );
   root.replaceChildren(sidebar, h("main", { class: "main" }, tabBar, notice, work), host);
 
-  function showRight(next: RightView | null): void {
-    rightView = next;
-    right.hidden = next === null;
-    for (const [name, panel] of Object.entries(rightPanels)) panel.setOpen(name === next);
+  function showRight(next: string | null): void {
+    // It can be the one of a plugin that is off by now.
+    rightView = next === null || rightViews().some(({ id }) => id === next) ? next : "changes";
+    right.hidden = rightView === null;
+    for (const { id, panel } of [...coreViews, ...builtIn]) panel.setOpen(id === rightView);
+  }
+
+  async function loadPlugins(): Promise<void> {
+    try {
+      plugins.update(await api.listPlugins());
+    } catch {
+      // They stay as they were, which is on at the start. Settings says what is wrong.
+    }
+  }
+
+  async function turnPlugin(id: string, enabled: boolean): Promise<void> {
+    await api.setPluginEnabled(id, enabled);
+    await loadPlugins();
+    if (!enabled) removeTabs(allTabs().filter((tab) => tab.tool === id));
+    for (const tab of allTabs()) tab.pane.refreshPlugins?.();
+    showRight(rightView);
+    render();
+  }
+
+  async function unsavedOf(id: string): Promise<string[]> {
+    const tabs = allTabs().filter((tab) => tab.tool === id);
+    const busy = await Promise.all(tabs.map((tab) => tab.pane.isBusy()));
+    return tabs.filter((_, index) => busy[index]).map((tab) => tabTitle(tab).replace(/ ●$/, ""));
   }
 
   const currentGroup = (): Group | undefined => (selected ? groups.get(keyOf(selected)) : undefined);
@@ -400,25 +452,34 @@ export function createCliApp(
       h(
         "div",
         { class: "right-toggles" },
-        ...Object.entries(RIGHT_VIEWS).map(([name, label]) =>
+        ...rightViews().map(({ id, label }) =>
           h("button", {
             type: "button",
-            class: `changes-toggle${rightView === name ? " active" : ""}`,
-            testid: `toggle-${name}`,
-            "aria-pressed": String(rightView === name),
+            class: `changes-toggle${rightView === id ? " active" : ""}`,
+            testid: `toggle-${id}`,
+            "aria-pressed": String(rightView === id),
             text: label,
             on: {
               click: () => {
-                showRight(rightView === name ? null : (name as RightView));
+                showRight(rightView === id ? null : id);
                 localStorage.setItem(RIGHT_KEY, rightView ?? "closed");
                 render();
               },
             },
           }),
         ),
+        h("button", {
+          type: "button",
+          class: "icon-button",
+          testid: "open-settings",
+          title: "Settings",
+          "aria-label": "Settings",
+          text: "⚙",
+          on: { click: () => openSettings(host, { list: api.listPlugins, unsaved: unsavedOf, turn: turnPlugin }) },
+        }),
       ),
     );
-    for (const panel of Object.values(rightPanels)) panel.show(selected);
+    for (const { panel } of rightViews()) panel.show(selected);
     files.follow(tab?.path ?? null);
     findByFocusKey(root, focused)?.focus();
     header.replaceChildren(
@@ -606,7 +667,7 @@ export function createCliApp(
           // The file may have been renamed since.
           (goal, symbol) => void goTo(goal, currentTab()?.path ?? path, symbol),
           (menu) => codeMenu(target, menu),
-          (file, choice) => runCode(target, file, choice),
+          (file) => plugins.editor(target, file),
         ),
       );
     }
@@ -644,123 +705,6 @@ export function createCliApp(
       title: `${current.group.name} · ${current.connection.environment}`,
       pane: createConsolePane(api, host, current),
     }));
-  }
-
-  /** Opens a request in a tab, unless it is open already. `place` tells requests apart. */
-  function openCurl(
-    target: Target | null,
-    place: string,
-    start: { id: number | null; name: string; request: CurlRequest; notes: string[] },
-  ): void {
-    if (!target) {
-      error = "Choose a project first: its tabs are where requests open.";
-      render();
-      return;
-    }
-    error = null;
-    const found = tabsIn(groups.get(keyOf(target)) ?? noProject).find((tab) => tab.place === place);
-    if (found) {
-      selectTab(found.id);
-      if (start.id === null) found.pane.offer?.(start);
-      return;
-    }
-    const tab = addTab(target, "curl", null, (setTitle) =>
-      createCurlPane(api, host, start, setTitle, (id) => {
-        tab.place = `curl:${id}`;
-        void curl.refresh();
-      }, (source) => void openCode(source)),
-    );
-    tab.place = place;
-    tab.pane.focus();
-  }
-
-  /** Shows the method that a request was made from, in the tab of its file if there is one. */
-  async function openCode(source: CodeSource): Promise<void> {
-    const { space_id: spaceId, project, path } = source;
-    const target: Target = { spaceId, project };
-    try {
-      if (!findProject(spaces, target)) throw new Error(`The project of ${codeName(source)} is not in the list any more.`);
-      const open = groups.get(keyOf(target))?.tabs.find((tab) => tab.path === path);
-      const line = await api.findRequestCode(source, open?.pane.text?.() ?? null);
-      if (!sameTarget(selected, target)) select(target);
-      openFile(path, line ?? undefined);
-      if (line !== null) return;
-      error = `${codeName(source)} is not in ${path} any more.`;
-    } catch (thrown) {
-      error = errorMessage(thrown);
-    }
-    render();
-  }
-
-  function newRequest(target: Target | null): void {
-    openCurl(target, `curl:new:${lastTab}`, { id: null, name: "New request", request: emptyRequest(), notes: [] });
-  }
-
-  /** The requests that are kept for the method of `source`. `text` is its file, as it is on screen. */
-  async function savedFor(source: CodeSource | undefined, text: string, urls: string[]): Promise<SavedCurl> {
-    if (!source) return { folders: [], requests: [] };
-    const { folders, requests } = await api.listCurl();
-    const near = requests.filter(({ request: { source: other } }) => {
-      if (!other) return false;
-      const isSame = (["space_id", "project", "path", "class", "function"] as const).every((key) => other[key] === source[key]);
-      if (other.root && other.root !== source.root) return false;
-      // The annotation can have several paths, and the user chose one of them.
-      return isSame && (other.url === source.url || !urls.includes(other.url));
-    });
-    if (!near.length) return { folders, requests: [] };
-    // Methods can have the same name, and their paths may have been changed since.
-    const [line, ...lines] = await Promise.all(
-      [source, ...near.map((item) => item.request.source!)].map((item) => api.findRequestCode(item, text)),
-    );
-    return { folders, requests: near.filter((_, index) => lines[index] === line) };
-  }
-
-  /**
-   * The button next to an HTTP annotation: makes its request, which the user can then send.
-   * When some are kept for this method, the user chooses between them and a new one.
-   */
-  function runCode(target: Target, path: string, { text, line, urls, anchor }: RunChoice): void {
-    const open = async (index: number): Promise<void> => {
-      try {
-        const prepared = await api.prepareRequest(target, path, text, line, index);
-        const saved = await savedFor(prepared.request.source, text, urls);
-        // The user went on to something else.
-        if (!sameTarget(selected, target) || currentTab()?.path !== path) return;
-        const show = (place: string, start: Parameters<typeof openCurl>[2]): void => {
-          // Whoever closed the right side wants the room.
-          if (rightView) showRight("curl");
-          openCurl(target, place, start);
-        };
-        const create = (): void =>
-          show(`curl:${JSON.stringify([path, prepared.name, prepared.request.method, urls[index]])}`, { id: null, ...prepared });
-        if (!saved.requests.length) return create();
-        // Pressed twice, or something else was opened meanwhile.
-        if (host.hasChildNodes()) return;
-        const folders = withPaths(saved.folders);
-        openMenu(host, anchor, [
-          ...saved.requests.map(({ id, folder_id, name, request }) => {
-            const folder = folders.find((item) => item.id === folder_id);
-            return {
-              label: `Open “${name}”${folder ? ` · ${folder.name}` : ""}`,
-              testid: "run-saved",
-              run: () => show(`curl:${id}`, { id, name, request, notes: [] }),
-            };
-          }),
-          { label: "New request", testid: "run-new", run: create },
-        ]);
-      } catch (thrown) {
-        error = errorMessage(thrown);
-        render();
-      }
-    };
-    if (urls.length < 2) void open(0);
-    else {
-      openMenu(
-        host,
-        anchor,
-        urls.map((label, index) => ({ label, testid: "run-url", run: () => void open(index) })),
-      );
-    }
   }
 
   async function unlessDatabaseChanged(
@@ -1319,12 +1263,15 @@ export function createCliApp(
   window.addEventListener("focus", () => {
     void reload();
     refreshChats();
-    if (rightView) void rightPanels[rightView].refresh();
+    void rightViews().find(({ id }) => id === rightView)?.panel.refresh();
     const typing = document.activeElement instanceof HTMLInputElement;
     if (!host.hasChildNodes() && !typing) currentTab()?.pane.focus();
   });
 
   async function boot(): Promise<void> {
+    await loadPlugins();
+    const stored = localStorage.getItem(RIGHT_KEY) ?? "changes";
+    showRight(stored === "closed" ? null : stored);
     render();
     // Not awaited: reading the shell profile may take a second.
     void api

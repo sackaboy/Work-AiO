@@ -17,6 +17,7 @@ pub mod mcp;
 pub mod models;
 pub mod notes;
 pub mod notify;
+pub mod plugins;
 pub mod repository;
 pub mod scheduler;
 pub mod settings;
@@ -215,7 +216,9 @@ pub fn run() {
             commands::curl::save_curl_export,
             commands::curl::delete_curl_request,
             commands::curl::save_curl_folder,
-            commands::curl::delete_curl_folder
+            commands::curl::delete_curl_folder,
+            commands::plugins::list_plugins,
+            commands::plugins::set_plugin_enabled
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Work-AiO")

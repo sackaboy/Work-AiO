@@ -1,6 +1,6 @@
 import { type LanguageSupport, LanguageDescription } from "@codemirror/language";
 import { languages } from "@codemirror/language-data";
-import { Compartment, EditorState, type Text, Transaction } from "@codemirror/state";
+import { Compartment, EditorState, type Extension, type Text, Transaction } from "@codemirror/state";
 import { oneDark } from "@codemirror/theme-one-dark";
 import { EditorView, keymap } from "@codemirror/view";
 import { basicSetup } from "codemirror";
@@ -8,7 +8,6 @@ import { basicSetup } from "codemirror";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import type { CliApi, Target } from "./api";
-import { runButtons, type RunChoice } from "./curl/runButtons";
 import { isWithin } from "./files";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
@@ -26,6 +25,8 @@ export interface FilePane extends TerminalPane {
   reveal(line: number, column?: number): void;
   /** What is on screen, or null when the file is not read yet. */
   text(): string | null;
+  /** A plugin was turned on or off. */
+  refreshPlugins(): void;
 }
 
 /** A right click on selected code. */
@@ -118,8 +119,8 @@ export function createFilePane(
   onSymbol: (goal: SymbolGoal, symbol: SymbolAt) => void = () => {},
   /** Returns false to leave it to the system menu. */
   onCodeMenu: (menu: CodeMenu) => boolean = () => false,
-  /** The button next to an HTTP annotation was pressed. */
-  onRun: (path: string, choice: RunChoice) => void = () => {},
+  /** What plugins add. The path can change later. */
+  extras: (path: () => string) => Extension = () => [],
 ): FilePane {
   let name = path.slice(path.lastIndexOf("/") + 1);
   const status = h("span", { class: "editor-status", testid: "editor-status" });
@@ -161,6 +162,7 @@ export function createFilePane(
   );
 
   const language = new Compartment();
+  const plugins = new Compartment();
   let support: LanguageSupport | null = null;
   let view: EditorView | null = null;
   let version = "";
@@ -259,12 +261,7 @@ export function createFilePane(
         keymap.of([{ key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) }]),
         codeNavigation(onSymbol),
         findInFile(),
-        /\.(java|kt)$/.test(path)
-          ? runButtons(
-              (code) => api.listRunPoints(target, path, code),
-              (choice) => onRun(path, choice),
-            )
-          : [],
+        plugins.of(extras(() => path)),
         EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
         look,
@@ -368,6 +365,7 @@ export function createFilePane(
       reveal();
     },
     text: () => view?.state.sliceDoc() ?? null,
+    refreshPlugins: () => view?.dispatch({ effects: plugins.reconfigure(extras(() => path)) }),
     async refresh() {
       if (!isDirty()) await load();
     },
