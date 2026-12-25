@@ -3,6 +3,7 @@ import { field, openDialog } from "../../dialog";
 import { h } from "../../dom";
 import type { Manifest, Plugin, Preview } from "./api";
 import type { LookChoice } from "./look";
+import { SUGGESTED } from "./suggested";
 
 export interface SettingsEvents {
   list(): Promise<Plugin[]>;
@@ -36,6 +37,24 @@ function contentsOf({ themes, icons, commands, checks, sources, panels }: Manife
   ].join(", ");
 }
 
+/** Buttons that show one of these pages at a time, the first one at the start. */
+function pageButtons(style: string, label: string, pages: Array<{ id: string; label: string; page: HTMLElement }>): HTMLElement {
+  const buttons = pages.map(({ id, label }) =>
+    h("button", { type: "button", class: "side-tab", role: "tab", testid: `settings-${id}`, text: label, on: { click: () => show(id) } }),
+  );
+  function show(chosen: string): void {
+    pages.forEach(({ id, page }, index) => {
+      page.hidden = id !== chosen;
+      buttons[index].classList.toggle("active", id === chosen);
+      buttons[index].setAttribute("aria-selected", String(id === chosen));
+    });
+  }
+  show(pages[0].id);
+  return h("div", { class: style, role: "tablist", "aria-label": label }, ...buttons);
+}
+
+const hint = (testid: string, text: string): HTMLElement => h("p", { class: "changes-note", testid, text });
+
 /** The settings of Carson CLI: its plugins, and what the user chose of them. */
 export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   const list = h("ul", {}, h("li", { class: "plugin", text: "…" }));
@@ -57,17 +76,27 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   });
   const get = button("plugin-get", "Get…", () => void prepare(source.value));
   const offer = h("div", { class: "plugin-offer", testid: "plugin-offer", role: "status", hidden: true });
-  const choices = h("div", { class: "plugin-choices" });
+  const suggestions = h("ul", {});
+  const marketplace = h("div", { role: "tabpanel" }, suggestions, h("div", { class: "plugin-source" }, source, get));
+  const installed = h("div", { role: "tabpanel" }, list);
+  const tabs = pageButtons("side-tabs", "Plugins", [
+    { id: "installed", label: "Installed", page: installed },
+    { id: "marketplace", label: "Marketplace", page: marketplace },
+  ]);
+  const plugins = h("div", { role: "tabpanel" }, tabs, installed, marketplace, offer);
+  const appearance = h("div", { class: "plugin-choices", role: "tabpanel" });
+  const checking = h("div", { class: "plugin-choices", role: "tabpanel" });
   openDialog(host, {
     title: "Settings",
     body: h(
       "div",
       { class: "dialog-body plugins" },
-      h("h3", { text: "Plugins" }),
-      list,
-      h("div", { class: "plugin-source" }, source, get),
-      offer,
-      choices,
+      pageButtons("settings-menu", "Settings", [
+        { id: "plugins", label: "Plugins", page: plugins },
+        { id: "appearance", label: "Appearance", page: appearance },
+        { id: "checks", label: "Checks", page: checking },
+      ]),
+      h("div", { class: "settings-pages" }, plugins, appearance, checking),
     ),
     submitLabel: "Done",
     noCancel: true,
@@ -79,16 +108,33 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
     try {
       const plugins = await events.list();
       list.replaceChildren(...plugins.map((plugin) => pluginRow(plugin, events, { prepare, changed, turned: drawChoices })));
+      drawSuggestions(plugins);
       drawChoicesOf(plugins);
     } catch (thrown) {
+      drawSuggestions([]);
       list.replaceChildren(h("li", { class: "plugin dialog-error", role: "alert", text: errorMessage(thrown) }));
     }
   }
 
   /** The button that was pressed is gone, and tabs behind the dialog may have taken the focus. */
   async function changed(): Promise<void> {
-    source.focus();
+    tabs.querySelector<HTMLElement>(".active")!.focus();
     await draw();
+  }
+
+  function drawSuggestions(plugins: Plugin[]): void {
+    suggestions.replaceChildren(
+      ...SUGGESTED.map(({ id, name, description }) =>
+        h(
+          "li",
+          { class: "plugin plugin-row", testid: "suggestion", data: { id } },
+          h("span", { class: "driver-text" }, h("strong", { text: name }), description, h("span", { class: "plugin-origin", text: id })),
+          plugins.some((plugin) => plugin.id === id)
+            ? h("span", { class: "suggestion-state", text: "Installed" })
+            : button("suggestion-get", "Get…", () => void prepare(id)),
+        ),
+      ),
+    );
   }
 
   async function drawChoices(): Promise<void> {
@@ -118,7 +164,7 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
     );
     const icons = on.filter(({ manifest }) => Object.keys(manifest.icons).length).map(({ id, name }) => ({ value: id, text: name }));
     const checks = events.checks();
-    choices.replaceChildren(
+    appearance.replaceChildren(
       ...(themes.length
         ? [
             field(
@@ -130,6 +176,11 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
           ]
         : []),
       ...(icons.length ? [field("File icons", select("look-icons", icons, look.icons ?? "", (value) => ({ icons: value || null })))] : []),
+      ...(themes.length || icons.length
+        ? []
+        : [hint("appearance-empty", "Themes and file icons come with plugins. There are some in Plugins → Marketplace.")]),
+    );
+    checking.replaceChildren(
       ...(checks
         ? [
             h(
@@ -145,7 +196,7 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
             ),
             h("p", { class: "changes-note", text: "A check can run code of the project, such as its build. Turn it on for projects that you trust." }),
           ]
-        : []),
+        : [hint("checks-empty", "Files can be checked when they are saved. That needs an open project, and a plugin that has checks.")]),
     );
   }
 
@@ -162,6 +213,8 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
       offer.replaceChildren(h("p", { class: "dialog-error", testid: "plugin-error", role: "alert", text: errorMessage(thrown) }));
     }
     get.disabled = false;
+    // It is below the list, which can be longer than the window.
+    offer.scrollIntoView?.({ block: "nearest" });
   }
 
   function offerOf({ token, id, version, commit, manifest, replaces, commands_changed }: Preview): HTMLElement[] {

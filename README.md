@@ -275,10 +275,11 @@ says how to run them.
 
 ### Plugins
 
-`⚙` at the top right lists the plugins of Carson CLI and turns them on and off. What a plugin adds is gone while
+`⚙` at the top right opens the settings of Carson CLI, with a menu on the left: *Plugins*, *Appearance* for the theme
+and the file icons, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
 it is off: *Curl*, the one that comes with the app, then has no list, no `▶` and no tabs, and keeps your requests.
 
-Others are installed from GitHub: enter `github.com/owner/repo`, or `github.com/owner/repo@v1.2.0` for a certain
+Others are installed from GitHub. *Plugins → Marketplace* suggests some: themes, Java, Maven and Go. For any other, enter `github.com/owner/repo`, or `github.com/owner/repo@v1.2.0` for a certain
 version. A plugin can add themes, file icons, commands to run or debug code, checks that mark problems in it, and
 panels. Before it is installed you see its version and every program that it can start. These programs can do
 whatever you can, so install only what you trust. The app starts nothing else of a plugin, and nothing at all while
@@ -290,7 +291,7 @@ its author changed later. *Remove…* also deletes what the panels of the plugin
 
 Commands are in the menus of projects, files, tabs and selected code, and run in a tab. Debuggers run there too;
 there are no breakpoints in the editor. *Check file* in the menu of a tab marks the problems that a plugin finds.
-To check files whenever they are saved, turn that on in `⚙` for each project: a check can run code of the project.
+To check files whenever they are saved, turn that on in `⚙` → *Checks* for each project: a check can run code of the project.
 
 [docs/plugins.md](docs/plugins.md) tells how to write a plugin.
 

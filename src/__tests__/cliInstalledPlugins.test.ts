@@ -182,7 +182,7 @@ describe("Installing a plugin", () => {
     expect(maybe(root, `toggle-panel:${ID}:main`)).toBeNull();
     expect(maybe(root, "plugin-panel")).toBeNull();
     // Not in what is behind the dialog.
-    expect(document.activeElement).toBe(byId(root, "plugin-source"));
+    expect(document.activeElement).toBe(byId(root, "settings-installed"));
   });
 
   it("lists one that is broken, which then adds nothing", async () => {
@@ -192,6 +192,61 @@ describe("Installing a plugin", () => {
     await closeDialog();
     rightClick(row("main.go"));
     expect(commands()).toEqual([]);
+  });
+});
+
+describe("Settings", () => {
+  const shown = (testid: string): boolean => byId(root, testid).closest("[hidden]") === null;
+  const suggestion = (id: string): HTMLElement => all(root, "suggestion").find((item) => item.dataset.id === id)!;
+  const JAVA = "github.com/work-aio/aio-plugins-java";
+
+  it("has a menu, and tells what a page needs that has nothing to choose", async () => {
+    await openApp([]);
+    await openSettings();
+    expect(["settings-installed", "appearance-empty", "checks-empty"].map(shown)).toEqual([true, false, false]);
+    click(byId(root, "settings-appearance"));
+    expect(["settings-installed", "appearance-empty", "checks-empty"].map(shown)).toEqual([false, true, false]);
+    click(byId(root, "settings-checks"));
+    expect(["settings-installed", "appearance-empty", "checks-empty"].map(shown)).toEqual([false, false, true]);
+    expect(byId(root, "settings-checks").getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("shows installed plugins first, and those to install in a tab of their own", async () => {
+    await openApp();
+    await openSettings();
+    expect(["plugin", "plugin-source"].map(shown)).toEqual([true, false]);
+    click(byId(root, "settings-marketplace"));
+    expect(["plugin", "plugin-source"].map(shown)).toEqual([false, true]);
+    expect(all(root, "suggestion").map((item) => item.dataset.id)).toEqual([
+      "github.com/work-aio/aio-plugins-theme",
+      JAVA,
+      "github.com/work-aio/aio-plugins-java-maven",
+      "github.com/work-aio/aio-plugins-go",
+    ]);
+  });
+
+  it("installs a suggested plugin only after it showed what that can start", async () => {
+    const { api, plugins } = await openApp([]);
+    api.installPlugin.mockImplementationOnce(async () => void plugins.push(goPlugin({ id: JAVA })));
+    await openSettings();
+    click(byId(root, "settings-marketplace"));
+    click(byId(suggestion(JAVA), "suggestion-get"));
+    await flush();
+    expect(api.preparePlugin).toHaveBeenCalledWith(JAVA);
+    expect(api.installPlugin).not.toHaveBeenCalled();
+    expect(shown("plugin-programs")).toBe(true);
+    click(byId(root, "plugin-install"));
+    await flush();
+    expect(maybe(suggestion(JAVA), "suggestion-get")).toBeNull();
+    expect(suggestion(JAVA).textContent).toContain("Installed");
+    expect(all(root, "suggestion-get")).toHaveLength(3);
+  });
+
+  it("still suggests plugins when the installed ones cannot be read", async () => {
+    const { api } = await openApp([]);
+    api.listPlugins.mockRejectedValueOnce("the disk is broken");
+    await openSettings();
+    expect(all(root, "suggestion-get")).toHaveLength(4);
   });
 });
 

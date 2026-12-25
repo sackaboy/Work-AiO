@@ -943,14 +943,45 @@ input {
 /* ---------- settings ---------- */
 
 .dialog:has(.plugins) {
-  width: min(620px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
+  width: min(760px, calc(100vw - 32px));
+}
+
+/* The same height for each page, so that the menu stays where it is. */
+.plugins {
+  display: flex;
+  gap: 16px;
+  height: min(520px, calc(100vh - 160px));
+}
+
+.settings-menu {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 2px;
+  width: 130px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border);
+}
+
+.settings-menu .side-tab {
+  flex: none;
+  justify-content: flex-start;
+  height: 30px;
+  padding: 0 10px;
+}
+
+.settings-pages {
+  flex: 1;
+  min-width: 0;
   overflow: auto;
 }
 
-.plugins h3 {
+.settings-pages .side-tabs {
   margin: 0 0 8px;
-  font-size: 13px;
+}
+
+.settings-pages li:first-child {
+  border-top: 0;
 }
 
 .plugins ul {
@@ -1009,6 +1040,11 @@ input {
   color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
+}
+
+.suggestion-state {
+  flex: none;
+  color: var(--muted);
 }
 
 .plugin-offer {
