@@ -70,6 +70,14 @@ describe("ticket description", () => {
     expect(byId(root, "detail-description").textContent).toBe("1 < 2 and line\nbreak");
   });
 
+  it("does not take code in plain text for HTML", async () => {
+    const text = "Fix List<String> and <input> in\nMap<K, V> &amp; more";
+    await openDetail(text);
+    const description = byId(root, "detail-description");
+    expect(description.textContent).toBe(text.replace("&amp;", "&"));
+    expect(description.querySelector(".pre")).not.toBeNull();
+  });
+
   it("renders comment HTML too", async () => {
     await openDetail("plain", "<p>see <em>this</em></p>");
 
@@ -126,5 +134,47 @@ describe("details panel width", () => {
     await createApp(root, fakeApi()).ready;
     expect(width()).toBe(440);
     vi.unstubAllGlobals();
+  });
+});
+
+describe("what is on screen", () => {
+  it("stays where it was scrolled to, until another view is shown", async () => {
+    await openDetail("text");
+    const main = () => root.querySelector<HTMLElement>(".main")!;
+    main().scrollTop = 120;
+    byId(root, "detail-panel").scrollTop = 40;
+    click(byId(root, "detail-close"));
+    expect(main().scrollTop).toBe(120);
+    click(byId(root, "nav-created"));
+    await flush();
+    expect(main().scrollTop).toBe(0);
+  });
+
+  it("does not open details again that were closed while they loaded", async () => {
+    let answer: (value: never) => void = () => {};
+    const api = fakeApi({ getIssueDetail: () => new Promise((resolve) => (answer = resolve)) });
+    await createApp(root, api).ready;
+    await flush();
+    for (const close of [
+      () => click(byId(root, "detail-close")),
+      () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })),
+    ]) {
+      click(root.querySelector<HTMLElement>('[data-testid="ticket-row"]')!);
+      close();
+      answer({ ticket: ticket("A-1", "x"), description: null, comments: [] } as never);
+      await flush();
+      expect(root.querySelector('[data-testid="detail-panel"]')).toBeNull();
+    }
+  });
+
+  it("shows what a sync brought when the window is used again", async () => {
+    let unread = 0;
+    const api = fakeApi({ getStatus: async () => ({ last_sync: null, unread }) });
+    await createApp(root, api).ready;
+    await flush();
+    unread = 3;
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(byId(root, "nav-activity").textContent).toContain("3");
   });
 });

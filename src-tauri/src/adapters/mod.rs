@@ -1,5 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub mod confluence;
 pub mod jira;
@@ -32,6 +33,16 @@ impl Capability {
             available: false,
             reason: Some(reason.into()),
         }
+    }
+}
+
+/// The items of an answer. One of another form must not look like an empty list, or
+/// what happened meanwhile would count as seen.
+fn items<'a>(answer: &'a Value, name: &str, total: &str) -> Result<&'a [Value], String> {
+    match answer[name].as_array() {
+        Some(items) => Ok(items),
+        None if answer[total].as_u64() == Some(0) => Ok(&[]),
+        None => Err(format!("the server gave no {name} in its answer")),
     }
 }
 

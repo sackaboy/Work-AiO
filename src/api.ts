@@ -28,7 +28,8 @@ export interface Api {
   getSettings(): Promise<SettingsView>;
   saveSettings(input: SettingsInput): Promise<SettingsView>;
   saveConnection(profile: ConnectionProfile, token: string): Promise<ConnectionView>;
-  testConnection(profile: ConnectionProfile): Promise<ConnectionView>;
+  /** With an empty `token` the one that is saved is meant, here and above. */
+  testConnection(profile: ConnectionProfile, token: string): Promise<ConnectionView>;
   getWebUrls(): Promise<WebUrls>;
   setWebUrl(kind: ConnectionKind, url: string): Promise<void>;
   getOpenTarget(): Promise<OpenTarget>;
@@ -70,7 +71,7 @@ export const tauriApi: Api = {
   getSettings: () => invoke("get_settings"),
   saveSettings: (input) => invoke("save_settings", { input }),
   saveConnection: (profile, token) => invoke("save_connection", { profile, token }),
-  testConnection: (profile) => invoke("test_connection", { profile }),
+  testConnection: (profile, token) => invoke("test_connection", { profile, token }),
   getWebUrls: () => invoke("get_web_urls"),
   setWebUrl: (kind, url) => invoke("set_web_url", { kind, url }),
   getOpenTarget: () => invoke("get_open_target"),

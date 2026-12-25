@@ -19,6 +19,8 @@ import { renderFolderView, renderRecentBookmarks } from "./views/BookmarksView";
 import { createSettingsView } from "./views/SettingsView";
 import { renderTickets, visibleTickets } from "./views/TicketsView";
 
+/** How often the window looks whether a sync brought something. */
+const STATUS_MS = 30_000;
 const TICKET_VIEWS = new Set<View["kind"]>(["assigned", "created", "jql"]);
 
 function initialState(): State {
@@ -80,6 +82,8 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
   let ticketSeq = 0;
   let detailSeq = 0;
   let activitySeq = 0;
+  /** What each part of the window showed when it was drawn last. */
+  const shown: Record<string, string | undefined> = {};
 
   const ctx = {} as Ctx;
   // Kept alive across renders so unsaved edits survive background refreshes.
@@ -213,7 +217,15 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
       renderSyncNotes(ctx),
       ...renderContent(),
     );
+    // What still shows the same stays where it was scrolled to.
+    const shows = { ".sidebar": "", ".main": JSON.stringify(state.view), ".detail-panel": state.detail?.key };
+    const parts = Object.entries(shows).map(([part, now]) => ({ part, now, top: container.querySelector(part)?.scrollTop ?? 0 }));
     container.replaceChildren(renderSidebar(ctx), main, renderDetailPanel(ctx) ?? "");
+    for (const { part, now, top } of parts) {
+      const element = container.querySelector(part);
+      if (element && top && now === shown[part]) element.scrollTop = top;
+      shown[part] = now;
+    }
 
     const restored = findByFocusKey(container, key);
     if (restored && restored !== document.activeElement) {
@@ -289,10 +301,11 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
     render();
   }
 
-  /** Shows events synced while Activity was left open; does nothing when there are none. */
-  async function refreshOpenActivity(): Promise<void> {
-    if (state.view.kind !== "activity") return;
+  /** Shows what syncs brought meanwhile. Draws nothing when that is nothing. */
+  async function followSyncs(): Promise<void> {
+    const before = JSON.stringify(state.appStatus);
     await reloadStatus();
+    if (JSON.stringify(state.appStatus) !== before) render();
     // A load already running picks them up; a second one would drop their "new" mark.
     if (state.view.kind !== "activity" || state.activityPhase === "loading") return;
     if (state.appStatus?.unread) await loadActivity();
@@ -387,6 +400,8 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
     },
     async selectTicket(key) {
       if (key === null || state.detail?.key === key) {
+        // An answer that is still on its way must not open it again.
+        detailSeq += 1;
         state.detail = null;
         render();
         return;
@@ -601,21 +616,21 @@ export function createApp(root: HTMLElement, api: Api): { ready: Promise<void> }
     .onOpenRequest((request) => {
       if (request.type === "ticket") {
         if (state.detail?.key !== request.key) void actions.selectTicket(request.key);
-        void refreshOpenActivity();
+        void followSyncs();
       }
-      else if (state.view.kind === "activity") void refreshOpenActivity();
+      else if (state.view.kind === "activity") void followSyncs();
       else actions.navigate({ kind: "activity" });
     })
     .catch(() => {});
 
   // macOS may only bring the window forward on a notification click, without an open request.
-  window.addEventListener("focus", () => void refreshOpenActivity());
+  window.addEventListener("focus", () => void followSyncs());
+  window.setInterval(() => {
+    if (!document.hidden) void followSyncs();
+  }, STATUS_MS);
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.detail && !dialogHost.hasChildNodes()) {
-      state.detail = null;
-      render();
-    }
+    if (event.key === "Escape" && state.detail && !dialogHost.hasChildNodes()) void actions.selectTicket(null);
   });
 
   return { ready: boot() };

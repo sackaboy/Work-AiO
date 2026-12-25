@@ -278,3 +278,22 @@ fn find_npx_searches_given_directories_then_nvm_installs() {
     );
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn find_npx_takes_the_newest_node_of_nvm() {
+    let root = std::env::temp_dir().join(format!("work-noti-nvm-{}", std::process::id()));
+    let folder = |version: &str| root.join(".nvm/versions/node").join(version).join("bin");
+    for version in ["v9.11.2", "v20.9.0", "v20.10.0", "v8.17.0"] {
+        std::fs::create_dir_all(folder(version)).unwrap();
+        std::fs::write(folder(version).join("npx"), "#!/bin/sh\n").unwrap();
+    }
+    let found = find_npx(&[], Some(&root));
+    let _ = std::fs::remove_dir_all(&root);
+    // One that Homebrew installed comes first.
+    if !["/opt/homebrew/bin/npx", "/usr/local/bin/npx"]
+        .iter()
+        .any(|npx| std::path::Path::new(npx).is_file())
+    {
+        assert_eq!(found, Some(folder("v20.10.0").join("npx")));
+    }
+}

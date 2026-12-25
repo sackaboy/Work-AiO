@@ -14,7 +14,10 @@ use crate::{
     sync::{ConfluenceSource, JiraSource, SyncSources},
 };
 
-const SCAN_ISSUE_LIMIT: u32 = 200;
+const ASSIGNED_LIMIT: u32 = 200;
+/// Tickets of which the history is read when the start of notifications is long ago. A
+/// scan that is cut short is not remembered, and would begin anew each time.
+const HISTORY_ISSUE_LIMIT: u32 = 2000;
 const COMMENT_PAGE_SIZE: u32 = 50;
 const DELEGATED_PAGE_SIZE: u32 = 100;
 const MENTION_LIMIT: u32 = 50;
@@ -184,7 +187,7 @@ impl JiraSource for LiveJira {
         guard(
             &mut self.broken,
             self.adapter
-                .assignments_since(&mut self.session, user, since, SCAN_ISSUE_LIMIT),
+                .assignments_since(&mut self.session, user, since, HISTORY_ISSUE_LIMIT),
         )
     }
 
@@ -192,7 +195,7 @@ impl JiraSource for LiveJira {
         guard(
             &mut self.broken,
             self.adapter
-                .list_assigned(&mut self.session, true, 0, SCAN_ISSUE_LIMIT)
+                .list_assigned(&mut self.session, true, 0, ASSIGNED_LIMIT)
                 .map(|page| page.items),
         )
     }

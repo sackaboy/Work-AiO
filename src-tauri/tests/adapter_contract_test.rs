@@ -617,6 +617,27 @@ fn comments_since_tolerates_issues_without_comments() {
     );
 }
 
+/// It would look as if there was nothing, and what happened since would be missed.
+#[test]
+fn an_answer_that_is_no_list_is_an_error() {
+    let jira = JiraAdapter::from_capabilities(jira_capabilities());
+    let wiki = ConfluenceAdapter::from_capabilities(ServerCapabilities {
+        readable_tools: vec![tool("cql_search", &["cql", "limit", "start"])],
+    });
+    let since = Utc.with_ymd_and_hms(2026, 11, 30, 2, 0, 0).unwrap();
+    let answer = |answer: Value| FakeTools::new(move |_, _| Ok(answer.clone()));
+    for wrong in [json!("Service unavailable"), json!({"error": "busy"})] {
+        assert!(jira.list_delegated(&mut answer(wrong.clone()), 50).is_err());
+        let mentions = wiki.mentions_since(&mut answer(wrong), "carson", since, 50);
+        assert!(mentions.is_err());
+    }
+    // Lists without anything in them can be left out.
+    let none = jira.list_delegated(&mut answer(json!({"total": 0})), 50);
+    assert_eq!(none.unwrap(), []);
+    let none = wiki.mentions_since(&mut answer(json!({"totalSize": 0})), "carson", since, 50);
+    assert_eq!(none.unwrap(), []);
+}
+
 #[test]
 fn confluence_mentions_query_and_mapping() {
     let adapter = ConfluenceAdapter::from_capabilities(ServerCapabilities {

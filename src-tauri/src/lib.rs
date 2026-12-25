@@ -252,8 +252,11 @@ fn start_background_sync(app: &mut App) -> Result<(), Box<dyn std::error::Error>
                 .unwrap_or(DEFAULT_INTERVAL)
         },
         move || {
-            // A refresh already holding the connections means a sync is running.
-            if let Ok(mut sources) = job_live.try_lock() {
+            if job_engine.is_running() {
+                return;
+            }
+            // A list or a ticket may be on its way over the same connection.
+            if let Ok(mut sources) = job_live.lock() {
                 if let Err(error) = job_engine.run(&mut *sources, Utc::now()) {
                     eprintln!("background sync failed: {error}");
                 }
@@ -415,6 +418,8 @@ fn stop_background_sync(app: &AppHandle) {
     for _ in 0..40 {
         if let Ok(mut sources) = live.try_lock() {
             sources.shutdown();
+            // Kept to the end: a sync that waits for them must not open them again.
+            std::mem::forget(sources);
             return;
         }
         std::thread::sleep(Duration::from_millis(50));

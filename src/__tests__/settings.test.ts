@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createSettingsView } from "../views/SettingsView";
 import { byId, click, fakeApi, flush, maybe, settingsView, type } from "./helpers";
@@ -132,6 +132,17 @@ describe("assignment start time", () => {
     expect(byId(host, "history-note").textContent).toContain("0");
   });
 
+  it("does not report a result while the lookup still runs", async () => {
+    const skipped = { skipped: true, new_events: 0, notifications_sent: 0, notification_failures: 0, health: "available", sources: [] };
+    await open({ refreshNow: async () => ({ ...skipped, finished_at: NOW.toISOString() }) });
+    type(input("since-date"), "2026-11-29");
+    vi.useFakeTimers();
+    click(byId(host, "settings-save"));
+    await vi.advanceTimersByTimeAsync(20_000);
+    vi.useRealTimers();
+    expect(byId(host, "history-note").textContent).toContain("still running");
+  });
+
   it("states the limitation instead of claiming a scan when history is unavailable", async () => {
     await open({
       refreshNow: async () => ({
@@ -230,6 +241,31 @@ describe("connections", () => {
     await flush();
     expect(byId(host, "jira-status").textContent).toMatch(/token/i);
     expect(api.saveConnection).not.toHaveBeenCalled();
+  });
+
+  it("keeps the saved token when only the endpoint changes, but not for another user", async () => {
+    const api = await open();
+    type(input("jira-endpoint"), "https://new.example.test/mcp");
+    click(byId(host, "jira-save"));
+    await flush();
+    expect(api.saveConnection).toHaveBeenCalledWith(expect.objectContaining({ endpoint: "https://new.example.test/mcp" }), "");
+
+    type(input("jira-username"), "someone-else");
+    click(byId(host, "jira-save"));
+    await flush();
+    expect(byId(host, "jira-status").textContent).toMatch(/enter a token/i);
+    expect(api.saveConnection).toHaveBeenCalledOnce();
+  });
+
+  it("tests the token that was typed", async () => {
+    const api = await open();
+    click(byId(host, "jira-test"));
+    await flush();
+    expect(api.testConnection).toHaveBeenLastCalledWith(expect.anything(), "");
+    type(input("jira-token"), "new-token");
+    click(byId(host, "jira-test"));
+    await flush();
+    expect(api.testConnection).toHaveBeenLastCalledWith(expect.anything(), "new-token");
   });
 
   it("keeps the entered values and the saved settings when Test connection fails", async () => {

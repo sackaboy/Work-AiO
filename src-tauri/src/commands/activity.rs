@@ -54,9 +54,11 @@ pub async fn refresh_now(
 ) -> Result<SyncSummary, String> {
     let (engine, live) = (engine.inner().clone(), live.inner().clone());
     tauri::async_runtime::spawn_blocking(move || {
-        let Ok(mut live) = live.try_lock() else {
+        if engine.is_running() {
             return Ok(SyncSummary::skipped(Utc::now()));
-        };
+        }
+        // A list or a ticket may be on its way over the same connection.
+        let mut live = live.lock().map_err(|error| error.to_string())?;
         engine.run(&mut *live, Utc::now())
     })
     .await

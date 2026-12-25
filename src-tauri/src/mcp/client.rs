@@ -390,8 +390,7 @@ pub fn find_npx(path_dirs: &[PathBuf], home: Option<&Path>) -> Option<PathBuf> {
                 .filter_map(Result::ok)
                 .map(|entry| entry.path().join("bin"))
                 .collect::<Vec<_>>();
-            versions.sort();
-            versions.reverse();
+            versions.sort_by_key(|folder| std::cmp::Reverse(node_version(folder)));
             directories.extend(versions);
         }
     }
@@ -399,6 +398,14 @@ pub fn find_npx(path_dirs: &[PathBuf], home: Option<&Path>) -> Option<PathBuf> {
         .into_iter()
         .map(|directory| directory.join("npx"))
         .find(|candidate| candidate.is_file())
+}
+
+/// `…/v20.10.0/bin` as numbers, since as text 9 comes after 20.
+fn node_version(folder: &Path) -> Vec<u32> {
+    let name = folder.parent().and_then(Path::file_name);
+    let name = name.unwrap_or_default().to_string_lossy();
+    let parts = name.trim_start_matches('v').split('.');
+    parts.map(|part| part.parse().unwrap_or(0)).collect()
 }
 
 /// `npx` is a `#!/usr/bin/env node` script, so its directory must be on PATH.

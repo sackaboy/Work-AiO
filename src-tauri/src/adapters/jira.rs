@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    adapters::{Capability, Page, parse_server_time},
+    adapters::{Capability, Page, items, parse_server_time},
     mcp::client::{ReadTools, ServerCapabilities},
     models::SyncHealth,
     settings::{format_utc, parse_cutoff},
@@ -182,10 +182,8 @@ impl JiraAdapter {
                 "start": start
             }),
         )?;
-        let items = result["issues"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let items = items(&result, "issues", "total")?
+            .iter()
             .filter_map(parse_ticket)
             .collect::<Vec<_>>();
         let total = result["total"].as_u64().map(|total| total as u32);

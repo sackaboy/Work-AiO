@@ -88,6 +88,24 @@ impl Repository {
             .is_some())
     }
 
+    /// Lets a source begin anew, as if it had never been followed.
+    pub fn forget_source(&self, scope: &SourceScope) -> Result<(), String> {
+        let connection = self.lock()?;
+        connection
+            .execute(
+                "DELETE FROM source_checkpoints WHERE account = ?1 AND endpoint = ?2 AND source = ?3",
+                params![scope.account, scope.endpoint, scope.source],
+            )
+            .map_err(db_error)?;
+        connection
+            .execute(
+                "DELETE FROM source_snapshot WHERE scope_key = ?1",
+                [scope_key(scope)],
+            )
+            .map_err(db_error)?;
+        Ok(())
+    }
+
     /// Records events, queues notifications, advances the checkpoint and replaces
     /// the snapshot in one transaction. Returns how many events were new.
     pub fn commit_section(&self, commit: SectionCommit) -> Result<u32, String> {

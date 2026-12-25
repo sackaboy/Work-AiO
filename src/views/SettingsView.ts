@@ -33,6 +33,8 @@ interface ConnectionForm {
   token: string;
   webUrl: string;
   configured: boolean;
+  /** Whom the saved token belongs to. */
+  tokenOf: string;
   message: Message | null;
 }
 
@@ -64,7 +66,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
   let systemMessage: Message | null = null;
 
   function blankConnection(kind: ConnectionKind, label: string): ConnectionForm {
-    return { kind, label, username: "", endpoint: "", token: "", webUrl: "", configured: false, message: null };
+    return { kind, label, username: "", endpoint: "", token: "", webUrl: "", configured: false, tokenOf: "", message: null };
   }
 
   function formFromSaved(settings: SettingsView): NotificationForm {
@@ -100,6 +102,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
           token: "",
           webUrl: urls[kind] ?? "",
           configured: Boolean(view?.configured),
+          tokenOf: view?.username ?? "",
           message: null,
         };
       }
@@ -114,7 +117,8 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
   function validateConnection(connection: ConnectionForm, requireToken: boolean): string | null {
     if (!connection.username.trim()) return "Enter your username.";
     if (!isHttpUrl(connection.endpoint)) return "The endpoint must be an http(s) URL.";
-    if (requireToken && !connection.token.trim()) return "Enter a token to save this connection.";
+    const isSaved = connection.configured && connection.username.trim() === connection.tokenOf;
+    if (requireToken && !connection.token.trim() && !isSaved) return "Enter a token to save this connection.";
     return null;
   }
 
@@ -128,6 +132,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
       );
       connection.token = ""; // the token never comes back into the page
       connection.configured = result.configured;
+      connection.tokenOf = connection.username.trim();
       say(connection, "Connection saved. Token saved on this Mac.", "ok");
       deps.onChanged();
     } catch (error) {
@@ -140,11 +145,10 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
     if (problem) return say(connection, problem, "error");
     say(connection, "Testing…", "ok");
     try {
-      await api.testConnection({
-        kind: connection.kind,
-        endpoint: connection.endpoint.trim(),
-        username: connection.username.trim(),
-      });
+      await api.testConnection(
+        { kind: connection.kind, endpoint: connection.endpoint.trim(), username: connection.username.trim() },
+        connection.token,
+      );
       say(connection, "Connected. The server answered and read-only tools are available.", "ok");
     } catch (error) {
       // Nothing saved is touched: a failed test only reports.
@@ -231,6 +235,7 @@ export function createSettingsView(deps: SettingsDeps): { element: HTMLElement; 
           }
         }
       }
+      if (summary.skipped) return "The lookup is still running. What it finds is added to Activity.";
       const limitation = summary.sources.find((source) => source.message?.includes("Historical assignments unavailable"));
       if (limitation?.message) return `${limitation.message}. Past assignments were not scanned.`;
       const failure = summary.sources.find((source) => source.health === "failed");

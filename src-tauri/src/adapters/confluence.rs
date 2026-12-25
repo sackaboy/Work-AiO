@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    adapters::{Capability, parse_server_time},
+    adapters::{Capability, items, parse_server_time},
     mcp::client::{ReadTools, ServerCapabilities},
     models::SyncHealth,
     settings::format_utc,
@@ -71,7 +71,7 @@ impl ConfluenceAdapter {
         )?;
 
         let mut hits = Vec::new();
-        for entry in result["results"].as_array().into_iter().flatten() {
+        for entry in items(&result, "results", "totalSize")? {
             let content = &entry["content"];
             let (Some(page_id), Some(modified)) = (
                 content["id"].as_str(),

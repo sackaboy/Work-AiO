@@ -851,6 +851,53 @@ fn a_delegated_ticket_is_still_known_after_it_was_quiet_for_long() {
 }
 
 #[test]
+fn a_type_that_is_turned_on_again_begins_from_then() {
+    let (repository, _notifier, engine) = setup();
+    let cutoff = "2026-11-30T02:00:00Z";
+    let types = [
+        EventKind::DelegatedTicketProgress,
+        EventKind::NewComment,
+        EventKind::ConfluenceMention,
+    ];
+    set_settings(&repository, cutoff, &types);
+    let jira = FakeJira::new("carson");
+    let wiki = FakeWiki::default();
+    let mut sources = Sources {
+        jira: Some(jira.clone()),
+        wiki: Some(wiki.clone()),
+        jira_error: None,
+    };
+    jira.state.lock().unwrap().delegated = vec![ticket("D-1", "To Do")];
+    engine.run(&mut sources, at(4, 0, 0)).unwrap();
+
+    set_settings(&repository, cutoff, &[]);
+    engine.run(&mut sources, at(5, 0, 0)).unwrap();
+    // While nobody wanted to know.
+    jira.state.lock().unwrap().delegated = vec![ticket("D-1", "Done")];
+    jira.state.lock().unwrap().comments = vec![CommentEntry {
+        id: "c1".to_owned(),
+        issue_key: "A-1".to_owned(),
+        summary: "x".to_owned(),
+        author: "Alex".to_owned(),
+        created_utc: format_utc(at(5, 30, 0)),
+    }];
+    *wiki.hits.lock().unwrap() = vec![MentionHit {
+        page_id: "42".to_owned(),
+        title: "Planning".to_owned(),
+        web_path: String::new(),
+        modified_utc: format_utc(at(5, 30, 0)),
+    }];
+
+    set_settings(&repository, cutoff, &types);
+    assert_eq!(engine.run(&mut sources, at(6, 0, 0)).unwrap().new_events, 0);
+    jira.state.lock().unwrap().delegated = vec![ticket("D-1", "Reopened")];
+    assert_eq!(
+        engine.run(&mut sources, at(6, 10, 0)).unwrap().new_events,
+        1
+    );
+}
+
+#[test]
 fn wiki_mentions_are_seeded_silently_then_notified_once() {
     let (repository, notifier, engine) = setup();
     set_settings(

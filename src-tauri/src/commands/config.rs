@@ -17,12 +17,12 @@ pub fn save_connection(
     token: String,
 ) -> Result<ConnectionView, String> {
     validate_profile(&profile)?;
-    if token.trim().is_empty() {
+    let mut credentials = SqliteCredentialStore::new(&repository, &profile.username);
+    if !token.trim().is_empty() {
+        credentials.save(profile.kind, &token)?;
+    } else if !credentials.has_secret(profile.kind)? {
         return Err("token is required".to_owned());
     }
-
-    let mut credentials = SqliteCredentialStore::new(&repository, &profile.username);
-    credentials.save(profile.kind, &token)?;
     repository.save_profile(&profile)?;
     scheduler.trigger();
     Ok(profile.view(true))
@@ -32,12 +32,16 @@ pub fn save_connection(
 pub async fn test_connection(
     repository: State<'_, Arc<Repository>>,
     profile: ConnectionProfile,
+    token: String,
 ) -> Result<ConnectionView, String> {
     validate_profile(&profile)?;
-    let credentials = SqliteCredentialStore::new(&repository, &profile.username);
-    let token = credentials
-        .load(profile.kind)?
-        .ok_or_else(|| "no saved credential for this connection".to_owned())?;
+    let token = if token.trim().is_empty() {
+        SqliteCredentialStore::new(&repository, &profile.username)
+            .load(profile.kind)?
+            .ok_or_else(|| "no saved credential for this connection".to_owned())?
+    } else {
+        token
+    };
     // Starting `mcp-remote` and waiting for the server can take minutes.
     tauri::async_runtime::spawn_blocking(move || {
         McpClient::probe(&profile, &token)?;

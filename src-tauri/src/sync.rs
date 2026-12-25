@@ -155,6 +155,10 @@ impl SyncEngine {
         }
     }
 
+    pub fn is_running(&self) -> bool {
+        self.running.try_lock().is_err()
+    }
+
     /// One full cycle: fetch each enabled source, record events atomically with
     /// their checkpoint and queued notifications, then deliver the outbox.
     pub fn run(
@@ -235,13 +239,20 @@ impl SyncEngine {
                 self.apply(run, "jira_assignments_observed", scope, result)?;
             }
         }
-        if run.enabled(EventKind::DelegatedTicketProgress) {
-            let scope = scope("jira_delegated");
+        let delegated = scope("jira_delegated");
+        if !run.enabled(EventKind::DelegatedTicketProgress) {
+            // It is followed from when it is turned on again, not from when it was turned off.
+            self.repository.forget_source(&delegated)?;
+        } else {
+            let scope = delegated;
             let result = self.delegated_progress(run, jira, &scope);
             self.apply(run, "jira_delegated", scope, result)?;
         }
-        if run.enabled(EventKind::NewComment) {
-            let scope = scope("jira_comments");
+        let comments = scope("jira_comments");
+        if !run.enabled(EventKind::NewComment) {
+            self.repository.forget_source(&comments)?;
+        } else {
+            let scope = comments;
             let result = self.comments(run, jira, &scope, &mut user);
             self.apply(run, "jira_comments", scope, result)?;
         }
@@ -253,10 +264,10 @@ impl SyncEngine {
         run: &mut Run,
         wiki: &mut dyn ConfluenceSource,
     ) -> Result<(), String> {
-        if !run.enabled(EventKind::ConfluenceMention) {
-            return Ok(());
-        }
         let scope = SourceScope::new(wiki.username(), wiki.endpoint(), "wiki_mentions");
+        if !run.enabled(EventKind::ConfluenceMention) {
+            return self.repository.forget_source(&scope);
+        }
         let result = self.mentions(run, wiki, &scope);
         self.apply(run, "wiki_mentions", scope, result)
     }

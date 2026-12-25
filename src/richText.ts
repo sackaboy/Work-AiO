@@ -12,7 +12,11 @@ const DROPPED = new Set([
   "svg", "math", "form", "input", "button", "textarea", "select", "title", "head",
 ]);
 
-const LOOKS_LIKE_HTML = /<\/?[a-z][a-z0-9]*(\s[^>]*)?\/?>|&(nbsp|amp|lt|gt|quot|#\d+);/i;
+/** An element that is closed, or a line break. `List<String>` in plain text is neither. */
+const LOOKS_LIKE_HTML = new RegExp(`<(${[...KEPT, ...DROPPED, "a", "span", "font"].join("|")})(\\s[^>]*)?>[\\s\\S]*</\\1\\s*>|<[bh]r\\s*/?>`, "i");
+const ENTITY = /&(nbsp|amp|lt|gt|quot|#\d+);/gi;
+
+const decoded = (entity: string): string => new DOMParser().parseFromString(entity, "text/html").body.textContent ?? entity;
 
 function safeHref(value: string | null): string | null {
   if (!value) return null;
@@ -74,7 +78,7 @@ function convert(node: Node, openLink: (url: string) => void): Node | null {
  * formatting without ever injecting markup or script.
  */
 export function renderRichText(source: string, openLink: (url: string) => void): HTMLElement {
-  if (!LOOKS_LIKE_HTML.test(source)) return h("div", { class: "rich pre", text: source });
+  if (!LOOKS_LIKE_HTML.test(source)) return h("div", { class: "rich pre", text: source.replace(ENTITY, decoded) });
   const parsed = new DOMParser().parseFromString(source, "text/html");
   const root = h("div", { class: "rich" });
   for (const node of Array.from(parsed.body.childNodes)) {
