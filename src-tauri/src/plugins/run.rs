@@ -70,12 +70,13 @@ pub struct Done {
     pub error: String,
 }
 
-/// Programs of plugins that run in the background: their process, and the plugin.
+/// Programs of plugins that run in the background: their process, the plugin, and whether they
+/// were stopped. Their exit code does not tell: a shell can still have one of its own.
 #[derive(Default)]
-pub struct Runs(Mutex<HashMap<u32, String>>);
+pub struct Runs(Mutex<HashMap<u32, (String, bool)>>);
 
 impl Runs {
-    fn lock(&self) -> MutexGuard<'_, HashMap<u32, String>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<u32, (String, bool)>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -116,9 +117,9 @@ impl Runs {
             .spawn()
             .map_err(|error| format!("{program} could not be started: {error}"))?;
         let id = child.id();
-        self.lock().insert(id, plugin.to_owned());
+        self.lock().insert(id, (plugin.to_owned(), false));
         if !is_on() {
-            stop(id);
+            self.stop(Some(plugin));
         }
         if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
             // Aside, because the program may print before it has read everything.
@@ -149,7 +150,7 @@ impl Runs {
         };
         // What it left running would go on when the plugin is turned off.
         stop(id);
-        self.lock().remove(&id);
+        let stopped = self.lock().remove(&id).is_some_and(|(_, stopped)| stopped);
         let status = status.map_err(|error| error.to_string())?;
         if late {
             return Err(format!("{program} did not finish in time"));
@@ -159,7 +160,7 @@ impl Runs {
             String::from_utf8_lossy(&bytes).into_owned()
         };
         Ok(Done {
-            code: status.and_then(|status| status.code()),
+            code: status.filter(|_| !stopped).and_then(|status| status.code()),
             output: text(output),
             error: text(error),
         })
@@ -167,8 +168,9 @@ impl Runs {
 
     /// Stops what runs for one plugin, or for all of them.
     pub fn stop(&self, plugin: Option<&str>) {
-        for (id, owner) in self.lock().iter() {
+        for (id, (owner, stopped)) in self.lock().iter_mut() {
             if plugin.is_none_or(|plugin| plugin == owner) {
+                *stopped = true;
                 stop(*id);
             }
         }
