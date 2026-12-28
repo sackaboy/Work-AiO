@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use work_noti::{
     curl::{
         self, CurlRequest, Prepared,
+        history::SentInput,
         samples::Sample,
         send::{Outgoing, Requests},
         store::{FolderInput, ImportFolder, SavedRequest},
@@ -1170,6 +1171,65 @@ fn keeps_samples_with_one_for_each_name() {
 
     repository.save_curl_samples(&mine[1..]).unwrap();
     assert_eq!(repository.curl_samples().unwrap(), mine[1..]);
+}
+
+#[test]
+fn keeps_the_last_requests_that_were_sent() {
+    let repository = Repository::in_memory().unwrap();
+    let send = |second: usize, status| {
+        let input = SentInput {
+            name: "Orders".to_owned(),
+            sent_at: format!("2026-12-28T09:{:02}:{:02}.000Z", second / 60, second % 60),
+            request: CurlRequest {
+                method: "POST".to_owned(),
+                url: "http://localhost/{id}".to_owned(),
+                body: second.to_string(),
+                ..Default::default()
+            },
+        };
+        let url = format!("http://localhost/{second}");
+        let id = repository.add_curl_history(&input, &url).unwrap();
+        if let Some(status) = status {
+            repository.set_curl_history_status(id, status).unwrap();
+        }
+    };
+    let urls = || -> Vec<String> {
+        let sent = repository.list_curl_history().unwrap();
+        sent.into_iter().map(|item| item.url).collect()
+    };
+    send(2, Some(200));
+    // It was sent before the other one, but its answer took longer.
+    send(1, None);
+    assert_eq!(urls(), ["http://localhost/2", "http://localhost/1"]);
+
+    let sent = repository.list_curl_history().unwrap();
+    assert_eq!(
+        (sent[0].method.as_str(), sent[0].status, sent[1].status),
+        ("POST", Some(200), None)
+    );
+    let request = repository.read_curl_history(sent[1].id).unwrap();
+    assert_eq!(
+        (request.url.as_str(), request.body.as_str()),
+        ("http://localhost/{id}", "1")
+    );
+
+    repository.delete_curl_history(Some(sent[1].id)).unwrap();
+    assert_eq!(urls(), ["http://localhost/2"]);
+    assert!(repository.read_curl_history(sent[1].id).is_err());
+
+    (3..=503).for_each(|second| send(second, Some(200)));
+    let left = urls();
+    assert_eq!(
+        (left.len(), left[499].as_str()),
+        (500, "http://localhost/4")
+    );
+
+    let newest = repository.list_curl_history().unwrap()[0].id;
+    repository.delete_curl_history(None).unwrap();
+    assert!(urls().is_empty());
+    // A tab can still be open for one that is gone.
+    send(1, None);
+    assert!(repository.list_curl_history().unwrap()[0].id > newest);
 }
 
 #[test]

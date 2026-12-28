@@ -2,6 +2,7 @@
 
 pub mod config;
 mod example;
+pub mod history;
 pub mod samples;
 pub mod send;
 pub mod store;

@@ -141,6 +141,14 @@ fn migrate(connection: &Connection) -> Result<(), String> {
             .pragma_update(None, "user_version", 15)
             .map_err(db_error)?;
     }
+    if version < 16 {
+        connection
+            .execute_batch(include_str!("../migrations/016_curl_history.sql"))
+            .map_err(db_error)?;
+        connection
+            .pragma_update(None, "user_version", 16)
+            .map_err(db_error)?;
+    }
     Ok(())
 }
 

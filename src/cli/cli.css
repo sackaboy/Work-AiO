@@ -1864,6 +1864,35 @@ input {
   color: var(--danger);
 }
 
+.curl-views {
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.curl-search {
+  margin: 8px;
+}
+
+.curl-sent {
+  flex: 1;
+  min-width: 0;
+}
+
+.curl-sent-url {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.curl-sent-more {
+  display: flex;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* ---------- changes ---------- */
 
 .right-toggles {

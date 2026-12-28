@@ -10,9 +10,11 @@ import type {
   CurlRequest,
   CurlSample,
   ImportFolder,
+  Outgoing,
   PreparedRequest,
   SavedCurl,
   SavedRequest,
+  SentInput,
 } from "../cli/curl/api";
 import { formatJson } from "../cli/curl/json";
 import { emptyRequest, finalUrl, moveTo, withPaths } from "../cli/curl/pane";
@@ -58,6 +60,8 @@ const environments = [
 /** The window with a file open, and a backend that keeps requests. */
 async function openApp(prepared: PreparedRequest) {
   const kept: SavedCurl = { folders: [], requests: [] };
+  /** The history, which the backend writes when it sends something. */
+  let sent: Array<SentInput & { id: number; url: string; status: number | null }> = [];
   let last = 0;
   const api = {
     listSpaces: vi.fn(async () => [space]),
@@ -76,7 +80,10 @@ async function openApp(prepared: PreparedRequest) {
     findRequestCode: vi.fn(async (_source: CodeSource, _text: string | null): Promise<number | null> => 3),
     saveCurlExport: vi.fn(async (name: string, _text: string): Promise<string | null> => name),
     importCurl: vi.fn(async (_folders: ImportFolder[]) => {}),
-    sendRequest: vi.fn(async () => answer()),
+    sendRequest: vi.fn(async (_id: string, { url }: Outgoing, input: SentInput) => {
+      sent = [{ ...structuredClone(input), url, status: 200, id: (last += 1) }, ...sent];
+      return answer();
+    }),
     stopRequest: vi.fn(async () => {}),
     listCurlSamples: vi.fn(async (): Promise<CurlSample[]> => [{ name: "userId", value: "42" }]),
     saveCurlSamples: vi.fn(async (_samples: CurlSample[]) => {}),
@@ -95,6 +102,11 @@ async function openApp(prepared: PreparedRequest) {
       return id;
     }),
     deleteCurlFolder: vi.fn(async () => {}),
+    listCurlHistory: vi.fn(async () => sent.map(({ request, ...item }) => ({ ...item, method: request.method }))),
+    readCurlHistory: vi.fn(async (id: number) => structuredClone(sent.find((item) => item.id === id)!.request)),
+    deleteCurlHistory: vi.fn(async (id: number | null) => {
+      sent = id === null ? [] : sent.filter((item) => item.id !== id);
+    }),
   };
   localStorage.setItem("carson-cli.changes", "files");
   await createCliApp(root, api as unknown as CliApi).ready;
@@ -617,6 +629,163 @@ describe("Export", () => {
   });
 });
 
+describe("Search", () => {
+  const rows = (): string[] =>
+    Array.from(byId(root, "curl-panel").querySelectorAll('[role="treeitem"] .file-name'), (name) => name.textContent!);
+
+  it("finds saved requests by name, address and folder", async () => {
+    const { kept, run } = await openApp({ name: "a", request: request(), notes: [] });
+    kept.folders.push(
+      { id: 50, name: "Cửa hàng", parent_id: null },
+      { id: 51, name: "Orders", parent_id: 50 },
+      { id: 52, name: "Empty", parent_id: null },
+    );
+    kept.requests.push(
+      { id: 1, folder_id: 51, name: "Cancel", request: request({ url: "http://a.test/v1/stop" }) },
+      { id: 2, folder_id: 50, name: "List", request: request({ url: "http://a.test/v1/all" }) },
+      { id: 3, folder_id: null, name: "Top", request: request({ url: "http://b.test/health" }) },
+    );
+    await run();
+    const every = ["Cửa hàng", "Orders", "Cancel", "List", "Empty", "Top"];
+    expect(rows()).toEqual(every);
+    const find = (text: string): string[] => {
+      type(byId(root, "curl-search"), text);
+      return rows();
+    };
+    expect(find("cancel")).toEqual(["Cửa hàng", "Orders", "Cancel"]);
+    expect(find(" V1/ALL ")).toEqual(["Cửa hàng", "List"]);
+    expect(find("order")).toEqual(["Cửa hàng", "Orders", "Cancel"]);
+    // All that is in the folder, without the accents too.
+    expect(find("cua hang")).toEqual(["Cửa hàng", "Orders", "Cancel", "List"]);
+    expect(find("nothing")).toEqual([]);
+    expect(byId(root, "curl-note").textContent).toBe("No request matches “nothing”.");
+    expect(find("")).toEqual(every);
+  });
+
+  it("looks into closed folders, which stay closed afterwards", async () => {
+    const { kept, run } = await openApp({ name: "a", request: request(), notes: [] });
+    kept.folders.push({ id: 50, name: "Shop", parent_id: null });
+    kept.requests.push({ id: 1, folder_id: 50, name: "Cancel", request: request() });
+    await run();
+    click(byId(root, "curl-folder-row"));
+    expect(rows()).toEqual(["Shop"]);
+    type(byId(root, "curl-search"), "cancel");
+    expect(rows()).toEqual(["Shop", "Cancel"]);
+    click(byId(root, "curl-folder-row"));
+    expect(rows()).toEqual(["Shop"]);
+    click(byId(root, "curl-folder-row"));
+    expect(rows()).toEqual(["Shop", "Cancel"]);
+    type(byId(root, "curl-search"), "");
+    expect(rows()).toEqual(["Shop"]);
+  });
+});
+
+describe("History", () => {
+  const urls = (): string[] =>
+    all(root, "curl-history-row").map((row) => row.querySelector(".curl-sent-url")!.textContent!);
+  const send = async (url: string): Promise<void> => {
+    type(byId(root, "curl-url"), url);
+    click(byId(root, "curl-send"));
+    await flush();
+  };
+  const choose = async (row: HTMLElement, item: string): Promise<void> => {
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    click(byId(root, item));
+    await flush();
+  };
+
+  it("lists what was sent, finds it by its address and removes it", async () => {
+    const { api, run } = await openApp({ name: "a", request: request({ method: "POST" }), notes: [] });
+    await run();
+    click(byId(root, "curl-view-history"));
+    await flush();
+    expect(byId(root, "curl-note").textContent).toContain("Nothing was sent yet");
+
+    await send("http://a.test/orders");
+    api.listCurlHistory.mockImplementationOnce(async () => [
+      { id: 90, name: "a", method: "POST", url: "http://a.test/users", status: null, sent_at: "2026-12-28T09:30:00.000Z" },
+      { id: 91, name: "a", method: "POST", url: "http://a.test/orders", status: 200, sent_at: "2026-12-28T09:29:00.000Z" },
+    ]);
+    // Without an answer the list is read again too.
+    api.sendRequest.mockRejectedValueOnce("Could not connect");
+    await send("http://a.test/users");
+    // It cannot be sent, so it was not.
+    await send("http://a.test/{id}");
+    expect(urls()).toEqual(["http://a.test/users", "http://a.test/orders"]);
+    const texts = all(root, "curl-history-row").map((row) => row.textContent);
+    expect(texts).toEqual([expect.stringMatching(/^POST.*No answer$/), expect.stringMatching(/^POST.*200$/)]);
+
+    type(byId(root, "curl-search"), "ORDERS");
+    expect(urls()).toEqual(["http://a.test/orders"]);
+    type(byId(root, "curl-search"), "");
+    await choose(all(root, "curl-history-row")[0], "curl-history-delete");
+    expect(urls()).toEqual(["http://a.test/orders"]);
+    await choose(byId(root, "curl-history-row"), "curl-history-clear");
+    expect(urls()).toHaveLength(1);
+    await submit();
+    expect(api.deleteCurlHistory).toHaveBeenLastCalledWith(null);
+    expect(urls()).toEqual([]);
+  });
+
+  it("opens a request again as it was sent", async () => {
+    const { api, run, titles } = await openApp({
+      name: "pay",
+      request: request({ url: "http://dev.test/pay/{id}", variables: { id: "7" }, environments, environment: "dev" }),
+      notes: [],
+    });
+    await run();
+    click(byId(root, "curl-view-history"));
+    click(byId(root, "curl-send"));
+    // What is changed while it waits was not sent.
+    type(byId(root, "curl-url"), "http://dev.test/pay/other");
+    await flush();
+    expect(urls()).toEqual(["http://dev.test/pay/7"]);
+    // Another environment was chosen since.
+    localStorage.setItem("carson-cli.curl-environment", "live");
+    const last = <T extends HTMLElement>(id: string): T => all<T>(root, id).at(-1)!;
+
+    click(byId(root, "curl-history-row"));
+    await flush();
+    expect(titles()).toEqual(["A.java", "pay ●", "pay"]);
+    expect(last<HTMLInputElement>("curl-url").value).toBe("http://dev.test/pay/{id}");
+    expect(last<HTMLSelectElement>("curl-environment").value).toBe("dev");
+    expect(last("curl-final").textContent).toBe("http://dev.test/pay/7");
+    expect(api.sendRequest).toHaveBeenCalledOnce();
+
+    // It has one tab, which keeps what the user changes there.
+    type(last("curl-url"), "http://dev.test/mine");
+    click(byId(root, "curl-history-row"));
+    await flush();
+    expect(titles()).toEqual(["A.java", "pay ●", "pay ●"]);
+    expect(last<HTMLInputElement>("curl-url").value).toBe("http://dev.test/mine");
+  });
+
+  it("goes back to all saved requests when a folder is added", async () => {
+    const { kept, run } = await openApp({ name: "a", request: request(), notes: [] });
+    kept.requests.push({ id: 1, folder_id: null, name: "One", request: request() });
+    await run();
+    click(byId(root, "curl-view-history"));
+    type(byId(root, "curl-search"), "something else");
+    click(byId(root, "curl-add"));
+    click(byId(root, "curl-new-folder"));
+    type(byId(root, "field-name"), "Orders");
+    await submit();
+    expect(byId(root, "curl-view-saved").getAttribute("aria-selected")).toBe("true");
+    expect(byId(root, "curl-folder-row").textContent).toContain("Orders");
+    expect(all(root, "curl-request-row")).toHaveLength(1);
+  });
+
+  it("does not hide an answer that it cannot keep", async () => {
+    const { api, run } = await openApp({ name: "a", request: request(), notes: [] });
+    await run();
+    api.sendRequest.mockResolvedValue(answer({ history_problem: "disk full" }));
+    click(byId(root, "curl-send"));
+    await flush();
+    expect(byId(root, "curl-status").textContent).toContain("200 OK");
+    expect(byId(root, "notice").textContent).toBe("This request is not in the history: disk full");
+  });
+});
+
 describe("CarsonCurl", () => {
   it("sends only what is ticked, once everything is filled in", async () => {
     const { api, run } = await openApp({
@@ -654,7 +823,7 @@ describe("CarsonCurl", () => {
       url: "http://localhost:8080/a/7?dry=true&page=1",
       headers: [["x-lang", "vi"]],
       body: "{}",
-    });
+    }, expect.objectContaining({ name: "a" }));
     expect(byId(root, "curl-status").textContent).toBe("200 OK · 12 ms · 27 B");
     expect(text("curl-answer")).toBe('{\n  "id": 12345678901234567890\n}');
     click(byId(root, "curl-answer-headers"));

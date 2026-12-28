@@ -362,7 +362,13 @@ this Mac as you write them.
 *Save* (`Cmd+S`) keeps a request in the **Curl** list on the right, which is the same in all projects. Right-click a
 folder or a request there to add a folder in it, or to rename, move or delete it; what is in a deleted folder moves up.
 Requests are stored on this Mac as you write them, tokens in headers included, also those that the settings of the
-project give to its other environments.
+project give to its other environments. The search field above the list finds requests by their name, their address and
+the names of their folders.
+
+*History* next to *Saved* lists what you sent, the last one first, with the status of the answer. Click one to open it
+again as it was sent, in a tab where you can change, send or save it; the search field finds it by its address.
+Right-click one to delete it or to clear the history. The last 500 are stored on this Mac with their headers and bodies,
+tokens included, but without the answers.
 
 A request that was made with `▶` remembers its method in the code, also after it is saved: `ƒ OrderController.cancel()`
 in its tab goes there, and so does *Go to code* in the menu of the list, where such requests have an `ƒ`. The tab of the

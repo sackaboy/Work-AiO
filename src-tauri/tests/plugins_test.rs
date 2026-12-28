@@ -93,7 +93,10 @@ fn curl_does_nothing_while_it_is_off_but_keeps_its_requests() {
             curl::save_curl_export,
             curl::delete_curl_request,
             curl::save_curl_folder,
-            curl::delete_curl_folder
+            curl::delete_curl_folder,
+            curl::list_curl_history,
+            curl::read_curl_history,
+            curl::delete_curl_history
         ])
         .build(mock_context(noop_assets()))
         .unwrap();
@@ -136,7 +139,7 @@ fn curl_does_nothing_while_it_is_off_but_keeps_its_requests() {
         ),
         (
             "send_request",
-            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" } }),
+            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" }, "sent": { "name": "a", "sent_at": "", "request": request["request"] } }),
         ),
         ("list_curl_samples", json!({})),
         ("save_curl_samples", json!({ "samples": [] })),
@@ -150,6 +153,9 @@ fn curl_does_nothing_while_it_is_off_but_keeps_its_requests() {
             json!({ "input": { "id": null, "parent_id": null, "name": "a" } }),
         ),
         ("delete_curl_folder", json!({ "id": 1 })),
+        ("list_curl_history", json!({})),
+        ("read_curl_history", json!({ "id": 1 })),
+        ("delete_curl_history", json!({ "id": 1 })),
     ];
     for (command, arguments) in calls {
         let error = call(&cli, command, arguments).unwrap_err();

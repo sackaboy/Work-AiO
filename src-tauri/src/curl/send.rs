@@ -27,6 +27,13 @@ pub struct Outgoing {
     pub body: String,
 }
 
+impl Outgoing {
+    /// Says why it cannot be sent, if so.
+    pub fn check(&self) -> Result<(), String> {
+        settings(self).map(|_| ())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Answer {
     pub status: u16,

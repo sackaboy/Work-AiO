@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
+use serde::Serialize;
 use tauri::{Runtime, State, WebviewWindow};
 
 use super::cli::{Repo, require_cli, save_text};
 use crate::curl::{
-    self, CodePlace, Prepared, RunPoint, Source,
+    self, CodePlace, CurlRequest, Prepared, RunPoint, Source,
+    history::{Sent, SentInput},
     samples::Sample,
     send::{Answer, Outgoing, Requests},
     store::{FolderInput, ImportFolder, Saved, SavedRequest},
@@ -86,6 +88,14 @@ pub fn find_request_code<R: Runtime>(
     Ok(curl::find_place(&directory, &place, &text))
 }
 
+#[derive(Serialize)]
+pub struct Answered {
+    #[serde(flatten)]
+    answer: Answer,
+    /// Why the request is not in the history as it should be.
+    history_problem: Option<String>,
+}
+
 /// The answer can take as long as it wants, so it is waited for where that is allowed:
 /// other commands of the app share the threads that this one starts on.
 #[tauri::command]
@@ -95,12 +105,21 @@ pub async fn send_request<R: Runtime>(
     running: Running<'_>,
     id: String,
     request: Outgoing,
-) -> Result<Answer, String> {
+    sent: SentInput,
+) -> Result<Answered, String> {
     require_curl(&window, &repository)?;
+    request.check()?;
+    // Before the answer, which may never come. A problem here is no reason not to send it.
+    let kept = repository.add_curl_history(&sent, &request.url);
     let running = running.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || running.send(&id, &request))
+    let answer = tauri::async_runtime::spawn_blocking(move || running.send(&id, &request))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+    let kept = kept.and_then(|sent| repository.set_curl_history_status(sent, answer.status));
+    Ok(Answered {
+        answer,
+        history_problem: kept.err(),
+    })
 }
 
 /// Also while Curl is off: what still runs then can be stopped.
@@ -203,4 +222,34 @@ pub fn delete_curl_folder<R: Runtime>(
 ) -> Result<(), String> {
     require_curl(&window, &repository)?;
     repository.delete_curl_folder(id)
+}
+
+#[tauri::command]
+pub fn list_curl_history<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+) -> Result<Vec<Sent>, String> {
+    require_curl(&window, &repository)?;
+    repository.list_curl_history()
+}
+
+#[tauri::command]
+pub fn read_curl_history<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    id: i64,
+) -> Result<CurlRequest, String> {
+    require_curl(&window, &repository)?;
+    repository.read_curl_history(id)
+}
+
+/// Without an id, all of them are removed.
+#[tauri::command]
+pub fn delete_curl_history<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    id: Option<i64>,
+) -> Result<(), String> {
+    require_curl(&window, &repository)?;
+    repository.delete_curl_history(id)
 }

@@ -133,6 +133,9 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::delete_curl_request,
             curl::save_curl_folder,
             curl::delete_curl_folder,
+            curl::list_curl_history,
+            curl::read_curl_history,
+            curl::delete_curl_history,
             plugins::list_plugins,
             plugins::set_plugin_enabled,
             plugins::prepare_plugin,
@@ -309,7 +312,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ),
         (
             "send_request",
-            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" } }),
+            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" }, "sent": { "name": "a", "sent_at": "", "request": { "method": "GET", "url": "", "variables": {}, "params": [], "headers": [], "body": "", "environments": [], "environment": null } } }),
         ),
         ("stop_request", json!({ "id": "a" })),
         ("list_curl_samples", json!({})),
@@ -331,6 +334,9 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "input": { "id": null, "parent_id": null, "name": "a" } }),
         ),
         ("delete_curl_folder", json!({ "id": 1 })),
+        ("list_curl_history", json!({})),
+        ("read_curl_history", json!({ "id": 1 })),
+        ("delete_curl_history", json!({ "id": null })),
         ("list_plugins", json!({})),
         (
             "set_plugin_enabled",
@@ -394,6 +400,42 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         kept.deserialize::<Value>().unwrap(),
         json!({ "folders": [], "requests": [saved] })
     );
+    let request = &saved["request"];
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/1", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = server.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+    });
+    let send = |url: &str, header: &str| {
+        let outgoing =
+            json!({ "method": "GET", "url": url, "headers": [[header, "1"]], "body": "" });
+        let sent =
+            json!({ "name": "a", "sent_at": "2026-12-28T09:30:00.000Z", "request": request });
+        let send = json!({ "id": "a", "request": outgoing, "sent": sent });
+        call(&cli, "send_request", InvokeBody::Json(send))
+    };
+    let answer = send(&url, "a").unwrap().deserialize::<Value>().unwrap();
+    assert_eq!(
+        (&answer["status"], &answer["history_problem"]),
+        (&json!(404), &Value::Null)
+    );
+    // This one is not sent at all, and nobody answers the last one.
+    assert!(send(&url, "a b").is_err());
+    assert!(send("http://127.0.0.1:1/", "a").is_err());
+    let kept = call(&cli, "list_curl_history", InvokeBody::Json(json!({}))).unwrap();
+    assert_eq!(
+        kept.deserialize::<Value>().unwrap(),
+        json!([
+            { "id": 2, "name": "a", "method": "GET", "url": "http://127.0.0.1:1/", "status": null, "sent_at": "2026-12-28T09:30:00.000Z" },
+            { "id": 1, "name": "a", "method": "GET", "url": url, "status": 404, "sent_at": "2026-12-28T09:30:00.000Z" }
+        ])
+    );
+    let read = InvokeBody::Json(json!({ "id": 1 }));
+    let kept = call(&cli, "read_curl_history", read).unwrap();
+    assert_eq!(&kept.deserialize::<Value>().unwrap(), request);
     let samples = json!([{ "name": "userId", "value": "42" }]);
     let save = InvokeBody::Json(json!({ "samples": samples }));
     call(&cli, "save_curl_samples", save).unwrap();
