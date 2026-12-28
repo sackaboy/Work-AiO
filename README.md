@@ -267,7 +267,7 @@ sidebar of the Jira and wiki window.
   by itself. `＋` opens a terminal, or Claude
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
-  closes. Drag a tab to move it; `Esc` puts it back.
+  closes. Click a tab with the wheel of the mouse to close it, too. Drag a tab to move it; `Esc` puts it back.
   Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
   files without asking. *Claude Code (asks first)* starts it with its permission prompts;
   choose that for a project you do not trust.
@@ -342,14 +342,31 @@ Finding things in the chosen project works like in IntelliJ:
 | `Cmd+Click` / `Cmd+B` | Go to the declaration; on the declaration itself, show implementations and usages |
 | `Cmd+Option+Click` / `Cmd+Option+B` | Go to the implementations |
 | `Option+F7` | Show the usages |
+| `Cmd+F8`, or click left of the line numbers | Set or remove a breakpoint, in files that the debugger of a plugin can stop in |
+| `F3` | Set or remove a bookmark in this line; `Cmd+F3` lists those of the project |
+| `Ctrl+Option+Q`, or *Docs* | Show the doc comments of Java as they are meant to be read, or as they are written |
+| Right-click left of the code | All of these, *Annotate with Git Blame*, *Collapse all* and *Expand all* |
 | Right-click selected code | *Send to* an agent that is open in the project: shows its tab and types in the file and lines, such as `src/App.ts:3-7`. Also *Cut*, *Copy* and *Paste* |
 
 Right-click a tab to close all code tabs, or all but that one. Terminals and agents stay open.
 
+`Cmd+[` goes back to where you were before, also in another file or project, and `Cmd+]` forward again.
+In the editor they no longer change the indentation; `Tab` and `Shift+Tab` do that.
+
+**Authors** – behind each function and class is who wrote most of its lines, as git tells, with `+1` for each other
+author and `*` when something is not committed yet. Turn it off in `⚙` → *Editor*. *Annotate with Git Blame* shows date and
+author of every line; point at one to see its commit.
+
+**Doc comments** – HTML in `/** … */` and Markdown after `///` are shown as text with lists, links and tables. For the
+code of libraries that is on from the start. Double-click one to see how it is written, and to edit it.
+
+Breakpoints and bookmarks move along with the code while you edit it here. When another program changes a file that is not open,
+they stay at their lines. The boxes with `−` and `+` collapse and expand functions, classes and, in Go, structs and interfaces.
+
 There is no index and nothing to install: git searches the files, and imports, packages
 and declared types tell which declaration is meant. When that is not certain, you choose
 from a list. Classes of libraries and the JDK are not part of the project, so only their
-usages are shown.
+usages are shown, unless a plugin such as the one for Java opens their code.
 
 A pasted image is saved to a temporary file and its path is typed in, which is how
 Claude Code and Codex take images.
@@ -521,9 +538,13 @@ it can start the commands of its plugin, and it can make this Mac connect to a s
 *Update…* shows a new version in the same way. The app remembers the commit of each version, and refuses one that
 its author changed later. *Remove…* also deletes what the panels of the plugin saved.
 
-Commands are in the menus of projects, files, tabs and selected code, and run in a tab. Debuggers run there too;
-there are no breakpoints in the editor. *Check file* in the menu of a tab marks the problems that a plugin finds.
+Commands are in the menus of projects, files, tabs and selected code, and run in a tab. Debuggers run there too,
+and stop at the breakpoints of the editor. *Check file* in the menu of a tab marks the problems that a plugin finds.
 To check files whenever they are saved, turn that on in `⚙` → *Checks* for each project: a check can run code of the project.
+
+A plugin can also have a *service*, as the one for Java has: a program that marks problems and suggests how to go on while you
+type, without saving. It starts when you open one of its files, there is one for all projects together, and it ends when it was not used for
+2 minutes.
 
 [docs/plugins.md](docs/plugins.md) tells how to write a plugin.
 

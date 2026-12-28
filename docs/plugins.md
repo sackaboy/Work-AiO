@@ -59,6 +59,7 @@ in the plugin when you need those. These are filled in:
 | `${file}` | The file that the menu was opened for |
 | `${line}` | The first selected line, only from the menu of selected code |
 | `${input}` | What a panel sends along with `open`. Empty in menus. It cannot be the program itself |
+| `${breakpoints}` | The file with the breakpoints of the project, see [breakpoints](#breakpoints). Not in checks |
 | `${plugin}` | The folder of the plugin, such as in `${plugin}/scripts/test.sh` |
 
 `kind` is `run`, `debug` or `task`, and only changes the icon. All of them run in a terminal tab with the profile
@@ -93,6 +94,57 @@ project does not surely have it, the command runs in the background and reads on
 `key` is the code that an earlier answer opened. It prints `{ "title", "key", "line", "text" }`, which is opened in a
 tab that cannot be edited, or nothing when it does not know the name. With another exit code than 0 the user sees what
 it wrote to its error output. The command cannot use `${file}` or `${line}`.
+
+### service
+
+```json
+"service": {
+  "title": "Go code",
+  "run": ["${plugin}/bin/serve"],
+  "files": ["*.go"],
+  "gives": ["problems", "completions", "source"]
+}
+```
+
+A program that keeps running, for answers that have to come at once. There is one for all projects, so only `${plugin}` can be
+used in `run`, and it starts in the folder of the plugin. It is started by the first question about one of its `files`, and stopped when there was none for
+2 minutes, when it does not answer within 2 minutes, when the plugin is turned off, or when the app quits. It has to end when its input ends.
+
+Files are not only opened in projects that the user trusts. So a service must not run code of a project, such as its
+build, before the user allowed that, for example in a panel of the plugin.
+
+It reads one question in each line, as JSON, and writes one answer in each line. The order does not matter. Other lines that
+it prints are left out, and what it prints as an error is shown when it ends by itself.
+
+```json
+{"id": 7, "do": "problems", "project": "/Users/me/shop", "path": "/Users/me/shop/src/a.go", "text": "package …"}
+{"id": 7, "result": {"problems": []}}
+{"id": 8, "error": "This needs Go 1.21"}
+```
+
+`text` is the file as it is on screen, which need not be saved. Each question can also be answered with the result `null`, when there is
+nothing to say or a newer question about the same file has come.
+
+| `do` | Is asked | Also gets | Result |
+| --- | --- | --- | --- |
+| `problems` | 0.3 seconds after the last key, and when a file is opened | | `{ "problems": [{ "line", "column", "severity", "message" }] }`. `severity` is `error`, `warning` or `info`. With `"again": 2000` it is asked again after so many milliseconds, for what is not known yet |
+| `completions` | While a name is typed, and after `.` and `::` | `offset`, the place of the cursor in `text` | `{ "from", "items", "more" }`, see below |
+| `source` | When the user goes to a declaration | What [sources](#sources) get | What these print, as an object |
+
+`from` is where the word starts that is completed. An item has a `label` and a `kind`: `class`, `interface`, `annotation`, `enum`, `method`, `property`,
+`variable`, `namespace`, `keyword` or `snippet`. These are optional: `detail`, `boost` from -99 to 99, `template`, which is put in instead of the label and has
+places to fill in such as `${name}`, and `edits`, a list of `{ "from", "insert" }` for what is put in before the cursor, such as an import. With
+`"more": true` it is asked again after each letter. Places count as in JavaScript, and a line end is one letter.
+
+### breakpoints
+
+```json
+"breakpoints": ["*.go"]
+```
+
+Lets the user set breakpoints in these files. The app writes them to the file that `${breakpoints}` stands for in commands: in each
+line the number of the line, a tab, and the whole path. It is not there without breakpoints, and can have files of
+other languages. It is replaced with each change, so a debugger that already runs can look at it again.
 
 ### themes
 
