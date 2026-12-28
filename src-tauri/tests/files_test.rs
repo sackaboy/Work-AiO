@@ -5,7 +5,8 @@ use std::{
 };
 
 use work_noti::files::{
-    copy_entry, list_directory, locate_entry, read_file, rename_entry, trash_entry, write_file,
+    copy_entry, find_files, list_directory, locate_entry, read_file, read_image, rename_entry,
+    trash_entry, write_file,
 };
 
 /// A folder that holds a project (`repo`) and a file next to it.
@@ -101,6 +102,62 @@ fn stays_inside_the_project_and_out_of_git() {
         "[core]"
     );
     assert!(!repo.join("missing.txt").exists());
+}
+
+#[test]
+fn finds_the_files_that_a_terminal_names() {
+    let folder = TestFolder::new("find");
+    let repo = folder.repo();
+    let secret = folder.0.join("secret.txt").canonicalize().unwrap();
+    // The terminal is in a folder of the repository.
+    let place = repo.join("thư mục");
+    let paths = [
+        "tệp.ts",
+        FILE,
+        repo.join(FILE).to_str().unwrap(),
+        "~/secret.txt",
+        secret.to_str().unwrap(),
+        ".git/config",
+        "thư mục",
+        "missing.txt",
+    ]
+    .map(str::to_owned);
+
+    let found = find_files(&place, &folder.0, &paths);
+
+    let inside: Vec<_> = found
+        .iter()
+        .map(|file| file.as_ref().map(|file| file.inside.as_deref()))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            Some(Some(FILE)),
+            Some(Some(FILE)),
+            Some(Some(FILE)),
+            Some(None),
+            Some(None),
+            Some(None),
+            None,
+            None
+        ]
+    );
+    let outside = found[3].as_ref().unwrap();
+    assert_eq!(outside.path, secret.to_str().unwrap());
+    assert!(outside.modified > 0);
+}
+
+#[test]
+fn reads_images_and_nothing_else() {
+    let folder = TestFolder::new("image");
+    let image = folder.0.join("a.png");
+    fs::write(&image, b"\x89PNG\0\0").unwrap();
+    assert_eq!(read_image(&image).unwrap(), b"\x89PNG\0\0");
+    let fake = folder.0.join("b.png");
+    fs::write(&fake, "secret").unwrap();
+    for file in [fake, folder.0.clone(), folder.0.join("missing.png")] {
+        assert!(read_image(&file).is_err(), "read {}", file.display());
+    }
 }
 
 #[test]

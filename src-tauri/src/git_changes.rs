@@ -2,6 +2,7 @@
 //! repository: git is even told not to refresh its index.
 
 use std::{
+    fs,
     io::Read,
     path::Path,
     process::{Command, Stdio},
@@ -10,6 +11,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    files,
     spaces::{current_branch, repository_root},
     tools::search_path,
 };
@@ -77,6 +79,13 @@ pub struct FileDiff {
     pub lines: Vec<DiffLine>,
 }
 
+/// `None` where there is no such file.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FileVersions {
+    pub before: Option<String>,
+    pub after: Option<String>,
+}
+
 pub fn read_changes(directory: &Path) -> Result<Changes, String> {
     let Some(root) = repository_root(directory) else {
         return Ok(Changes::default());
@@ -114,6 +123,51 @@ pub fn read_diff(directory: &Path, path: &str, status: FileStatus) -> Result<Fil
         command.args(&file.old_path).arg(path);
     }
     limited_diff(command)
+}
+
+/// The whole file in the last commit, where it may have had the name `old_path`, and on disk.
+pub fn read_versions(
+    directory: &Path,
+    path: &str,
+    old_path: Option<&str>,
+) -> Result<FileVersions, String> {
+    let root = repository_root(directory).ok_or("this folder is not a git repository")?;
+    let after = match root.join(path).symlink_metadata() {
+        Err(_) => None,
+        // Like git, which keeps where a link leads and not what is there.
+        Ok(found) if found.is_symlink() => {
+            let link = files::locate_entry(directory, path)?;
+            let target = fs::read_link(link).map_err(|error| error.to_string())?;
+            Some(target.to_string_lossy().into_owned())
+        }
+        Ok(_) => Some(files::read_file(directory, path)?.text),
+    };
+    let mut before = committed_text(&root, old_path.unwrap_or(path))?;
+    // Once a rename is committed, only the new name is there.
+    if before.is_none() && old_path.is_some() {
+        before = committed_text(&root, path)?;
+    }
+    Ok(FileVersions { before, after })
+}
+
+fn committed_text(root: &Path, path: &str) -> Result<Option<String>, String> {
+    let found = git(root)
+        .args(["rev-parse", "--verify", "--quiet"])
+        .arg(format!("HEAD:{path}"))
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !found.status.success() {
+        return Ok(None);
+    }
+    let mut command = git(root);
+    command
+        .args(["cat-file", "blob"])
+        .arg(String::from_utf8_lossy(&found.stdout).trim());
+    let (bytes, _) = limited_output(command)?;
+    if bytes.len() as u64 > files::MAX_BYTES {
+        return Err("the file in the last commit is too large to show here".to_owned());
+    }
+    files::text_of(bytes).map(Some)
 }
 
 pub(crate) fn diff_command(root: &Path) -> Command {

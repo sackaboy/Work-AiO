@@ -2,6 +2,7 @@ import { errorMessage } from "../../api";
 import { field, openDialog } from "../../dialog";
 import { h } from "../../dom";
 import { createCodeStylePage } from "../codeStyleSettings";
+import { autoSaves, setAutoSaves } from "../editor";
 import type { Manifest, Plugin, Preview } from "./api";
 import type { LookChoice } from "./look";
 import { SUGGESTED } from "./suggested";
@@ -89,6 +90,22 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   const plugins = h("div", { role: "tabpanel" }, tabs, installed, marketplace, offer);
   const appearance = h("div", { class: "plugin-choices", role: "tabpanel" });
   const checking = h("div", { class: "plugin-choices", role: "tabpanel" });
+  const editor = h(
+    "div",
+    { class: "plugin-choices", role: "tabpanel" },
+    h(
+      "label",
+      { class: "check" },
+      h("input", {
+        type: "checkbox",
+        testid: "auto-save",
+        checked: autoSaves(),
+        on: { change: (event) => setAutoSaves((event.currentTarget as HTMLInputElement).checked) },
+      }),
+      "Save open files with changes every 5 seconds",
+    ),
+    h("p", { class: "changes-note", text: "A file that another program changed too is not saved by itself: you choose what to keep." }),
+  );
   const codeStyle = createCodeStylePage(events.styled);
   openDialog(host, {
     title: "Settings",
@@ -98,10 +115,11 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
       pageButtons("settings-menu", "Settings", [
         { id: "plugins", label: "Plugins", page: plugins },
         { id: "appearance", label: "Appearance", page: appearance },
+        { id: "editor", label: "Editor", page: editor },
         { id: "code-style", label: "Code Style", page: codeStyle },
         { id: "checks", label: "Checks", page: checking },
       ]),
-      h("div", { class: "settings-pages" }, plugins, appearance, codeStyle, checking),
+      h("div", { class: "settings-pages" }, plugins, appearance, editor, codeStyle, checking),
     ),
     submitLabel: "Done",
     noCancel: true,

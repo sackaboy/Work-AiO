@@ -78,7 +78,7 @@ describe("Curl as a plugin", () => {
     expect(api.setPluginEnabled).toHaveBeenCalledWith("curl", false);
     expect(maybe(root, "toggle-curl")).toBeNull();
     expect(byId(root, "curl-panel").hidden).toBe(true);
-    expect(byId(root, "toggle-changes").getAttribute("aria-pressed")).toBe("true");
+    expect(byId(root, "toggle-git").getAttribute("aria-pressed")).toBe("true");
     expect(all(root, "run-endpoint")).toHaveLength(0);
     expect(titles()).toEqual(["A.java"]);
     // The dialog stays, and so does the focus in it.
@@ -114,9 +114,10 @@ describe("Curl as a plugin", () => {
     const api = await openApp({ enabled: false, view: "curl" });
     expect(maybe(root, "toggle-curl")).toBeNull();
     // What was open on the right last time belongs to it.
-    expect(byId(root, "toggle-changes").getAttribute("aria-pressed")).toBe("true");
-    byId(root, "change").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+    expect(byId(root, "toggle-git").getAttribute("aria-pressed")).toBe("true");
+    click(byId(root, "toggle-files"));
     await flush();
+    await openFile();
     expect(titles()).toEqual(["A.java"]);
     expect(all(root, "run-endpoint")).toHaveLength(0);
     expect(api.listRunPoints).not.toHaveBeenCalled();

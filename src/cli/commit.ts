@@ -1,7 +1,8 @@
 import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
-import type { Changes, ChangedFile, CliApi, GitAction, Target } from "./api";
-import { fileKey, STATUS } from "./changes";
+import type { Changes, ChangedFile, CliApi, FileDiff, GitAction, Target } from "./api";
+import { fileKey, stageLabel, STATUS } from "./changes";
+import { diffRows } from "./diff";
 
 export interface CommitView {
   element: HTMLElement;
@@ -21,19 +22,32 @@ interface Draft {
   withoutRest: boolean;
 }
 
+const DOUBLE_CLICK_MS = 500;
+
 /** A path that ends with a slash is a repository of its own, which cannot be committed here. */
 const committable = (file: ChangedFile): boolean => !file.path.endsWith("/");
 
-/** Choose files, describe them, commit. `run` resolves to whether it worked. */
-export function createCommitView(api: CliApi, run: (action: GitAction) => Promise<boolean>): CommitView {
+/** Uncommitted changes: look at them, choose files, describe them, commit. `run` resolves to whether it worked. */
+export function createCommitView(
+  api: CliApi,
+  run: (action: GitAction) => Promise<boolean>,
+  onBranch: (branch: string | null) => void,
+  onOpen: (file: ChangedFile) => void,
+): CommitView {
   let target: Target | null = null;
   let changes: Changes | null = null;
   let error: string | null = null;
   let state = { branch: null as string | null, merging: false, busy: false };
   let turn = 0;
+  /** The file whose difference is shown. */
+  let selected: string | null = null;
+  let diff: FileDiff | null = null;
   const drafts = new Map<string, Draft>();
 
   const list = h("div", { class: "side-list", testid: "commit-files" });
+  /** The last click on a file. */
+  let pressed: { file: ChangedFile; event: MouseEvent } | null = null;
+  const diffView = h("div", { class: "diff", testid: "diff", on: { click: onDiffClick } });
   const all = h("input", { type: "checkbox", testid: "commit-all", on: { change: () => chooseAll() } });
   const count = h("span", { testid: "commit-count" });
   const summary = h("input", {
@@ -64,6 +78,7 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
     { class: "commit-view", testid: "commit-view" },
     h("label", { class: "commit-heading" }, all, count),
     list,
+    diffView,
     h("div", { class: "commit-form" }, summary, description, button),
   );
 
@@ -107,14 +122,14 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
     if (button.disabled || !changes) return;
     const current = target;
     const mine = draft();
-    const selected = chosen();
+    const wanted = chosen();
     const words = { summary: mine.summary.trim(), description: mine.description.trim() };
     // Files beyond the listed ones have no names here.
-    const except = isRestIn() ? files().filter((file) => !selected.includes(file)) : [];
+    const except = isRestIn() ? files().filter((file) => !wanted.includes(file)) : [];
     const done = await run(
       except.length
         ? { type: "commit_all_but", except: except.map((file) => file.path), ...words }
-        : { type: "commit", paths: isRestIn() ? null : selected.map((file) => file.path), ...words },
+        : { type: "commit", paths: isRestIn() ? null : wanted.map((file) => file.path), ...words },
     );
     if (!done) return;
     mine.summary = "";
@@ -134,6 +149,7 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
       type: "checkbox",
       testid: "commit-file",
       data: { id: key },
+      "aria-label": `Commit ${file.path}`,
       disabled: state.merging || !committable(file),
       on: {
         change: () => {
@@ -143,14 +159,64 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
       },
     });
     box.checked = chosen().includes(file);
+    const active = key === selected;
     return h(
-      "label",
-      { class: "change commit-file", title: file.old_path ? `${file.old_path} → ${file.path}` : file.path },
+      "div",
+      { class: `change commit-file${active ? " active" : ""}` },
       box,
-      h("span", { class: `change-status ${file.status}`, "aria-label": label, text: letter }),
-      h("span", { class: "change-name", text: file.path.slice(slash) }),
-      h("span", { class: "change-folder", text: file.path.slice(0, slash) }),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "commit-open",
+          testid: "change",
+          data: { id: key },
+          "aria-expanded": String(active),
+          title: `${file.old_path ? `${file.old_path} → ` : ""}${file.path}\nDouble-click to see the changes in a tab`,
+          on: {
+            // Counted here rather than with "dblclick": the first click draws the list again.
+            click: (event) => {
+              if (event.detail < 2) {
+                pressed = { file, event };
+                select(active ? null : key);
+              } else if (event.detail === 2) openInTab(file);
+            },
+          },
+        },
+        h("span", { class: `change-status ${file.status}`, "aria-label": label, text: letter }),
+        h("span", { class: "change-name", text: file.path.slice(slash) }),
+        h("span", { class: "change-folder", text: file.path.slice(0, slash) }),
+        h("span", { class: "change-stage", text: stageLabel(file) }),
+      ),
     );
+  }
+
+  /** The tab shows more than there is room for here. */
+  function openInTab(file: ChangedFile): void {
+    select(null);
+    onOpen(file);
+  }
+
+  /** The first click on a file far down puts the difference under the pointer, which then gets the second one. */
+  function onDiffClick(event: MouseEvent): void {
+    const first = pressed;
+    pressed = null;
+    if (!first || event.timeStamp - first.event.timeStamp > DOUBLE_CLICK_MS) return;
+    if (Math.hypot(event.clientX - first.event.clientX, event.clientY - first.event.clientY) < 5) openInTab(first.file);
+  }
+
+  function select(key: string | null): void {
+    selected = key;
+    diff = null;
+    diffView.scrollTop = 0;
+    render();
+    renderDiff();
+    if (key) void load();
+  }
+
+  function renderDiff(): void {
+    diffView.hidden = selected === null;
+    diffView.replaceChildren(...(diff ? diffRows(diff, "No difference in the text from the last commit.") : []));
   }
 
   function restRow(): HTMLElement {
@@ -198,21 +264,32 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
     if (!current) return;
     const mine = (turn += 1);
     let next: Changes | null = changes;
+    let nextDiff: FileDiff | null = null;
     let failure: string | null = null;
     try {
       next = await api.listChanges(current);
+      const file = next.files.find((item) => fileKey(item) === selected);
+      if (file && mine === turn) nextDiff = await api.readDiff(current, file.path, file.status);
     } catch (thrown) {
       failure = errorMessage(thrown);
     }
     if (mine !== turn) return;
     // Drawing again for nothing could swallow a click that is under way.
     const same = failure === error && JSON.stringify(next) === JSON.stringify(changes);
+    const sameDiff = JSON.stringify(nextDiff) === JSON.stringify(diff);
     changes = next;
     error = failure;
-    if (!same) render();
+    diff = nextDiff;
+    // It was committed, or has another status by now.
+    const gone = selected !== null && !next?.files.some((file) => fileKey(file) === selected);
+    if (gone) selected = null;
+    if (!same || gone) render();
+    if (!sameDiff || gone) renderDiff();
+    if (next && !failure) onBranch(next.branch);
   }
 
   render();
+  renderDiff();
   return {
     element,
     show(next) {
@@ -221,6 +298,9 @@ export function createCommitView(api: CliApi, run: (action: GitAction) => Promis
       turn += 1;
       changes = null;
       error = null;
+      selected = null;
+      diff = null;
+      renderDiff();
       summary.value = draft().summary;
       description.value = draft().description;
       render();

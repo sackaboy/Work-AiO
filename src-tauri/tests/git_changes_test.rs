@@ -3,7 +3,7 @@ use std::{fs, path::PathBuf, process::Command};
 use work_noti::git_changes::{
     ChangedFile, FileStatus,
     LineKind::{Added, Context, Hunk, Removed},
-    read_changes, read_diff,
+    read_changes, read_diff, read_versions,
 };
 
 /// A real repository, removed at the end of the test.
@@ -187,6 +187,70 @@ fn works_before_the_first_commit_and_from_a_subfolder() {
     assert_eq!(changes.files[0].path, "src/a.txt");
     let diff = read_diff(&folder, "src/a.txt", FileStatus::Added).unwrap();
     assert_eq!(diff.lines[1].text, "a");
+}
+
+#[test]
+fn reads_the_whole_file_before_and_after() {
+    let repository = TestRepository::new("versions");
+    let long = "one\ntwo\nthree\nfour\nfive\n";
+    repository.write("src/a.txt", "a\n");
+    assert_eq!(
+        versions(&repository, "src/a.txt", None),
+        (None, some("a\n"))
+    );
+
+    repository.write("gone.txt", "gone\n");
+    repository.write("cũ.txt", long);
+    repository.commit();
+    repository.write("src/a.txt", "b\n");
+    fs::remove_file(repository.0.join("gone.txt")).unwrap();
+    assert!(repository.git(&["mv", "cũ.txt", "mới.txt"]));
+    repository.write("raw.bin", [0, 1, 2]);
+
+    let changed = (some("a\n"), some("b\n"));
+    assert_eq!(versions(&repository, "src/a.txt", None), changed);
+    let folder = read_versions(&repository.0.join("src"), "src/a.txt", None).unwrap();
+    assert_eq!((folder.before, folder.after), changed);
+    let gone = (some("gone\n"), None);
+    assert_eq!(versions(&repository, "gone.txt", None), gone);
+    let renamed = (some(long), some(long));
+    assert_eq!(versions(&repository, "mới.txt", Some("cũ.txt")), renamed);
+    let error = read_versions(&repository.0, "raw.bin", None).unwrap_err();
+    assert_eq!(error, "this is not a text file");
+    assert!(
+        read_versions(&repository.0, "../outside.txt", None)
+            .is_ok_and(|found| found.after.is_none())
+    );
+    assert!(read_versions(&repository.0, ".git/config", None).is_err());
+}
+
+#[test]
+fn reads_a_committed_rename_and_a_link() {
+    let repository = TestRepository::new("versions-later");
+    repository.write("old.txt", "a\n");
+    repository.commit();
+    assert!(repository.git(&["mv", "old.txt", "new.txt"]));
+    repository.commit();
+    let same = (some("a\n"), some("a\n"));
+    assert_eq!(versions(&repository, "new.txt", Some("old.txt")), same);
+
+    std::os::unix::fs::symlink("new.txt", repository.0.join("link")).unwrap();
+    repository.commit();
+    let link = (some("new.txt"), some("new.txt"));
+    assert_eq!(versions(&repository, "link", None), link);
+}
+
+fn some(text: &str) -> Option<String> {
+    Some(text.to_owned())
+}
+
+fn versions(
+    repository: &TestRepository,
+    path: &str,
+    old_path: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let found = read_versions(&repository.0, path, old_path).unwrap();
+    (found.before, found.after)
 }
 
 #[test]

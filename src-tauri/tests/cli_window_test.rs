@@ -58,6 +58,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::reorder_pins,
             cli::list_changes,
             cli::read_diff,
+            cli::read_versions,
             cli::list_commits,
             cli::read_commit,
             cli::read_commit_diff,
@@ -71,6 +72,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::list_names,
             cli::find_symbol,
             cli::read_file,
+            cli::find_files,
+            cli::read_image,
             cli::write_file,
             cli::format_code,
             cli::copy_entry,
@@ -181,6 +184,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "spaceId": 1, "query": { "name": "a", "path": "a", "line": 1, "qualifier": null } }),
         ),
         ("read_file", json!({ "spaceId": 1, "path": "a" })),
+        ("find_files", json!({ "spaceId": 1, "paths": ["a"] })),
+        ("read_image", json!({ "path": "/a.png" })),
         (
             "write_file",
             json!({ "spaceId": 1, "path": "a", "text": "" }),
@@ -203,6 +208,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             "read_diff",
             json!({ "spaceId": 1, "path": "a", "status": "modified" }),
         ),
+        ("read_versions", json!({ "spaceId": 1, "path": "a" })),
         ("list_commits", json!({ "spaceId": 1, "limit": 1 })),
         ("read_commit", json!({ "spaceId": 1, "id": "a" })),
         (
@@ -407,6 +413,19 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ),
         json!({ "commits": [], "more": false })
     );
+    assert_eq!(
+        read(
+            "read_versions",
+            json!({ "spaceId": id, "project": null, "path": "a.txt", "oldPath": null })
+        ),
+        json!({ "before": null, "after": "x\n" })
+    );
+    let found = read(
+        "find_files",
+        json!({ "spaceId": id, "project": null, "paths": ["a.txt", "b.txt"] }),
+    );
+    assert_eq!(found[0]["inside"], "a.txt");
+    assert_eq!(found[1], Value::Null);
     let place = json!({ "spaceId": id, "project": null });
     let entries = json!([{ "name": "a.txt", "path": "a.txt", "folder": false }]);
     assert_eq!(

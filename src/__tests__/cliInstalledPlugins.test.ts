@@ -498,7 +498,7 @@ describe("Panels", () => {
     const first = { id: "first", title: "Go first", first: true };
     await openApp([goPlugin({ manifest: { ...manifest, panels: [...manifest.panels, first] } })]);
     const buttons = Array.from(root.querySelectorAll(".changes-toggle"), (button) => button.textContent);
-    expect(buttons).toEqual(["Go first", "Files", "Changes", "Git", "DB", "Curl", "Go panel"]);
+    expect(buttons).toEqual(["Go first", "Files", "Git", "DB", "Curl", "Go panel"]);
   });
 
   it("can open a command of their plugin in a tab", async () => {

@@ -135,6 +135,25 @@ describe("File editor", () => {
     expect(await pane.isBusy()).toBe(false);
   });
 
+  it("saves by itself only what was edited, and leaves a conflict to the user", async () => {
+    const { api, disk, pane, insert, root } = await openEditor("a");
+    await pane.autoSave();
+    expect(api.writeFile).not.toHaveBeenCalled();
+    insert(1, "b");
+    await pane.autoSave();
+    expect(disk.text).toBe("ab");
+    expect(await pane.isBusy()).toBe(false);
+
+    insert(2, "c");
+    disk.text = "from an agent";
+    await pane.autoSave();
+    expect(byId(root, "editor-conflict").hidden).toBe(false);
+    await pane.autoSave();
+    expect(api.writeFile).toHaveBeenCalledTimes(2);
+    expect(disk.text).toBe("from an agent");
+    expect(await pane.isBusy()).toBe(true);
+  });
+
   it("goes on with a file that was renamed, with its unsaved edits", async () => {
     const { api, disk, pane, insert, save, onTitle, root } = await openEditor("a");
     insert(1, "b");
@@ -402,10 +421,10 @@ it("names the selected lines", () => {
 });
 
 describe("Tabs with files and programs", () => {
-  const file = (path: string) => ({ path, old_path: null, status: "modified", staged: false, unstaged: true });
   let panes: Array<{ tool: string; state: "idle" | "ended"; paste: ReturnType<typeof vi.fn>; setTitle(title: string): void }>;
   let root: HTMLElement;
   let files: Array<ReturnType<typeof createFilePane>> = [];
+  const writeFile = vi.fn(async (_target: Target, _path: string, text: string, _version: string | null) => text);
   // An editor keeps its draft a moment later, which must not reach the next test.
   afterEach(() => files.splice(0).forEach((pane) => pane.dispose()));
 
@@ -419,10 +438,11 @@ describe("Tabs with files and programs", () => {
         ["one", "two"].map((name, index) => ({
           id: index + 1, kind: "project", missing: false, name, path: `~/${name}`, branch: "main", pinned: false, projects: [],
         })),
-      listChanges: async () => ({ repository: true, branch: "main", files: paths.map(file), total: paths.length }),
-      readDiff: async () => ({ binary: false, truncated: false, lines: [] }),
+      listDirectory: async () => ({ entries: paths.map((path) => ({ name: path, path, folder: false })), total: paths.length }),
       readFile: async () => ({ text: "one\ntwo\nthree\n", version: "1" }),
+      writeFile,
     } as unknown as CliApi;
+    localStorage.setItem("carson-cli.changes", "files");
     await createCliApp(root, api, (_api, _target, tool, setTitle) => {
       const element = h("div");
       const pane = { tool, state: "idle" as "idle" | "ended", paste: vi.fn(), setTitle };
@@ -444,9 +464,7 @@ describe("Tabs with files and programs", () => {
     await flush();
     for (const tool of tools) open(tool);
     for (const [index] of paths.entries()) {
-      for (const detail of [1, 2]) {
-        all(root, "change")[index].dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
-      }
+      all(root, "tree-file")[index].dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
       await flush();
     }
   }
@@ -634,6 +652,51 @@ describe("Tabs with files and programs", () => {
     await flush();
     expect(titles()).toEqual(["Claude Code"]);
   });
+
+  it("saves all open files every 5 seconds once that is turned on, but not behind a question", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      writeFile.mockClear();
+      const pass = async (ms: number) => {
+        vi.advanceTimersByTime(ms);
+        await flush();
+      };
+      const saved = () => writeFile.mock.calls.map(([, path]) => path);
+      await start(["a.ts", "b.ts", "c.ts"], []);
+      for (const index of [0, 1]) {
+        click(all(root, "tab")[index]);
+        editor().dispatch({ changes: { from: 0, insert: "x" } });
+      }
+      click(all(root, "tab")[2]);
+      await pass(5000);
+      expect(saved()).toEqual([]);
+
+      click(byId(root, "open-settings"));
+      await flush();
+      click(byId(root, "settings-editor"));
+      const option = byId<HTMLInputElement>(root, "auto-save");
+      expect(option.checked).toBe(false);
+      option.click();
+      byId(root, "dialog").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await flush();
+      await pass(5000);
+      expect(saved()).toEqual(["a.ts", "b.ts"]);
+      expect(titles()).toEqual(["a.ts", "b.ts", "c.ts"]);
+
+      editor().dispatch({ changes: { from: 0, insert: "x" } });
+      rightClick(all(root, "tab")[0]);
+      click(byId(root, "close-files"));
+      await flush();
+      await pass(5000);
+      expect(byId(root, "confirm-message").textContent).toContain("c.ts");
+      expect(saved()).toHaveLength(2);
+      click(byId(root, "dialog-cancel"));
+      await pass(5000);
+      expect(saved()).toEqual(["a.ts", "b.ts", "c.ts"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("Opening files from Changes", () => {
@@ -659,6 +722,11 @@ describe("Opening files from Changes", () => {
         files: [file("src/a.ts"), file("b.ts"), file("gone.ts", "deleted")],
         total: 3,
       }),
+      listBranches: async () => ({
+        repository: true, current: "main", default: "main", branches: [], has_remote: false,
+        published: false, ahead: 0, behind: 0, merging: false, changed: 3,
+      }),
+      readVersions: async (_target: Target, path: string) => ({ before: "old\n", after: path === "gone.ts" ? null : "new\n" }),
       readDiff: async () => ({ binary: false, truncated: false, lines: [] }),
       readFile: async (_target: Target, path: string) => ({ text: path, version: "1" }),
     } as unknown as CliApi;
@@ -684,7 +752,7 @@ describe("Opening files from Changes", () => {
   };
   const titles = (root: HTMLElement) => all(root, "tab").map((tab) => tab.querySelector(".tab-title")!.textContent);
 
-  it("keeps one click for the difference and opens the file on the second", async () => {
+  it("keeps one click for the short difference, and shows all in a tab on the second", async () => {
     const root = await start();
 
     press(root, 0, 1);
@@ -694,31 +762,49 @@ describe("Opening files from Changes", () => {
     press(root, 0, 2);
     await flush();
 
-    expect(byId(root, "diff").hidden).toBe(false);
-    expect(titles(root)).toEqual(["Terminal", "a.ts"]);
+    expect(byId(root, "diff").hidden).toBe(true);
+    expect(titles(root)).toEqual(["Terminal", "Changes: a.ts"]);
+    expect(byId(root, "diff-tab").querySelector(".cm-deletedChunk")!.textContent).toContain("old");
+
+    click(byId(root, "diff-open"));
+    await flush();
+    expect(titles(root)).toEqual(["Terminal", "Changes: a.ts", "a.ts"]);
     expect(byId(root, "editor").textContent).toContain("src/a.ts");
   });
 
-  it("goes back to a file that is already open", async () => {
+  it("goes back to changes that are already open", async () => {
     const root = await start();
     await doubleClick(root, 0);
     await doubleClick(root, 1);
     await doubleClick(root, 0);
 
-    expect(titles(root)).toEqual(["Terminal", "a.ts", "b.ts"]);
+    expect(titles(root)).toEqual(["Terminal", "Changes: a.ts", "Changes: b.ts"]);
     expect(all(root, "tab")[1].getAttribute("aria-selected")).toBe("true");
   });
 
-  it("explains that a deleted file cannot be opened", async () => {
+  it("shows what a deleted file had, with nothing to open", async () => {
     const root = await start();
     await doubleClick(root, 2);
+    expect(titles(root)).toEqual(["Terminal", "Changes: gone.ts"]);
+    expect(byId(root, "diff-open").hidden).toBe(true);
+  });
+
+  it("closes changes along with the code tabs", async () => {
+    const root = await start();
+    await doubleClick(root, 0);
+    all(root, "tab")[1].dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    click(byId(root, "close-files"));
+    await flush();
     expect(titles(root)).toEqual(["Terminal"]);
-    expect(byId(root, "notice").textContent).toContain("gone.ts was deleted");
   });
 
   it("asks before unsaved edits are thrown away, and does not list files as agents", async () => {
     const root = await start();
     await doubleClick(root, 1);
+    click(byId(root, "diff-open"));
+    await flush();
+    click(all(root, "tab-close")[1]);
+    await flush();
     EditorView.findFromDOM(byId(root, "editor"))!.dispatch({ changes: { from: 0, insert: "x" } });
     expect(titles(root)).toEqual(["Terminal", "b.ts ●"]);
     expect(maybe(root, "agents-count")).toBeNull();

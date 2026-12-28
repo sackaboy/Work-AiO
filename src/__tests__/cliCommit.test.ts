@@ -42,24 +42,47 @@ async function start(overrides: Partial<CliApi> = {}) {
     ...overrides,
   };
   const onChanged = vi.fn();
-  const panel = createGitPanel(api as unknown as CliApi, h("div"), onChanged);
+  const onOpen = vi.fn();
+  const panel = createGitPanel(api as unknown as CliApi, h("div"), onChanged, () => {}, onOpen);
   const root = panel.element;
   document.body.append(root);
   panel.setOpen(true);
   panel.show(ONE);
   await flush();
-  click(byId(root, "git-commit"));
-  await flush();
   const button = () => byId<HTMLButtonElement>(root, "commit");
   const summary = () => byId<HTMLInputElement>(root, "commit-summary");
   const tick = (index: number) => click(all(root, "commit-file")[index]);
-  return { git, api, panel, root, onChanged, button, summary, tick };
+  return { git, api, panel, root, onChanged, onOpen, button, summary, tick };
 }
 
 describe("Commit", () => {
+  it("is what the Git panel starts with", async () => {
+    const { root } = await start();
+    const tabs = Array.from(root.querySelectorAll(".git-tab"), (tab) => [tab.textContent, tab.getAttribute("aria-selected")]);
+    expect(tabs).toEqual([["Changes 3", "true"], ["Branches", "false"], ["Pull Requests", "false"], ["History", "false"]]);
+    expect(byId(root, "commit-view").hidden).toBe(false);
+    expect(byId(root, "git-list").hidden).toBe(true);
+  });
+
+  it("opens a tab when the difference is under the second click", async () => {
+    const { root, onOpen, git } = await start({ readDiff: async () => ({ binary: false, truncated: false, lines: [] }) });
+    const press = (id: string, detail: number, clientY: number) =>
+      all(root, id).at(-1)!.dispatchEvent(new MouseEvent("click", { bubbles: true, detail, clientX: 9, clientY }));
+    press("change", 1, 300);
+    // Somewhere else: a click in the difference like any other.
+    press("diff", 1, 200);
+    press("diff", 2, 300);
+    expect(onOpen).not.toHaveBeenCalled();
+    press("change", 1, 300);
+    press("change", 1, 300);
+    press("diff", 2, 301);
+    expect(onOpen.mock.calls).toEqual([[git.files[2]]]);
+    expect(byId(root, "diff").hidden).toBe(true);
+  });
+
   it("takes every file unless it is unticked, and needs a summary", async () => {
     const { api, root, button, summary, tick, onChanged } = await start();
-    expect(byId(root, "git-commit").textContent).toBe("Commit 3");
+    expect(byId(root, "git-commit").textContent).toBe("Changes 3");
     expect(button().textContent).toBe("Commit to main");
     expect(button().disabled).toBe(true);
 

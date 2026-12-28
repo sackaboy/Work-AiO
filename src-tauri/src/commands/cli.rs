@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use portable_pty::CommandBuilder;
 use tauri::{
     AppHandle, Runtime, State, WebviewWindow,
-    ipc::{Channel, InvokeBody, InvokeResponseBody, Request},
+    ipc::{Channel, InvokeBody, InvokeResponseBody, Request, Response},
 };
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
@@ -12,10 +12,10 @@ use crate::{
     bookmarks::is_http_url,
     chats::{self, Chat, Chats},
     code_search::{self, Names, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
-    files::{self, FileContent, Folder},
+    files::{self, FileContent, Folder, FoundFile},
     formatter::Formatter,
     git_branches::{self, Branches, GitAction},
-    git_changes::{self, Changes, FileDiff, FileStatus},
+    git_changes::{self, Changes, FileDiff, FileStatus, FileVersions},
     git_history::{self, CommitDetails, CommitLog},
     git_host::{self, Account, PullRequest, Remote},
     repository::Repository,
@@ -171,6 +171,20 @@ pub fn read_diff<R: Runtime>(
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     git_changes::read_diff(&directory, &path, status)
+}
+
+#[tauri::command(async)]
+pub fn read_versions<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    old_path: Option<String>,
+) -> Result<FileVersions, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_changes::read_versions(&directory, &path, old_path.as_deref())
 }
 
 #[tauri::command(async)]
@@ -353,6 +367,27 @@ pub fn read_file<R: Runtime>(
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     files::read_file(&directory, &path)
+}
+
+/// Finds the files that a text in a terminal names, also outside of the project.
+#[tauri::command(async)]
+pub fn find_files<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    paths: Vec<String>,
+) -> Result<Vec<Option<FoundFile>>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    Ok(files::find_files(&directory, &home()?, &paths))
+}
+
+/// Agents leave images anywhere, such as in a temporary folder.
+#[tauri::command(async)]
+pub fn read_image<R: Runtime>(window: WebviewWindow<R>, path: PathBuf) -> Result<Response, String> {
+    require_cli(&window)?;
+    files::read_image(&path).map(Response::new)
 }
 
 /// `version` is the one that was read; without it a newer file is overwritten.

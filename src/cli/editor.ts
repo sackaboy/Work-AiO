@@ -25,6 +25,8 @@ export interface FilePane extends TerminalPane {
   reload(): Promise<void>;
   /** The file has a new name or place. Unsaved edits stay. */
   move(path: string): void;
+  /** Saves edits, unless another program changed the file too: that is for the user to decide. */
+  autoSave(): Promise<void>;
   /** Lays the code out in the chosen style, as an edit that is not saved. */
   reformat(): Promise<void>;
   /** The code style was changed. */
@@ -62,6 +64,12 @@ export const look = EditorView.theme(
   },
   { dark: true },
 );
+
+const AUTO_SAVE_KEY = "carson-cli.auto-save";
+
+/** Off until the user turns it on. */
+export const autoSaves = (): boolean => localStorage.getItem(AUTO_SAVE_KEY) === "on";
+export const setAutoSaves = (on: boolean): void => localStorage.setItem(AUTO_SAVE_KEY, on ? "on" : "off");
 
 const DRAFT = "carson-cli.draft:";
 const DRAFT_MS = 300;
@@ -472,6 +480,9 @@ export function createFilePane(
       if (!isDirty()) await load();
     },
     reload: () => load(true),
+    async autoSave() {
+      if (conflict.hidden) await save();
+    },
     reformat,
     refreshStyle: () => void loadIndentation(),
     move(next) {

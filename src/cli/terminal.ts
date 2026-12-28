@@ -6,7 +6,9 @@ import { Terminal } from "@xterm/xterm";
 import { h } from "../dom";
 import { createActivity } from "./activity";
 import type { CliApi, Target, Tool } from "./api";
+import { createTerminalImages } from "./images";
 import { createInputQueue, cursorKeys, newLineKey, pastedImage, typedText } from "./input";
+import { createFinder, linkWords, type PlaceInFile } from "./links";
 import type { StartCommand } from "./plugins/installed";
 import { onLook, terminalColors } from "./plugins/look";
 
@@ -57,6 +59,8 @@ export function createTerminalPane(
   chat?: string,
   /** Starts the command of a plugin instead of the tool. */
   command?: StartCommand,
+  /** Gets the places of a path or a class after Cmd+click on it. */
+  openPlaces?: (name: string, places: PlaceInFile[]) => void,
 ): TerminalPane {
   const element = h("div", { class: "terminal-pane", testid: "terminal" });
   const term = new Terminal({
@@ -83,6 +87,15 @@ export function createTerminalPane(
   });
 
   const notice = (text: string): void => term.write(`\r\n\x1b[90m[${text}]\x1b[0m\r\n`);
+
+  const images = createTerminalImages(api, target, term, element);
+  // In a shell, listing a folder of images would cover the list.
+  if (tool !== "shell") term.onRender(images.look);
+  const links = linkWords(term, createFinder(api, target), (found) => {
+    if ("image" in found) void images.enlarge(found.image).catch(() => {});
+    // Looking it up takes a moment; by then another project may be in front.
+    else if (!element.hidden) openPlaces?.(found.name, found.places);
+  });
 
   async function open(): Promise<void> {
     // Enter was pressed once more while it starts.
@@ -242,6 +255,8 @@ export function createTerminalPane(
     dispose() {
       disposed = true;
       stopLook();
+      images.dispose();
+      links.dispose();
       observer.disconnect();
       window.clearTimeout(resizing);
       if (id !== null) void api.closeTerminal(id).catch(() => {});

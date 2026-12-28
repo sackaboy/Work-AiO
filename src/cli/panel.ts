@@ -1,6 +1,6 @@
 import type { Target } from "./api";
 
-/** One of the views on the right: Files, Changes or Git. */
+/** One of the views on the right: Files or Git. */
 export interface SidePanel {
   element: HTMLElement;
   /** Shows a project, or nothing. */

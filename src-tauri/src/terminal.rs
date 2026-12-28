@@ -281,7 +281,7 @@ pub fn save_pasted_image(directory: &Path, bytes: &[u8]) -> Result<PathBuf, Stri
     Ok(path)
 }
 
-fn image_extension(bytes: &[u8]) -> Option<&'static str> {
+pub(crate) fn image_extension(bytes: &[u8]) -> Option<&'static str> {
     match bytes {
         [0x89, b'P', b'N', b'G', ..] => Some("png"),
         [0xff, 0xd8, 0xff, ..] => Some("jpg"),

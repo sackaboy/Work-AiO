@@ -2,19 +2,20 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
-import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
-import { createChangesPanel } from "./changes";
+import type { ChangedFile, Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import type { CurlPane } from "./curl/pane";
 import { createCurlPlugin } from "./curl/plugin";
 import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
 import { createDatabasePanel, renderSource } from "./database/panel";
-import { type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
+import { createDiffPane } from "./diffTab";
+import { autoSaves, type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
 import { createFilesPanel, isWithin, parentOf } from "./files";
 import { createGitPanel } from "./git";
 import { createChatHistory } from "./history";
 import { openImportDialog } from "./importChats";
+import type { PlaceInFile } from "./links";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
@@ -31,9 +32,11 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems" | "reformat" | "refreshStyle"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems" | "autoSave" | "reformat" | "refreshStyle"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
+  /** The file whose changes it shows. */
+  diff?: string;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
   chat?: string;
   /** What an agent did when it was last asked for its chat. */
@@ -83,10 +86,14 @@ const AGENTS_KEY = "carson-cli.agents";
 const AGENTS_REFRESH_MS = 1000;
 const AGENTS_KEEP_MS = 5000;
 const FILE_REFRESH_MS = 3000;
+const AUTO_SAVE_MS = 5000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
 
-const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console", "curl", "task"].includes(tab.tool);
+const isAgent = (tab: TabView): boolean => !["shell", "file", "diff", "history", "table", "console", "curl", "task"].includes(tab.tool);
+
+/** A file, or its changes. */
+const isCode = ({ tool }: TabView): boolean => tool === "file" || tool === "diff";
 
 function targetOf(key: string): Target {
   const slash = key.indexOf("/");
@@ -168,28 +175,21 @@ export function createCliApp(
   const pastChats = createChatHistory(api, openChat, importChats, chatMenu);
   const empty = h("div", { class: "empty", testid: "empty" }, emptyTop, pastChats.element);
   const host = h("div");
-  const changes = createChangesPanel(
+  const files = createFilesPanel(api, (path) => openFile(path), fileMenu);
+  const git = createGitPanel(
     api,
+    host,
+    () => {
+      void reload();
+      void files.refresh();
+      void currentTab()?.pane.refresh?.();
+    },
     (branch) => {
       // Switched in a terminal; the list on the left still shows the old one.
       if (branch !== findProject(spaces, selected)?.branch) void reload();
     },
-    (file) => {
-      if (file.status === "deleted") {
-        error = `${file.path} was deleted, so there is no file to open.`;
-        render();
-      } else {
-        openFile(file.path);
-      }
-    },
+    openDiff,
   );
-  const files = createFilesPanel(api, (path) => openFile(path), fileMenu);
-  const git = createGitPanel(api, host, () => {
-    void reload();
-    void changes.refresh();
-    void files.refresh();
-    void currentTab()?.pane.refresh?.();
-  });
   const databases = createDatabasePanel(api, host, {
     openTable,
     openConsole,
@@ -237,7 +237,6 @@ export function createCliApp(
   });
   const coreViews: RightView[] = [
     { id: "files", label: "Files", panel: files },
-    { id: "changes", label: "Changes", panel: changes },
     { id: "git", label: "Git", panel: git },
     { id: "databases", label: "DB", panel: databases },
   ];
@@ -280,7 +279,7 @@ export function createCliApp(
 
   function showRight(next: string | null): void {
     // It can be the one of a plugin that is off by now.
-    rightView = next === null || rightViews().some(({ id }) => id === next) ? next : "changes";
+    rightView = next === null || rightViews().some(({ id }) => id === next) ? next : "git";
     right.hidden = rightView === null;
     for (const { id, panel } of [...coreViews, ...builtIn, ...installed.views()]) panel.setOpen(id === rightView);
   }
@@ -353,7 +352,7 @@ export function createCliApp(
   /** Runs the command of a plugin in a tab of its own. */
   function openCommand(target: Target, plugin: string, title: string, start: StartCommand): void {
     error = null;
-    const tab = addTab(target, "task", null, () => createPane(api, target, "shell", () => {}, undefined, start));
+    const tab = addTab(target, "task", null, () => createPane(api, target, "shell", () => {}, undefined, start, openPlaces));
     Object.assign(tab, { plugin, title });
     render();
   }
@@ -657,7 +656,7 @@ export function createCliApp(
   function addProgram(tool: Tool, target: Target, chat?: string, asleep?: boolean): Tab {
     const create = (setTitle: (title: string | null) => void): Tab["pane"] =>
       // A shell reports its folder, which the header already shows.
-      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat);
+      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat, undefined, openPlaces);
     const tab = addTab(target, tool, null, create, asleep);
     tab.chat = chat;
     return tab;
@@ -747,7 +746,7 @@ export function createCliApp(
           path,
           setTitle,
           () => {
-            void changes.refresh();
+            void git.refresh();
             const project = findProject(spaces, target);
             if (tab.path && project && isChecked(project.path)) void installed.check(target, tab.path);
           },
@@ -759,6 +758,28 @@ export function createCliApp(
       );
     }
     if (line) currentTab()?.pane.reveal?.(line, column);
+  }
+
+  /** Opens what a word in a terminal names, or lets the user choose when that is in several places. */
+  function openPlaces(name: string, places: PlaceInFile[]): void {
+    if (host.hasChildNodes()) return;
+    const [only, ...others] = places;
+    if (!others.length) return openFile(only.path, only.line, only.column);
+    const definitions = places.map(({ path, line = 1, column = 1 }) => ({ path, line, column, text: name }));
+    openSymbolList(host, name, { definitions, certain: false, implementations: [], usages: [], total: 0 }, ["definitions"], openFile);
+  }
+
+  /** Shows in a tab what is different in a file since the last commit. */
+  function openDiff(file: ChangedFile): void {
+    const target = selected;
+    // A path that ends with a slash is a repository of its own.
+    if (!target || file.path.endsWith("/")) return;
+    error = null;
+    const open = currentGroup()?.tabs.find((tab) => tab.diff === file.path);
+    if (open) return selectTab(open.id);
+    const tab = addTab(target, "diff", null, () => createDiffPane(api, target, file, () => openFile(file.path)));
+    Object.assign(tab, { diff: file.path, title: `Changes: ${file.path.slice(file.path.lastIndexOf("/") + 1)}` });
+    render();
   }
 
   /** Opens something of a database in a tab, unless it is open already. */
@@ -884,7 +905,7 @@ export function createCliApp(
     } finally {
       // Also when only a part was copied.
       void files.refresh();
-      void changes.refresh();
+      void git.refresh();
     }
   }
 
@@ -904,7 +925,7 @@ export function createCliApp(
         }
         render();
         if (sameTarget(selected, place)) files.reveal(next);
-        void changes.refresh();
+        void git.refresh();
       },
     });
   }
@@ -921,7 +942,7 @@ export function createCliApp(
         await api.deleteEntry(place);
         removeTabs(filesIn(place, place.path));
         void files.refresh();
-        void changes.refresh();
+        void git.refresh();
       },
     });
   }
@@ -930,7 +951,7 @@ export function createCliApp(
     const reloadAll = async (): Promise<void> => {
       await Promise.all([
         files.refresh(),
-        changes.refresh(),
+        git.refresh(),
         ...filesIn(place, place.path).map((tab) => tab.pane.reload?.()),
       ]);
     };
@@ -1107,7 +1128,7 @@ export function createCliApp(
 
   /** Closes open files, never terminals or agents. `keep` stays open. */
   async function closeFiles(group: Group, keep?: Tab): Promise<void> {
-    const files = group.tabs.filter((tab) => tab.tool === "file" && tab !== keep);
+    const files = group.tabs.filter((tab) => isCode(tab) && tab !== keep);
     const unsaved = (await Promise.all(files.map(async (tab) => ((await tab.pane.isBusy()) ? tab : [])))).flat();
     const close = async (): Promise<void> => removeTabs(files, keep);
     if (!unsaved.length) return close();
@@ -1247,11 +1268,11 @@ export function createCliApp(
       items.push({ label: "Pin tab in all projects", testid: "pin-tab", run: () => pinTab(group, tab) });
     }
     const group = currentGroup();
-    const files = group?.tabs.filter((item) => item.tool === "file").length ?? 0;
+    const files = group?.tabs.filter(isCode).length ?? 0;
     if (group && files) {
       items.push({ label: "Close all code tabs", testid: "close-files", run: () => void closeFiles(group) });
     }
-    if (group && tab.tool === "file" && files > 1) {
+    if (group && isCode(tab) && files > 1) {
       items.push({ label: "Close other code tabs", testid: "close-other-files", run: () => void closeFiles(group, tab) });
     }
     if (found.group && tab.path) {
@@ -1391,8 +1412,14 @@ export function createCliApp(
   window.setInterval(() => {
     const tab = currentTab();
     // Not the past chats: that reads many megabytes.
-    if (!document.hidden && tab?.path) void tab.pane.refresh?.();
+    if (!document.hidden && (tab?.path || tab?.diff)) void tab.pane.refresh?.();
   }, FILE_REFRESH_MS);
+
+  window.setInterval(() => {
+    // Not while a dialog is open: it may ask whether to discard these edits.
+    if (!autoSaves() || host.hasChildNodes()) return;
+    for (const tab of allTabs()) void tab.pane.autoSave?.();
+  }, AUTO_SAVE_MS);
 
   // Branches and folders may have changed while another app was in front.
   window.addEventListener("focus", () => {
@@ -1407,7 +1434,7 @@ export function createCliApp(
 
   async function boot(): Promise<void> {
     await loadPlugins();
-    const stored = localStorage.getItem(RIGHT_KEY) ?? "changes";
+    const stored = localStorage.getItem(RIGHT_KEY) ?? "git";
     showRight(stored === "closed" ? null : stored);
     render();
     // Not awaited: reading the shell profile may take a second.

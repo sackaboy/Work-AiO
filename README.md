@@ -248,6 +248,8 @@ sidebar of the Jira and wiki window.
   files without asking. *Claude Code (asks first)* starts it with its permission prompts;
   choose that for a project you do not trust.
   `Shift+Enter` starts a new line in Claude Code and Codex.
+  Local images that an agent names on screen are shown small at the right of its terminal.
+  Click one to enlarge it, and click again or press `Esc` to shrink it; `×` hides it.
 - **AI Chat History** – past chats of the project with Claude Code and Codex, newest first.
   It is shown while no tab is open, and `＋` opens it as a tab. Click a chat to go on with
   it in a new tab, where Claude Code again does not ask before it acts. Chats started by
@@ -257,16 +259,17 @@ sidebar of the Jira and wiki window.
 - **Files** (right) – every file of the project, hidden ones included. Folders that hold
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an
-  agent, changed the file meanwhile, saving asks before it overwrites.
+  agent, changed the file meanwhile, saving asks before it overwrites. To save all open
+  files with changes every 5 seconds, turn that on in `⚙` → *Editor*.
   The file of the open tab is selected in the tree; `◎` turns that off and on.
   Right-click a file or folder to copy, paste, rename or delete it, to read it from disk
   again, or to show it in Finder. Pasting never replaces a file, and *Delete* asks first
   and moves to the Trash.
-- **Changes** (right) – files that are not committed yet. Click one to see its
-  difference from the last commit, or double-click to open the whole file.
-- **Git** (right) – branches and pull requests (merge requests on GitLab): switch,
-  create, merge, fetch, pull, push, and check out a pull request. *Commit* takes the
-  ticked files as they are on disk; what else is staged stays staged. A merge is committed with
+- **Git** (right) – changes, branches and pull requests (merge requests on GitLab): switch,
+  create, merge, fetch, pull, push, and check out a pull request. *Changes* lists the files that
+  are not committed yet. Click one for a short look at its difference from the last commit, or
+  double-click it to see the whole file in a tab, with added lines in green and removed ones in
+  red; *Open file* there opens it to edit. *Commit* takes the ticked files as they are on disk; what else is staged stays staged. A merge is committed with
   what it brought and nothing else. A rebase that a pull began is continued or aborted here too.
   *History* lists the commits of the current branch. Click one to see its message and files,
   and a file to see what the commit changed in it.
@@ -274,7 +277,7 @@ sidebar of the Jira and wiki window.
 - **DB** (right) – databases, see [below](#databases).
 - **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).
 
-The buttons at the top right switch between these five, and those that [plugins](#plugins) add; the
+The buttons at the top right switch between these four, and those that [plugins](#plugins) add; the
 active one hides the side. `⚙` next to them opens the settings of Carson CLI.
 
 **Account** in Git chooses who signs in to the server. *Automatic* takes `glab` for
@@ -282,7 +285,7 @@ GitLab, also self-hosted, and GitHub Desktop for GitHub. Carson CLI stores no to
 its own: `glab` answers from its configuration, and GitHub Desktop keeps its accounts in
 the Keychain, so macOS asks before they are read.
 
-Drag the inner edge of the left list or of Changes to resize it; double-click the edge
+Drag the inner edge of the left list or of the right side to resize it; double-click the edge
 to go back to the default width.
 
 | In a terminal | |
@@ -290,6 +293,7 @@ to go back to the default width.
 | `Cmd+C` / `Cmd+V` | Copy the selection / paste text or an image |
 | `Cmd+W` | Close the tab; it asks first when something still runs |
 | `Shift` twice | Search everywhere, see below |
+| `Cmd+Click` | Open the file or the class under the pointer in a tab, at its line, or show the image |
 | `Option+Click` | Move the cursor to where you click |
 | `Option+←` / `Option+→` | Move by word |
 | `Cmd+←` / `Cmd+→` | Go to the start / end of the line |
@@ -457,7 +461,7 @@ XML*) or from `.idea/codeStyles/Project.xml`.
 ### Plugins
 
 `⚙` at the top right opens the settings of Carson CLI, with a menu on the left: *Plugins*, *Appearance* for the theme
-and the file icons, *Code Style*, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
+and the file icons, *Editor*, *Code Style*, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
 it is off: *Curl*, the one that comes with the app, then has no list, no `▶` and no tabs, and keeps your requests.
 
 Others are installed from GitHub. *Plugins → Marketplace* suggests some: themes, Java, Maven and Go. The full list of plugins is at

@@ -4,16 +4,18 @@ use std::{
     fs, io,
     os::unix::fs::{MetadataExt, symlink},
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::spaces::repository_root;
+use crate::{spaces::repository_root, terminal::image_extension};
 
 /// Larger files are data rather than code, and would make the editor slow.
 pub(crate) const MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct FileContent {
@@ -141,8 +143,68 @@ fn is_in_sources(path: &Path) -> bool {
 pub fn read_file(directory: &Path, path: &str) -> Result<FileContent, String> {
     let bytes = read(&locate(directory, path)?)?;
     let version = version_of(&bytes);
+    Ok(FileContent {
+        text: text_of(bytes)?,
+        version,
+    })
+}
+
+/// A file that a text in a terminal names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FoundFile {
+    /// From the top of the disk.
+    pub path: String,
+    /// Where it is in the project, when it is a file that can be opened there.
+    pub inside: Option<String>,
+    /// In milliseconds since 1970.
+    pub modified: u64,
+}
+
+/// Looks for files by paths that start at the disk, at `home` (`~/`), at the
+/// folder of the terminal or at the top folder of the repository.
+pub fn find_files(directory: &Path, home: &Path, paths: &[String]) -> Vec<Option<FoundFile>> {
+    let root = project_root(directory).ok();
+    let find = |path: &String| {
+        let places = match path.strip_prefix("~/") {
+            Some(path) => vec![home.join(path)],
+            None => [Some(directory), root.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(|folder| folder.join(path))
+                .collect(),
+        };
+        let (file, metadata) = places.iter().find_map(|place| {
+            let file = place.canonicalize().ok()?;
+            let metadata = file.metadata().ok().filter(fs::Metadata::is_file)?;
+            Some((file, metadata))
+        })?;
+        let path = path_text(&file).ok()?;
+        let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(FoundFile {
+            inside: place_of(directory, &path)
+                .ok()
+                .and_then(|(_, inside)| path_text(&inside).ok()),
+            path,
+            modified: modified.as_millis() as u64,
+        })
+    };
+    paths.iter().map(find).collect()
+}
+
+/// Reads an image, wherever it is. Nothing but images: the content decides.
+pub fn read_image(file: &Path) -> Result<Vec<u8>, String> {
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
+        return Err("this is not a file, or it is too large to show".to_owned());
+    }
+    let bytes = fs::read(file).map_err(|error| error.to_string())?;
+    image_extension(&bytes).ok_or("this is not a known image")?;
+    Ok(bytes)
+}
+
+pub(crate) fn text_of(bytes: Vec<u8>) -> Result<String, String> {
     match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Ok(FileContent { text, version }),
+        Ok(text) if !text.contains('\0') => Ok(text),
         _ => Err("this is not a text file".to_owned()),
     }
 }

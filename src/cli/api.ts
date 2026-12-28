@@ -82,6 +82,12 @@ export interface FileDiff {
   lines: DiffLine[];
 }
 
+/** A whole file in the last commit and on disk; null where there is no such file. */
+export interface FileVersions {
+  before: string | null;
+  after: string | null;
+}
+
 export interface Commit {
   id: string;
   short: string;
@@ -111,6 +117,16 @@ export interface FileContent {
   text: string;
   /** Changes whenever the content does. */
   version: string;
+}
+
+/** A file on this computer that a text names. */
+export interface FoundFile {
+  /** From the top of the disk. */
+  path: string;
+  /** Where it is in the project; null when it is somewhere else. */
+  inside: string | null;
+  /** In milliseconds since 1970. */
+  modified: number;
 }
 
 export interface Entry {
@@ -266,6 +282,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   listChanges(target: Target): Promise<Changes>;
   /** Difference between the last commit and the file on disk. */
   readDiff(target: Target, path: string, status: FileStatus): Promise<FileDiff>;
+  /** `oldPath` is where a renamed file was in the last commit. */
+  readVersions(target: Target, path: string, oldPath: string | null): Promise<FileVersions>;
   /** The last `limit` commits of the current branch. */
   listCommits(target: Target, limit: number): Promise<CommitLog>;
   readCommit(target: Target, id: string): Promise<CommitDetails>;
@@ -274,6 +292,10 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   /** Lists a folder; null is the project itself. */
   listDirectory(target: Target, path: string | null): Promise<Folder>;
   readFile(target: Target, path: string): Promise<FileContent>;
+  /** Looks for files by paths as they are written in a terminal; null for each one that is not there. */
+  findFiles(target: Target, paths: string[]): Promise<Array<FoundFile | null>>;
+  /** Reads an image anywhere on this computer, by the path of a found file. */
+  readImage(path: string): Promise<ArrayBuffer>;
   /** `text` as the file at `path` would be in a code style, which is XML of IntelliJ. Nothing is saved. */
   formatCode(target: Target, path: string, text: string, style: string): Promise<string>;
   /**
@@ -347,11 +369,14 @@ export const tauriCliApi: CliApi = {
 
   listChanges: ({ spaceId, project }) => invoke("list_changes", { spaceId, project }),
   readDiff: ({ spaceId, project }, path, status) => invoke("read_diff", { spaceId, project, path, status }),
+  readVersions: ({ spaceId, project }, path, oldPath) => invoke("read_versions", { spaceId, project, path, oldPath }),
   listCommits: ({ spaceId, project }, limit) => invoke("list_commits", { spaceId, project, limit }),
   readCommit: ({ spaceId, project }, id) => invoke("read_commit", { spaceId, project, id }),
   readCommitDiff: ({ spaceId, project }, id, path) => invoke("read_commit_diff", { spaceId, project, id, path }),
   listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
+  findFiles: ({ spaceId, project }, paths) => invoke("find_files", { spaceId, project, paths }),
+  readImage: (path) => invoke("read_image", { path }),
   formatCode: ({ spaceId, project }, path, text, style) => invoke("format_code", { spaceId, project, path, text, style }),
   writeFile: ({ spaceId, project }, path, text, version) =>
     invoke("write_file", { spaceId, project, path, text, version }),
