@@ -8,7 +8,7 @@ import { createCliApp } from "../cli/app";
 import type { Manifest, Plugin, Preview, Problem } from "../cli/plugins/api";
 import type { StartCommand } from "../cli/plugins/installed";
 import type { createTerminalPane } from "../cli/terminal";
-import { all, byId, click, flush, maybe, type } from "./helpers";
+import { all, byId, click, draftKept, flush, maybe, type } from "./helpers";
 
 let root: HTMLElement;
 
@@ -332,7 +332,7 @@ describe("Commands", () => {
 describe("Checks", () => {
   const save = async (view: EditorView): Promise<void> => {
     view.dispatch({ changes: { from: 0, insert: "// a\n" } });
-    click(byId(root, "editor-save"));
+    click(byId(view.dom.closest<HTMLElement>(".editor-pane")!, "editor-save"));
     await flush();
   };
 
@@ -375,6 +375,7 @@ describe("Checks", () => {
 
     // Another kind of file is not for this check.
     await save(await openFile("a.txt"));
+    expect(api.writeFile).toHaveBeenCalledTimes(3);
     expect(api.runPluginCheck).toHaveBeenCalledTimes(1);
   });
 
@@ -405,6 +406,7 @@ describe("Checks", () => {
     await checkFile();
     expect(api.runPluginCheck).not.toHaveBeenCalled();
     expect(byId(root, "notice").textContent).toContain("Save main.go first");
+    await draftKept();
   });
 
   it("run one at a time, and once for what was saved several times", async () => {

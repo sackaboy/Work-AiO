@@ -16,7 +16,7 @@ import type {
 } from "../cli/curl/api";
 import { formatJson } from "../cli/curl/json";
 import { emptyRequest, finalUrl, moveTo, withPaths } from "../cli/curl/pane";
-import { all, byId, click, flush, maybe, type } from "./helpers";
+import { all, byId, click, draftKept, flush, maybe, type } from "./helpers";
 
 let root: HTMLElement;
 
@@ -255,6 +255,7 @@ describe("Run buttons", () => {
     // The list of requests comes up on the right.
     expect(byId(root, "curl-panel").hidden).toBe(false);
     expect(api.sendRequest).not.toHaveBeenCalled();
+    await draftKept();
   });
 
   it("let the user choose between several paths", async () => {
@@ -405,6 +406,7 @@ describe("The code of a request", () => {
     expect(titles()).toEqual(["A.java ●", "a"]);
     expect(root.querySelector('.tab.active')!.textContent).toContain("A.java");
     expect(cursorLine()).toBe(3);
+    await draftKept();
   });
 
   it("opens in a new tab from the list, and says when the method is gone", async () => {
@@ -567,7 +569,11 @@ describe("Export", () => {
     const save = async (format: string, signIn = false): Promise<[string, string]> => {
       type(byId(root, "curl-export-format"), format);
       byId<HTMLInputElement>(root, "curl-export-sign-in").checked = signIn;
+      const before = api.saveCurlExport.mock.calls.length;
       await submit();
+      // What writes YAML is loaded when it is needed first, which can take a while.
+      await vi.waitFor(() => expect(api.saveCurlExport).toHaveBeenCalledTimes(before + 1));
+      await flush();
       return api.saveCurlExport.mock.lastCall!;
     };
     const menuOf = (row: HTMLElement): void => {
