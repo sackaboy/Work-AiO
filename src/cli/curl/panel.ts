@@ -14,6 +14,7 @@ export interface CurlPanelEvents {
   open(saved: SavedRequest): void;
   /** A request that is not kept yet. */
   create(): void;
+  openSamples(): void;
   renamed(id: number, name: string): void;
   openCode(source: CodeSource): void;
 }
@@ -39,14 +40,15 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     type: "button",
     class: "icon-button files-follow",
     testid: "curl-add",
-    title: "New, import or export",
-    "aria-label": "New, import or export",
+    title: "New, sample variables, import or export",
+    "aria-label": "New, sample variables, import or export",
     text: "＋",
     on: {
       click: () =>
         openMenu(host, add, [
           { label: "New request", testid: "curl-new-request", run: events.create },
           { label: "New folder…", testid: "curl-new-folder", run: () => newFolder(null) },
+          { label: "Sample variables", testid: "curl-open-samples", run: events.openSamples },
           { label: "Import…", testid: "curl-import", run: () => file.click() },
           { label: "Export all…", testid: "curl-export", run: () => exportFile("CarsonCurl", (all) => folderOf(all, null, "CarsonCurl")) },
         ]),

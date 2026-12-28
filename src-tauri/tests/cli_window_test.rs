@@ -123,6 +123,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::find_request_code,
             curl::send_request,
             curl::stop_request,
+            curl::list_curl_samples,
+            curl::save_curl_samples,
             curl::list_curl,
             curl::save_curl_request,
             curl::import_curl,
@@ -308,6 +310,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" } }),
         ),
         ("stop_request", json!({ "id": "a" })),
+        ("list_curl_samples", json!({})),
+        ("save_curl_samples", json!({ "samples": [] })),
         ("list_curl", json!({})),
         (
             "save_curl_request",
@@ -388,6 +392,11 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         kept.deserialize::<Value>().unwrap(),
         json!({ "folders": [], "requests": [saved] })
     );
+    let samples = json!([{ "name": "userId", "value": "42" }]);
+    let save = InvokeBody::Json(json!({ "samples": samples }));
+    call(&cli, "save_curl_samples", save).unwrap();
+    let kept = call(&cli, "list_curl_samples", InvokeBody::Json(json!({}))).unwrap();
+    assert_eq!(kept.deserialize::<Value>().unwrap(), samples);
     let folder = std::env::temp_dir().join(format!("carson-window-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let init = std::process::Command::new("git")

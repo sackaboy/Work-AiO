@@ -81,6 +81,12 @@ export interface SavedRequest {
   request: CurlRequest;
 }
 
+/** A value that fills in what has its name in the requests made from code. */
+export interface CurlSample {
+  name: string;
+  value: string;
+}
+
 export interface SavedCurl {
   folders: Folder[];
   requests: SavedRequest[];
@@ -119,6 +125,9 @@ export interface CurlApi {
   /** `id` is for stopping it. */
   sendRequest(id: string, request: Outgoing): Promise<Answer>;
   stopRequest(id: string): Promise<void>;
+  listCurlSamples(): Promise<CurlSample[]>;
+  /** They take the place of all that were kept before. */
+  saveCurlSamples(samples: CurlSample[]): Promise<void>;
   listCurl(): Promise<SavedCurl>;
   /** Resolves to its id. */
   saveCurlRequest(input: SavedRequest): Promise<number>;
@@ -141,6 +150,8 @@ export const tauriCurlApi: CurlApi = {
     invoke("find_request_code", { spaceId: space_id, project, root, place, text }),
   sendRequest: (id, request) => invoke("send_request", { id, request }),
   stopRequest: (id) => invoke("stop_request", { id }),
+  listCurlSamples: () => invoke("list_curl_samples"),
+  saveCurlSamples: (samples) => invoke("save_curl_samples", { samples }),
   listCurl: () => invoke("list_curl"),
   saveCurlRequest: (input) => invoke("save_curl_request", { input }),
   importCurl: (folders) => invoke("import_curl", { folders }),

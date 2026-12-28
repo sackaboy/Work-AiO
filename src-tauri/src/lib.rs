@@ -240,6 +240,8 @@ pub fn run() {
             commands::curl::find_request_code,
             commands::curl::send_request,
             commands::curl::stop_request,
+            commands::curl::list_curl_samples,
+            commands::curl::save_curl_samples,
             commands::curl::list_curl,
             commands::curl::save_curl_request,
             commands::curl::import_curl,

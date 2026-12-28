@@ -3,10 +3,15 @@ import type { CliApi, Target } from "../api";
 import { openMenu } from "../menu";
 import type { BuiltInPlugin } from "../plugins/registry";
 import { sameTarget } from "../spaces";
+import type { TerminalPane } from "../terminal";
 import type { CodeSource, CurlRequest, SavedCurl } from "./api";
 import { codeName, createCurlPane, type CurlPane, emptyRequest, withPaths } from "./pane";
 import { createCurlPanel } from "./panel";
 import { type RunChoice, runButtons } from "./runButtons";
+import { createSamplesPane } from "./samples";
+
+/** The `place` of the tab with the sample variables. */
+export const SAMPLES = "curl:samples";
 
 /** A tab as far as CarsonCurl has to know it. */
 interface CurlTab {
@@ -30,7 +35,7 @@ export interface CurlHost {
   openFile(path: string, line?: number): void;
   /** The tabs that a project shows, or those of all projects. */
   tabs(target?: Target): CurlTab[];
-  addTab(target: Target, create: (setTitle: (title: string | null) => void) => CurlPane): CurlTab;
+  addTab(target: Target, create: (setTitle: (title: string | null) => void) => TerminalPane & CurlTab["pane"]): CurlTab;
   selectTab(id: number): void;
   /** Shows the list of requests, unless the right side is closed. */
   showPanel(): void;
@@ -51,6 +56,7 @@ export function createCurlPlugin(api: CliApi, host: CurlHost): BuiltInPlugin {
   const panel = createCurlPanel(api, host.element, {
     open: ({ id, name, request }) => openCurl(host.selected(), `curl:${id}`, { id, name, request, notes: [] }),
     create: () => newRequest(host.selected()),
+    openSamples,
     openCode: (source) => void openCode(source),
     renamed(id, name) {
       for (const tab of host.tabs()) if (tab.place === `curl:${id}`) tab.pane.rename?.(name);
@@ -78,6 +84,16 @@ export function createCurlPlugin(api: CliApi, host: CurlHost): BuiltInPlugin {
     );
     tab.place = place;
     tab.pane.focus();
+  }
+
+  /** There is one tab for them, or two could save over each other. */
+  function openSamples(): void {
+    const target = host.selected();
+    const found = host.tabs().find((tab) => tab.place === SAMPLES);
+    if (!found && !target) return host.report("Choose a project first: its tabs are where the variables open.");
+    host.report(null);
+    if (found) return host.selectTab(found.id);
+    host.addTab(target!, (setTitle) => createSamplesPane(api, setTitle)).place = SAMPLES;
   }
 
   /** Shows the method that a request was made from, in the tab of its file if there is one. */

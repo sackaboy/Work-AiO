@@ -4,7 +4,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliApi, Space, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import type { Answer, CodeSource, CurlRequest, ImportFolder, PreparedRequest, SavedCurl, SavedRequest } from "../cli/curl/api";
+import type {
+  Answer,
+  CodeSource,
+  CurlRequest,
+  CurlSample,
+  ImportFolder,
+  PreparedRequest,
+  SavedCurl,
+  SavedRequest,
+} from "../cli/curl/api";
 import { formatJson } from "../cli/curl/json";
 import { emptyRequest, finalUrl, moveTo, withPaths } from "../cli/curl/pane";
 import { all, byId, click, flush, maybe, type } from "./helpers";
@@ -69,6 +78,8 @@ async function openApp(prepared: PreparedRequest) {
     importCurl: vi.fn(async (_folders: ImportFolder[]) => {}),
     sendRequest: vi.fn(async () => answer()),
     stopRequest: vi.fn(async () => {}),
+    listCurlSamples: vi.fn(async (): Promise<CurlSample[]> => [{ name: "userId", value: "42" }]),
+    saveCurlSamples: vi.fn(async (_samples: CurlSample[]) => {}),
     listCurl: vi.fn(async () => structuredClone(kept)),
     saveCurlRequest: vi.fn(async (input: SavedRequest) => {
       const id = input.id ?? (last += 1);
@@ -300,6 +311,71 @@ describe("Run buttons", () => {
     api.prepareRequest.mockRejectedValue("this endpoint is not there any more");
     await run();
     expect(byId(root, "notice").textContent).toBe("this endpoint is not there any more");
+  });
+});
+
+describe("Sample variables", () => {
+  const open = async (): Promise<void> => {
+    click(byId(root, "curl-add"));
+    click(byId(root, "curl-open-samples"));
+    await flush();
+  };
+  const names = (): string[] => all<HTMLInputElement>(root, "curl-sample-name").map((box) => box.value);
+
+  it("are added, changed and removed in a tab of their own", async () => {
+    const { api, titles } = await openApp({ name: "a", request: request(), notes: [] });
+    await open();
+    expect(titles()).toEqual(["A.java", "Sample variables"]);
+    expect(names()).toEqual(["userId"]);
+
+    click(byId(root, "curl-sample-add"));
+    // Nothing is typed yet, so there is nothing to save.
+    expect(titles()[1]).toBe("Sample variables");
+    type(all<HTMLInputElement>(root, "curl-sample-name")[1], "lang");
+    type(all<HTMLInputElement>(root, "curl-sample-value")[1], "vi");
+    type(all<HTMLInputElement>(root, "curl-sample-value")[0], "43");
+    expect(titles()[1]).toBe("Sample variables ●");
+    click(byId(root, "curl-samples-save"));
+    await flush();
+    expect(api.saveCurlSamples).toHaveBeenLastCalledWith([{ name: "userId", value: "43" }, { name: "lang", value: "vi" }]);
+    expect(titles()[1]).toBe("Sample variables");
+
+    click(all(root, "curl-sample-remove")[0]);
+    expect(names()).toEqual(["lang"]);
+    byId(root, "curl-sample-name").dispatchEvent(new KeyboardEvent("keydown", { key: "s", metaKey: true, bubbles: true }));
+    await flush();
+    expect(api.saveCurlSamples).toHaveBeenLastCalledWith([{ name: "lang", value: "vi" }]);
+  });
+
+  it("have one tab, which asks before changes are lost", async () => {
+    const { api, titles } = await openApp({ name: "a", request: request(), notes: [] });
+    await open();
+    type(byId(root, "curl-sample-name"), "mine");
+    await open();
+    expect(titles()).toEqual(["A.java", "Sample variables ●"]);
+    expect(names()).toEqual(["mine"]);
+
+    api.saveCurlSamples.mockRejectedValue("“a” and “A” are the same name");
+    click(byId(root, "curl-samples-save"));
+    await flush();
+    expect(byId(root, "curl-samples-status").textContent).toBe("“a” and “A” are the same name");
+    expect(titles()[1]).toBe("Sample variables ●");
+
+    click(all(root, "tab-close")[1]);
+    await flush();
+    expect(byId(root, "dialog").textContent).toContain("The list of sample variables has changes");
+    await submit();
+    expect(titles()).toEqual(["A.java"]);
+  });
+
+  it("cannot be saved over when they could not be read", async () => {
+    const { api } = await openApp({ name: "a", request: request(), notes: [] });
+    api.listCurlSamples.mockRejectedValue("database lock poisoned");
+    await open();
+    expect(byId(root, "curl-samples-status").textContent).toBe("database lock poisoned");
+    click(byId(root, "curl-samples-save"));
+    await flush();
+    expect(api.saveCurlSamples).not.toHaveBeenCalled();
   });
 });
 

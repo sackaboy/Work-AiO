@@ -2,16 +2,19 @@
 
 pub mod config;
 mod example;
+pub mod samples;
 pub mod send;
 pub mod store;
 
-use std::{collections::BTreeMap, path::Path, rc::Rc};
+use std::{collections::BTreeMap, path::Path, rc::Rc, sync::LazyLock};
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use self::{
     config::{Config, DEFAULT, Environment, is_production, module_of, with_scheme},
     example::{Annotation, Json, Place, Types, Variable, find, parameters, unknown_constant},
+    samples::Sample,
 };
 use crate::endpoints::{Handler, end_of_brackets, handlers, joined, without_comments};
 
@@ -130,12 +133,14 @@ pub fn find_place(directory: &Path, place: &CodePlace, source: &str) -> Option<u
 }
 
 /// Makes the request of the annotation at `line`; `index` is the place of its path.
+/// `samples` fill in what has their names.
 pub fn prepare(
     directory: &Path,
     path: &str,
     source: &str,
     line: usize,
     index: usize,
+    samples: &[Sample],
 ) -> Result<Prepared, String> {
     let handler = handlers(directory, path, source)
         .into_iter()
@@ -149,7 +154,8 @@ pub fn prepare(
     let types = Types::new(directory, path, source, naming, is_client);
     let mut notes = Vec::new();
 
-    let inputs = Inputs::read(&handler, &types, &Place::new(path), path.ends_with(".kt"));
+    let mut inputs = Inputs::read(&handler, &types, &Place::new(path), path.ends_with(".kt"));
+    inputs.fill(samples);
     let mut request = CurlRequest {
         method: match handler.method.split(',').next() {
             Some("ANY") | None if inputs.body.is_some() => "POST".to_owned(),
@@ -204,6 +210,11 @@ pub fn prepare(
             }
         }
     }
+    // `{server}` waits for an environment to be chosen.
+    let address = request.url.strip_prefix("{server}");
+    request.variables = variables_in(address.unwrap_or(&request.url))
+        .filter_map(|name| Some((name.to_owned(), samples::find(samples, name)?.to_owned())))
+        .collect();
     if request.url.contains("${") {
         notes.push(format!(
             "The settings of the project do not say what {} is.",
@@ -216,13 +227,20 @@ pub fn prepare(
         let own = |item: &Environment| item.headers.iter().find(|own| own.name == *name).cloned();
         // Its value comes with the environment, once that is chosen.
         let is_open = request.environment.is_none() && !request.environments.is_empty();
-        let header = match places.next().and_then(own) {
+        let mut header = match places.next().and_then(own) {
             Some(_) if is_open => field(name, "", false),
             Some(header) => header,
             None => config.header(name, value, module, DEFAULT),
         };
         // `{method}` is worked out by the code of the client.
         if name.is_empty() || header.value.contains('{') {
+            continue;
+        }
+        // What the settings say comes first, also when only another environment has it.
+        let mut others = request.environments.iter().filter_map(own);
+        let is_known = !header.value.is_empty() || others.any(|own| own.enabled);
+        if !is_known && samples::fill(samples, &mut header) {
+            request.headers.push(header);
             continue;
         }
         let unset: Vec<&str> = request
@@ -252,7 +270,12 @@ pub fn prepare(
         if let Some(Json::Object(fields)) = &inputs.body {
             form.extend(fields.iter().map(|(name, _)| name.clone()));
         }
-        let pairs: Vec<String> = form.iter().map(|name| format!("{name}=")).collect();
+        let pair = |name: &String| {
+            let value = samples::find(samples, name).unwrap_or_default();
+            let value: String = url::form_urlencoded::byte_serialize(value.as_bytes()).collect();
+            format!("{name}={value}")
+        };
+        let pairs: Vec<String> = form.iter().map(pair).collect();
         request.body = pairs.join("&");
         let kind = "application/x-www-form-urlencoded";
         request.headers.insert(0, field("Content-Type", kind, true));
@@ -300,6 +323,16 @@ fn field(name: &str, value: &str, enabled: bool) -> Field {
     }
 }
 
+/// The names in `/orders/{id}`, but not those of settings, as in `${orders.url}`.
+fn variables_in(url: &str) -> impl Iterator<Item = &str> {
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\$?)\{([^{}]+)\}").unwrap());
+    VARIABLE
+        .captures_iter(url)
+        .map(|found| found.extract::<2>().1)
+        .filter(|[mark, _]| mark.is_empty())
+        .map(|[_, name]| name)
+}
+
 /// `{id:[0-9]{1,3}}` becomes `{id}`.
 fn plain_variables(url: &str) -> String {
     let mut done = String::new();
@@ -342,6 +375,28 @@ impl Inputs {
             inputs.add(&parameter, handler, types, place);
         }
         inputs
+    }
+
+    /// What the user keeps for a name comes before what the code says.
+    fn fill(&mut self, samples: &[Sample]) {
+        for field in self.params.iter_mut().chain(&mut self.headers) {
+            // The name of a cookie is in the value of its header.
+            let Some((name, _)) = field
+                .value
+                .split_once('=')
+                .filter(|_| field.name == "Cookie")
+            else {
+                samples::fill(samples, field);
+                continue;
+            };
+            if let Some(value) = samples::find(samples, name) {
+                field.value = format!("{name}={value}");
+                field.enabled = true;
+            }
+        }
+        if let Some(body) = &mut self.body {
+            body.fill(samples);
+        }
     }
 
     fn add(&mut self, parameter: &Variable, handler: &Handler, types: &Types, place: &Rc<Place>) {

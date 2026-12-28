@@ -5,6 +5,7 @@ use tauri::{Runtime, State, WebviewWindow};
 use super::cli::{Repo, require_cli, save_text};
 use crate::curl::{
     self, CodePlace, Prepared, RunPoint, Source,
+    samples::Sample,
     send::{Answer, Outgoing, Requests},
     store::{FolderInput, ImportFolder, Saved, SavedRequest},
 };
@@ -50,7 +51,8 @@ pub fn prepare_request<R: Runtime>(
 ) -> Result<Prepared, String> {
     require_curl(&window, &repository)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    let mut prepared = curl::prepare(&directory, &path, &text, line, index)?;
+    let samples = repository.curl_samples()?;
+    let mut prepared = curl::prepare(&directory, &path, &text, line, index, &samples)?;
     prepared.request.source = Some(Source {
         space_id,
         project,
@@ -111,6 +113,25 @@ pub fn stop_request<R: Runtime>(
     require_cli(&window)?;
     running.stop(&id);
     Ok(())
+}
+
+#[tauri::command]
+pub fn list_curl_samples<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+) -> Result<Vec<Sample>, String> {
+    require_curl(&window, &repository)?;
+    repository.curl_samples()
+}
+
+#[tauri::command]
+pub fn save_curl_samples<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    samples: Vec<Sample>,
+) -> Result<(), String> {
+    require_curl(&window, &repository)?;
+    repository.save_curl_samples(&samples)
 }
 
 #[tauri::command]

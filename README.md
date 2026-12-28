@@ -343,6 +343,14 @@ Parameters, headers and the JSON body are filled in from the parameters of the m
 with the names that Jackson gives them. Those that can be left out are not ticked. Types of libraries are not part of
 the project; the tab names them. `{id}` in an address has to be filled in under *Params*.
 
+`＋` → *Sample variables* opens a tab where you keep values for names, such as `userId` = `42`, for all projects. The next
+time you press `▶`, they fill in the variables of the address, parameters, headers, cookies, form fields and fields of
+the JSON body that have the same name, and what they fill in is ticked. Capitals, `_` and `-` make no difference, so
+`userId`, `user_id` and `User-Id` are one variable. They come before the default values and examples in the code, but not
+before a header that the code or the settings of the project give. A value that does not fit the type of a field in the
+body, such as `abc` for a number, is not used there. Saved and imported requests do not change. The values are stored on
+this Mac as you write them.
+
 *Save* (`Cmd+S`) keeps a request in the **Curl** list on the right, which is the same in all projects. Right-click a
 folder or a request there to add a folder in it, or to rename, move or delete it; what is in a deleted folder moves up.
 Requests are stored on this Mac as you write them, tokens in headers included, also those that the settings of the

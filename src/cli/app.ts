@@ -4,7 +4,7 @@ import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
 import type { ChangedFile, Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import type { CurlPane } from "./curl/pane";
-import { createCurlPlugin } from "./curl/plugin";
+import { createCurlPlugin, SAMPLES } from "./curl/plugin";
 import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
@@ -1169,9 +1169,10 @@ export function createCliApp(
       return;
     }
     if (tab.tool === "curl") {
+      const name = tab.place === SAMPLES ? "The list of sample variables" : `The request ${tab.title?.replace(/ ●$/, "")}`;
       openConfirmDialog(host, {
         title: "Discard changes?",
-        message: `The request ${tab.title?.replace(/ ●$/, "")} has changes that are not saved. Closing the tab discards them.`,
+        message: `${name} has changes that are not saved. Closing the tab discards them.`,
         confirmLabel: "Discard changes",
         confirm: close,
       });

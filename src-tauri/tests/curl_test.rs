@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use work_noti::{
     curl::{
         self, CurlRequest, Prepared,
+        samples::Sample,
         send::{Outgoing, Requests},
         store::{FolderInput, ImportFolder, SavedRequest},
     },
@@ -37,10 +38,14 @@ impl Project {
 
     /// Runs the endpoint whose method in the code has this name.
     fn run(&self, path: &str, name: &str) -> Prepared {
+        self.run_with(path, name, &[])
+    }
+
+    fn run_with(&self, path: &str, name: &str, samples: &[Sample]) -> Prepared {
         let source = fs::read_to_string(self.0.join(path)).unwrap();
         curl::run_points(&self.0, path, &source)
             .iter()
-            .map(|point| curl::prepare(&self.0, path, &source, point.line, 0).unwrap())
+            .map(|point| curl::prepare(&self.0, path, &source, point.line, 0, samples).unwrap())
             .find(|prepared| prepared.name == name)
             .unwrap_or_else(|| panic!("no {name}"))
     }
@@ -224,9 +229,9 @@ fn makes_the_request_of_a_controller() {
         ["+Content-Type=application/json", "+x-lang="]
     );
     assert!(request.environments.is_empty());
-    let second = curl::prepare(&project.0, path, CONTROLLER, 10, 1).unwrap();
+    let second = curl::prepare(&project.0, path, CONTROLLER, 10, 1, &[]).unwrap();
     assert_eq!(second.request.url, "http://localhost:8080/v1/orders/new");
-    assert!(curl::prepare(&project.0, path, CONTROLLER, 11, 0).is_err());
+    assert!(curl::prepare(&project.0, path, CONTROLLER, 11, 0, &[]).is_err());
 
     let list = project.run(path, "list").request;
     assert_eq!(list.method, "GET");
@@ -954,7 +959,7 @@ class Outer {
     let places: Vec<_> = curl::run_points(&project.0, "Outer.java", code)
         .iter()
         .map(|point| {
-            let made = curl::prepare(&project.0, "Outer.java", code, point.line, 0).unwrap();
+            let made = curl::prepare(&project.0, "Outer.java", code, point.line, 0, &[]).unwrap();
             assert!(made.request.source.is_none());
             made.place
         })
@@ -1038,6 +1043,133 @@ fn imports_all_of_a_file_or_nothing() {
     );
     // Kept before the code of requests was known.
     assert!(saved.requests[0].request.source.is_none());
+}
+
+fn samples(all: &[(&str, &str)]) -> Vec<Sample> {
+    all.iter()
+        .map(|(name, value)| Sample {
+            name: (*name).to_owned(),
+            value: (*value).to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn fills_in_the_samples_of_the_user() {
+    let project = Project::new(
+        "samples",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@RestController\n@RequestMapping(\"/users/{userId}\")\npublic class A {\n  @PostMapping(\"/orders/{other}\")\n  void one(@PathVariable Long userId, @RequestParam(required = false) String memo, @RequestParam(defaultValue = \"20\") int size, @RequestParam String left, @RequestHeader(\"User-Id\") String user, @CookieValue(\"sid\") String sid, @RequestBody Order order) {}\n}\nclass Order { String memo; int size; boolean gift; List<Long> ids; List<Item> items; Money price; String left; }\nclass Item { String userId; long amount; }\n",
+            ),
+            (
+                "src/main/java/a/F.java",
+                "package a;\n@Path(\"/f\")\npublic class F {\n  @POST @Consumes(MediaType.APPLICATION_FORM_URLENCODED)\n  void form(@FormParam(\"memo\") String memo, @FormParam(\"b\") String b) {}\n}\n",
+            ),
+        ],
+    );
+    let mine = samples(&[
+        ("user_id", "42"),
+        ("MEMO", "a \"b\"&"),
+        ("size", "50"),
+        ("gift", "perhaps"),
+        ("ids", "7"),
+        ("price", "{\"won\": 1}"),
+        ("left", ""),
+        ("sid", "s"),
+        ("amount", "12345678901234567890"),
+    ]);
+    let one = project.run_with("src/main/java/a/A.java", "one", &mine);
+    let request = &one.request;
+    assert_eq!(
+        request.url,
+        "http://localhost:8080/users/{userId}/orders/{other}"
+    );
+    let variables: Vec<_> = request.variables.iter().collect();
+    assert_eq!(variables, [(&"userId".to_owned(), &"42".to_owned())]);
+    // An empty one fills in nothing.
+    assert_eq!(
+        fields(&request.params),
+        ["+memo=a \"b\"&", "+size=50", "+left="]
+    );
+    assert_eq!(
+        fields(&request.headers),
+        [
+            "+Content-Type=application/json",
+            "+User-Id=42",
+            "+Cookie=sid=s"
+        ]
+    );
+    // What does not fit the type of a field leaves its example.
+    assert_eq!(
+        body(&one),
+        json!({
+            "memo": "a \"b\"&",
+            "size": 50,
+            "gift": true,
+            "ids": [7],
+            "items": [{ "userId": "42", "amount": 12_345_678_901_234_567_890_u64 }],
+            "price": { "won": 1 },
+            "left": "string"
+        })
+    );
+    let form = project.run_with("src/main/java/a/F.java", "form", &mine);
+    assert_eq!(form.request.body, "memo=a+%22b%22%26&b=");
+}
+
+#[test]
+fn samples_do_not_replace_what_the_settings_say() {
+    let project = Project::new(
+        "samples-client",
+        &[
+            (
+                "src/main/java/a/A.java",
+                "package a;\n@FeignClient(name = \"a\", url = \"${a.url}\")\ninterface A {\n  @GetMapping(value = \"/x\", headers = {\"X-Key=${a.key}\", \"X-Open=${a.open}\", \"X-App=shop\"}) void one();\n}\n",
+            ),
+            (
+                "src/main/resources/application-prd.yml",
+                "a:\n  url: https://prd.test\n  key: secret\n",
+            ),
+        ],
+    );
+    let mine = samples(&[
+        ("server", "https://prd.test"),
+        ("X-Key", "mine"),
+        ("X-Open", "mine"),
+        ("X-App", "mine"),
+    ]);
+    let one = project.run_with("src/main/java/a/A.java", "one", &mine);
+    // It still waits for the environment to be chosen.
+    assert_eq!(one.request.url, "{server}/x");
+    assert!(one.request.variables.is_empty());
+    assert_eq!(
+        fields(&one.request.headers),
+        ["-X-Key=", "+X-Open=mine", "+X-App=shop"]
+    );
+    assert_eq!(one.notes.len(), 1, "{:?}", one.notes);
+}
+
+#[test]
+fn keeps_samples_with_one_for_each_name() {
+    let repository = Repository::in_memory().unwrap();
+    assert!(repository.curl_samples().unwrap().is_empty());
+    let mine = samples(&[("userId", "42"), ("memo", "")]);
+    repository.save_curl_samples(&mine).unwrap();
+    assert_eq!(repository.curl_samples().unwrap(), mine);
+
+    let same = samples(&[("userId", "1"), ("USER_ID", "2")]);
+    let error = repository.save_curl_samples(&same).unwrap_err();
+    assert_eq!(error, "“userId” and “USER_ID” are the same name");
+    assert!(
+        repository
+            .save_curl_samples(&samples(&[(" ", "1")]))
+            .is_err()
+    );
+    assert_eq!(repository.curl_samples().unwrap(), mine);
+
+    repository.save_curl_samples(&mine[1..]).unwrap();
+    assert_eq!(repository.curl_samples().unwrap(), mine[1..]);
 }
 
 #[test]

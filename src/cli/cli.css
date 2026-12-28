@@ -1786,6 +1786,10 @@ input {
   overflow-y: auto;
 }
 
+.curl-fields > .db-hint {
+  margin-bottom: 10px;
+}
+
 .curl-field {
   display: flex;
   align-items: center;
