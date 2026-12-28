@@ -1,6 +1,7 @@
 import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
 import type { CliApi, Entry, Folder, Target } from "./api";
+import { bestMatches } from "./match";
 import type { SidePanel } from "./panel";
 import { fileIcon, onLook } from "./plugins/look";
 
@@ -8,6 +9,8 @@ const FOLLOW_KEY = "carson-cli.follow";
 const REFRESH_MS = 3000;
 /** Key of the project's own folder among the folders that were read. */
 const TOP = "";
+/** More results would only slow the window down. */
+const MAX_RESULTS = 200;
 
 const keyOf = (target: Target): string => `${target.spaceId}/${target.project ?? ""}`;
 
@@ -16,6 +19,13 @@ export const parentOf = (path: string): string => path.slice(0, Math.max(0, path
 
 /** Whether `path` is `folder` itself or somewhere below it. */
 export const isWithin = (path: string, folder: string): boolean => path === folder || path.startsWith(`${folder}/`);
+
+/** An entry from a path that ends with a slash when it is a folder. */
+function entryOf(text: string): Entry {
+  const folder = text.endsWith("/");
+  const path = folder ? text.slice(0, -1) : text;
+  return { name: path.slice(path.lastIndexOf("/") + 1), path, folder };
+}
 
 export interface FilesPanel extends SidePanel {
   /** Tells which file is open in the editor. It is shown in the tree unless the user turned that off. */
@@ -43,6 +53,13 @@ export function createFilesPanel(
   let wanted: string | null = null;
   /** Opened folders of each project, kept while another one is shown. */
   const expandedIn = new Map<string, Set<string>>();
+  /** What is searched for; empty while the tree is shown. */
+  let query = "";
+  /** Everything that can be found; `null` until it is read, which a new search does. */
+  let entries: Entry[] | null = null;
+  let results: Entry[] = [];
+  let searchError: string | null = null;
+  let searchTurn = 0;
 
   const followButton = h("button", {
     type: "button",
@@ -57,7 +74,37 @@ export function createFilesPanel(
         following = !following;
         localStorage.setItem(FOLLOW_KEY, following ? "on" : "off");
         followButton.setAttribute("aria-pressed", String(following));
-        if (following && current !== null) reveal(current);
+        if (following && current !== null) showInTree(current);
+      },
+    },
+  });
+  const search = h("input", {
+    type: "search",
+    class: "space-search files-search",
+    testid: "files-search",
+    placeholder: "Search files and folders",
+    "aria-label": "Search files and folders",
+    autocomplete: "off",
+    spellcheck: "false",
+    on: {
+      input: () => {
+        const started = !query;
+        query = search.value.trim();
+        if (!query) {
+          stopSearch();
+          if (selected !== null) reveal(selected);
+          else render();
+          return;
+        }
+        findResults();
+        list.scrollTop = 0;
+        if (started) void readEntries();
+      },
+      keydown: (event) => {
+        // The input method uses this key itself while it composes a word.
+        if (event.key !== "Enter" || event.isComposing || !results.length) return;
+        event.preventDefault();
+        openResult(results[0]);
       },
     },
   });
@@ -66,6 +113,7 @@ export function createFilesPanel(
     "section",
     { class: "side-view", "aria-label": "Files", testid: "files", hidden: true },
     h("div", { class: "changes-heading" }, h("span", { text: "Files" }), followButton),
+    search,
     list,
   );
 
@@ -76,8 +124,11 @@ export function createFilesPanel(
     return set;
   }
 
-  function row(entry: Entry, depth: number): HTMLElement {
+  /** A row of the tree, or a result of the search: that one names its folder and cannot be unfolded. */
+  function row(entry: Entry, depth: number, found = false): HTMLElement {
     const isOpen = expanded().has(entry.path);
+    const unfolds = entry.folder && !found;
+    const doubleClick = entry.folder ? "Double-click to go to the folder" : "Double-click to open the file";
     return h(
       "button",
       {
@@ -86,12 +137,12 @@ export function createFilesPanel(
         role: "treeitem",
         testid: entry.folder ? "tree-folder" : "tree-file",
         data: { id: entry.path },
-        "aria-expanded": entry.folder ? String(isOpen) : null,
+        "aria-expanded": unfolds ? String(isOpen) : null,
         style: `padding-left: ${8 + depth * 14}px`,
-        title: entry.folder ? entry.path : `${entry.path}\nDouble-click to open the file`,
+        title: unfolds ? entry.path : `${entry.path}\n${doubleClick}`,
         on: {
           click: (event) => {
-            if (entry.folder) {
+            if (unfolds) {
               // The second click of a double click must not close it again.
               if (event.detail < 2) toggle(entry.path);
               return;
@@ -99,7 +150,7 @@ export function createFilesPanel(
             selected = entry.path;
             render();
             // No count means the keyboard.
-            if (event.detail === 0 || event.detail === 2) onOpen(entry.path);
+            if (event.detail === 0 || event.detail === 2) openResult(entry);
           },
           contextmenu: (event) => {
             event.preventDefault();
@@ -109,11 +160,64 @@ export function createFilesPanel(
           },
         },
       },
-      h("span", { class: "file-arrow", text: entry.folder ? (isOpen ? "▾" : "▸") : "" }),
+      h("span", { class: "file-arrow", text: unfolds ? (isOpen ? "▾" : "▸") : "" }),
       (!entry.folder && fileIcon(entry.path)) ||
         h("span", { class: `file-icon ${entry.folder ? "folder" : "file"}`, "aria-hidden": "true" }),
       h("span", { class: "file-name", text: entry.name }),
+      found && h("span", { class: "change-folder", text: parentOf(entry.path) }),
     );
+  }
+
+  /** Opens a file, or goes to a folder in the tree. */
+  function openResult(entry: Entry): void {
+    if (!entry.folder) return onOpen(entry.path);
+    expanded().add(entry.path);
+    showInTree(entry.path);
+  }
+
+  function stopSearch(): void {
+    search.value = "";
+    query = "";
+    entries = null;
+    results = [];
+    searchTurn += 1;
+  }
+
+  function showInTree(path: string): void {
+    stopSearch();
+    reveal(path);
+  }
+
+  function findResults(): void {
+    const wantedPath = query.toLowerCase();
+    // With a slash the folders above count too.
+    results = query.includes("/")
+      ? (entries ?? []).filter((entry) => entry.path.toLowerCase().includes(wantedPath))
+      : bestMatches(entries ?? [], query, (entry) => entry.name, Infinity);
+    render();
+  }
+
+  async function readEntries(): Promise<void> {
+    if (!target) return;
+    const mine = (searchTurn += 1);
+    let next: Entry[] = [];
+    let failure: string | null = null;
+    try {
+      next = (await api.listPaths(target)).map(entryOf);
+    } catch (thrown) {
+      failure = errorMessage(thrown);
+    }
+    if (mine !== searchTurn) return;
+    entries = next;
+    searchError = failure;
+    findResults();
+  }
+
+  function resultRows(): HTMLElement[] {
+    const rows = results.slice(0, MAX_RESULTS).map((entry) => row(entry, 0, true));
+    const hidden = results.length - rows.length;
+    if (hidden > 0) rows.push(h("p", { class: "changes-note", text: `and ${hidden} more` }));
+    return rows;
   }
 
   function rowsOf(path: string, depth: number): HTMLElement[] {
@@ -133,16 +237,20 @@ export function createFilesPanel(
     const top = folders.get(TOP);
     const note = !target
       ? "Choose a project to see its files."
-      : (error ?? (!top ? "Reading files…" : top.entries.length ? null : "This folder is empty."));
+      : query
+        ? !entries
+          ? "Searching…"
+          : (searchError ?? (results.length ? null : "Nothing found."))
+        : (error ?? (!top ? "Reading files…" : top.entries.length ? null : "This folder is empty."));
     list.replaceChildren(
       ...(note ? [h("p", { class: "changes-note", testid: "files-note", text: note })] : []),
-      ...rowsOf(TOP, 0),
+      ...(query ? resultRows() : rowsOf(TOP, 0)),
     );
     if (document.activeElement === document.body) findByFocusKey(list, focused)?.focus();
   }
 
-  const rowAt = (path: string): HTMLElement | undefined =>
-    Array.from(list.querySelectorAll<HTMLElement>("[data-id]")).find((item) => item.dataset.id === path);
+  const rows = (): HTMLElement[] => Array.from(list.querySelectorAll<HTMLElement>("[data-id]"));
+  const rowAt = (path: string): HTMLElement | undefined => rows().find((item) => item.dataset.id === path);
 
   function reveal(path: string): void {
     for (let folder = parentOf(path); folder; folder = parentOf(folder)) expanded().add(folder);
@@ -185,7 +293,16 @@ export function createFilesPanel(
     error = failure;
     if (!same) render();
     // Everything is read now: a row that is still missing is not going to come.
-    if (wanted !== null) rowAt(wanted)?.scrollIntoView?.({ block: "nearest" });
+    if (wanted !== null) {
+      const path = wanted;
+      // A folder can share its row with the ones below it, such as `com.example.app`.
+      const joined = !query && !rowAt(path) && rows().find((item) => isWithin(item.dataset.id!, path));
+      if (joined) {
+        selected = joined.dataset.id!;
+        render();
+      }
+      rowAt(joined ? selected! : path)?.scrollIntoView?.({ block: "nearest" });
+    }
     wanted = null;
   }
 
@@ -206,6 +323,7 @@ export function createFilesPanel(
       current = null;
       wanted = null;
       error = null;
+      stopSearch();
       render();
       void load();
     },
@@ -214,13 +332,15 @@ export function createFilesPanel(
       element.hidden = !next;
       void load();
     },
-    refresh: load,
+    async refresh() {
+      await Promise.all([load(), query ? readEntries() : null]);
+    },
     // Only when another file comes up, so that a folder the user closes stays closed.
     follow(path) {
       if (path === current) return;
       current = path;
       if (following && path !== null) reveal(path);
     },
-    reveal,
+    reveal: showInTree,
   };
 }

@@ -344,6 +344,18 @@ pub fn list_names<R: Runtime>(
 }
 
 #[tauri::command(async)]
+pub fn list_paths<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+) -> Result<Vec<String>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    code_search::list_paths(&directory)
+}
+
+#[tauri::command(async)]
 pub fn find_symbol<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,

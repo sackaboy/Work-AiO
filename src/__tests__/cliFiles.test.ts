@@ -16,7 +16,7 @@ beforeEach(() => {
 });
 
 /** Folders by path; names that end with a slash are folders. */
-function start(tree: Record<string, string[]>) {
+function start(tree: Record<string, string[]>, more: Partial<CliApi> = {}) {
   const listDirectory = vi.fn(async (_target: Target, path: string | null): Promise<Folder> => {
     const names = tree[path ?? ""];
     if (!names) throw "this file no longer exists";
@@ -27,7 +27,7 @@ function start(tree: Record<string, string[]>) {
     return { entries, total: entries.length };
   });
   const onOpen = vi.fn();
-  const panel = createFilesPanel({ listDirectory } as unknown as CliApi, onOpen);
+  const panel = createFilesPanel({ listDirectory, ...more } as unknown as CliApi, onOpen);
   document.body.append(panel.element);
   panel.setOpen(true);
   return { panel, root: panel.element, listDirectory, onOpen, tree };
@@ -203,6 +203,125 @@ describe("The opened file in Files", () => {
     click(byId(next.root, "files-follow"));
     await flush();
     expect(marked(next.root)).toEqual(["src/cli/b.ts"]);
+  });
+});
+
+describe("Search in Files", () => {
+  const TREE = { "": ["src/", "README.md"], src: ["order/"], "src/order": ["OrderServiceImpl.java"] };
+  const PATHS = ["src/", "src/order/", "README.md", "src/order/OrderServiceImpl.java"];
+  const search = (listPaths = vi.fn(async (_target: Target) => PATHS), more: Partial<CliApi> = {}) => {
+    const started = start(TREE, { listPaths, ...more });
+    started.panel.show(ONE);
+    return { ...started, listPaths, field: byId<HTMLInputElement>(started.root, "files-search") };
+  };
+  const enter = (field: HTMLElement, isComposing = false) =>
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing, bubbles: true, cancelable: true }));
+  const marked = (root: HTMLElement) => root.querySelector<HTMLElement>(".file-row.active")?.dataset.id;
+
+  it("finds files and folders by name, or by path with a slash", async () => {
+    const { root, field, listPaths } = search();
+    await flush();
+    type(field, "orsi");
+    await flush();
+    expect(names(root)).toEqual(["OrderServiceImpl.java"]);
+    expect(byId(root, "tree-file").querySelector(".change-folder")!.textContent).toBe("src/order");
+    type(field, "order");
+    expect(names(root)).toEqual(["order", "OrderServiceImpl.java"]);
+    type(field, "SRC/ord");
+    expect(names(root)).toEqual(["order", "OrderServiceImpl.java"]);
+    type(field, "nothing");
+    expect(names(root)).toEqual([]);
+    expect(byId(root, "files-note").textContent).toBe("Nothing found.");
+    // Read once for all that is typed.
+    expect(listPaths.mock.calls).toEqual([[ONE]]);
+  });
+
+  it("opens a file and keeps the results, and shows it in the tree afterwards", async () => {
+    const { root, field, onOpen } = search();
+    type(field, "impl");
+    await flush();
+    press(byId(root, "tree-file"), 1);
+    expect(onOpen).not.toHaveBeenCalled();
+    press(byId(root, "tree-file"), 2);
+    expect(onOpen.mock.calls).toEqual([["src/order/OrderServiceImpl.java"]]);
+    expect(names(root)).toEqual(["OrderServiceImpl.java"]);
+
+    type(field, "");
+    await flush();
+    expect(names(root)).toEqual(["src", "order", "OrderServiceImpl.java", "README.md"]);
+    expect(marked(root)).toBe("src/order/OrderServiceImpl.java");
+  });
+
+  it("goes to the first result with Enter, but not while a word is composed", async () => {
+    const { root, field, onOpen } = search();
+    type(field, "order");
+    await flush();
+    enter(field, true);
+    expect(field.value).toBe("order");
+    enter(field);
+    await flush();
+    expect(field.value).toBe("");
+    expect(names(root)).toEqual(["src", "order", "OrderServiceImpl.java", "README.md"]);
+    expect(marked(root)).toBe("src/order");
+
+    type(field, "readme");
+    await flush();
+    enter(field);
+    expect(onOpen.mock.calls).toEqual([["README.md"]]);
+  });
+
+  it("goes to the row that a folder shares with the one below it", async () => {
+    const { root, field } = search(
+      vi.fn(async () => ["com/", "com/stove/", "com/stove/order/", "com/stove/order/A.java"]),
+      { listDirectory: async () => ({ entries: [{ name: "com.stove.order", path: "com/stove/order", folder: true }], total: 1 }) },
+    );
+    type(field, "stove");
+    await flush();
+    press(byId(root, "tree-folder"), 1);
+    // The second click of a double click must not land on a row of the tree.
+    expect(field.value).toBe("stove");
+    press(byId(root, "tree-folder"), 2);
+    await flush();
+    expect(names(root)).toEqual(["com.stove.order"]);
+    expect(marked(root)).toBe("com/stove/order");
+  });
+
+  it("says how many results are not listed", async () => {
+    const { root, field } = search(vi.fn(async () => Array.from({ length: 205 }, (_, index) => `a${index}.ts`)));
+    type(field, "a");
+    await flush();
+    expect(names(root)).toHaveLength(200);
+    expect(root.textContent).toContain("and 5 more");
+  });
+
+  it("starts anew in another project, and leaves out an answer that comes too late", async () => {
+    let answer: (paths: string[]) => void = () => {};
+    const { panel, root, field } = search(vi.fn(() => new Promise<string[]>((resolve) => (answer = resolve))));
+    type(field, "readme");
+    expect(byId(root, "files-note").textContent).toBe("Searching…");
+    panel.show(TWO);
+    expect(field.value).toBe("");
+    answer(["README.md"]);
+    await flush();
+    expect(names(root)).toEqual(["src", "README.md"]);
+  });
+
+  it("follows what was renamed or deleted, and says why nothing can be found", async () => {
+    const { panel, root, field, listPaths } = search();
+    type(field, "readme");
+    await flush();
+    listPaths.mockResolvedValueOnce([]);
+    await panel.refresh();
+    expect(names(root)).toEqual([]);
+
+    listPaths.mockRejectedValueOnce("git is missing");
+    await panel.refresh();
+    expect(byId(root, "files-note").textContent).toBe("git is missing");
+
+    await panel.refresh();
+    expect(names(root)).toEqual(["README.md"]);
+    panel.reveal("src/order");
+    expect(field.value).toBe("");
   });
 });
 

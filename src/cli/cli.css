@@ -2090,6 +2090,16 @@ input {
   white-space: nowrap;
 }
 
+/* In the results of the search, the folder follows the name. */
+.file-name:has(+ .change-folder) {
+  flex: 0 1 auto;
+}
+
+.files-search {
+  flex: none;
+  margin: 2px 8px 8px;
+}
+
 .file-icon,
 .git-icon {
   flex: none;

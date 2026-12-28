@@ -166,6 +166,7 @@ pub fn run() {
             commands::cli::search_text,
             commands::cli::search_symbols,
             commands::cli::list_names,
+            commands::cli::list_paths,
             commands::cli::find_symbol,
             commands::cli::read_file,
             commands::cli::find_files,

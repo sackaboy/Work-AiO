@@ -316,6 +316,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   /** Methods, functions and fields whose name contains the query. */
   searchSymbols(target: Target, query: string): Promise<NamedPlace[]>;
   listNames(target: Target): Promise<Names>;
+  /** Every file and folder of the project. Folders come first and end with a slash. */
+  listPaths(target: Target): Promise<string[]>;
   findSymbol(target: Target, query: SymbolQuery): Promise<SymbolResult>;
 
   listBranches(target: Target): Promise<Branches>;
@@ -389,6 +391,7 @@ export const tauriCliApi: CliApi = {
   searchText: ({ spaceId, project }, query) => invoke("search_text", { spaceId, project, query }),
   searchSymbols: ({ spaceId, project }, query) => invoke("search_symbols", { spaceId, project, query }),
   listNames: ({ spaceId, project }) => invoke("list_names", { spaceId, project }),
+  listPaths: ({ spaceId, project }) => invoke("list_paths", { spaceId, project }),
   findSymbol: ({ spaceId, project }, query) => invoke("find_symbol", { spaceId, project, query }),
 
   listBranches: ({ spaceId, project }) => invoke("list_branches", { spaceId, project }),

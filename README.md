@@ -262,6 +262,9 @@ sidebar of the Jira and wiki window.
   agent, changed the file meanwhile, saving asks before it overwrites. To save all open
   files with changes every 5 seconds, turn that on in `⚙` → *Editor*.
   The file of the open tab is selected in the tree; `◎` turns that off and on.
+  The field at the top finds files and folders by name (`orsi` finds `OrderServiceImpl`), or by
+  path when there is a `/` in it. Double-click a result, or press `Enter` for the first one, to open
+  the file or go to the folder in the tree. What is inside folders that git ignores is not found.
   Right-click a file or folder to copy, paste, rename or delete it, to read it from disk
   again, or to show it in Finder. Pasting never replaces a file, and *Delete* asks first
   and moves to the Trash.

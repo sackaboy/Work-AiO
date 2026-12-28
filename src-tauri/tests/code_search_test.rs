@@ -1,7 +1,8 @@
 use std::{fs, path::PathBuf, process::Command};
 
 use work_noti::code_search::{
-    Hit, SymbolQuery, SymbolResult, TextQuery, find_symbol, list_names, search_symbols, search_text,
+    Hit, SymbolQuery, SymbolResult, TextQuery, find_symbol, list_names, list_paths, search_symbols,
+    search_text,
 };
 
 const API: &str = "src/main/java/com/stove/order/OrderService.java";
@@ -340,6 +341,39 @@ fn lists_names_for_the_search_by_name() {
 }
 
 #[test]
+fn lists_files_and_folders_for_the_search_in_files() {
+    let project = Project::new(
+        "paths",
+        &[
+            (".gitignore", "dist/\n.env\n"),
+            (".env", "A=1\n"),
+            ("dist/deep/out.js", "1\n"),
+            ("apps/api/src/tệp.ts", "1\n"),
+            ("apps/web/a.ts", ""),
+        ],
+    );
+    assert_eq!(
+        list_paths(&project.0).unwrap(),
+        [
+            "apps/",
+            "apps/api/",
+            "apps/api/src/",
+            "apps/web/",
+            "dist/",
+            ".env",
+            ".gitignore",
+            "apps/api/src/tệp.ts",
+            "apps/web/a.ts",
+        ]
+    );
+    // Only what the tree shows for a project further down.
+    assert_eq!(
+        list_paths(&project.0.join("apps/api")).unwrap(),
+        ["apps/api/src/", "apps/api/src/tệp.ts"]
+    );
+}
+
+#[test]
 fn works_in_a_folder_without_git() {
     let folder = std::env::temp_dir().join(format!("carson-search-plain-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
@@ -351,5 +385,6 @@ fn works_in_a_folder_without_git() {
 
     assert_eq!(places(&hits), [("Lớp.java", 1)]);
     assert_eq!((names.files.len(), names.types.len()), (1, 1));
+    assert_eq!(list_paths(&folder).unwrap(), names.files);
     fs::remove_dir_all(&folder).unwrap();
 }

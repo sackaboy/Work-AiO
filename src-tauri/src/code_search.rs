@@ -4,7 +4,7 @@
 //! analysed, so names that several classes share are ranked by likelihood.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io::{BufRead, BufReader, Read},
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -495,44 +495,102 @@ pub fn list_names(directory: &Path) -> Result<Names, String> {
     })
 }
 
-fn files_and_types(directory: &Path) -> Result<(Vec<String>, Vec<Symbol>), String> {
-    let (root, tracked) = root_of(directory);
-    let list = |arguments: &[&str]| -> Result<Vec<String>, String> {
-        let output = git(&root)
-            .args(arguments)
-            .output()
-            .map_err(|error| error.to_string())?;
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect())
-    };
-    let mut files = if tracked {
-        let deleted: HashSet<String> = list(&["ls-files", "-z", "--deleted"])?
-            .into_iter()
-            .collect();
-        let mut files = list(&[
+/// Every file and folder of the project, for the search in Files. Folders come
+/// first and end with a slash. Ignored folders are named, but not what is in them.
+pub fn list_paths(directory: &Path) -> Result<Vec<String>, String> {
+    let directory = directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let (root, tracked) = root_of(&directory);
+    let mut paths = list_files(&root, tracked)?;
+    if tracked {
+        paths.extend(git_paths(
+            &root,
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+        )?);
+    }
+    // The project can be a folder further down in the repository.
+    let project = directory.strip_prefix(&root).unwrap_or(Path::new(""));
+    let mut folders = BTreeSet::new();
+    let mut files = BTreeSet::new();
+    for path in &paths {
+        let place = Path::new(path.trim_end_matches('/'));
+        if !place.starts_with(project) {
+            continue;
+        }
+        let is_folder = path.ends_with('/');
+        if !is_folder {
+            files.insert(path.clone());
+        }
+        folders.extend(
+            place
+                .ancestors()
+                .skip(usize::from(!is_folder))
+                .take_while(|folder| *folder != project)
+                .map(|folder| format!("{}/", folder.display())),
+        );
+    }
+    Ok(folders.into_iter().chain(files).take(MAX_NAMES).collect())
+}
+
+/// Runs a git command that prints paths with a zero byte after each.
+fn git_paths(root: &Path, arguments: &[&str]) -> Result<Vec<String>, String> {
+    let output = git(root)
+        .args(arguments)
+        .output()
+        .map_err(|error| error.to_string())?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Files that are not ignored. A repository inside this one is a path with a slash at the end.
+fn list_files(root: &Path, tracked: bool) -> Result<Vec<String>, String> {
+    if !tracked {
+        return git_paths(
+            root,
+            &[
+                "grep",
+                "--no-index",
+                "--exclude-standard",
+                "--files-with-matches",
+                "--null",
+                "-e",
+                "",
+            ],
+        );
+    }
+    let deleted: HashSet<String> = git_paths(root, &["ls-files", "-z", "--deleted"])?
+        .into_iter()
+        .collect();
+    let mut files = git_paths(
+        root,
+        &[
             "ls-files",
             "-z",
             "--cached",
             "--others",
             "--exclude-standard",
             "--deduplicate",
-        ])?;
-        files.retain(|path| !deleted.contains(path) && !path.ends_with('/'));
-        files
-    } else {
-        list(&[
-            "grep",
-            "--no-index",
-            "--exclude-standard",
-            "--files-with-matches",
-            "--null",
-            "-e",
-            "",
-        ])?
-    };
+        ],
+    )?;
+    files.retain(|path| !deleted.contains(path));
+    Ok(files)
+}
+
+fn files_and_types(directory: &Path) -> Result<(Vec<String>, Vec<Symbol>), String> {
+    let (root, tracked) = root_of(directory);
+    let mut files = list_files(&root, tracked)?;
+    files.retain(|path| !path.ends_with('/'));
     files.truncate(MAX_NAMES);
 
     let mut types = Vec::new();

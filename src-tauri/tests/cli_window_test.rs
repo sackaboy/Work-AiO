@@ -70,6 +70,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::search_text,
             cli::search_symbols,
             cli::list_names,
+            cli::list_paths,
             cli::find_symbol,
             cli::read_file,
             cli::find_files,
@@ -176,6 +177,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "spaceId": 1, "url": "https://example.test" }),
         ),
         ("list_names", json!({ "spaceId": 1 })),
+        ("list_paths", json!({ "spaceId": 1 })),
         ("search_symbols", json!({ "spaceId": 1, "query": "a" })),
         (
             "search_text",
