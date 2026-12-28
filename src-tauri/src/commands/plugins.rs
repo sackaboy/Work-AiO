@@ -1,5 +1,6 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
+use serde_json::Value;
 use tauri::{
     Runtime, State, WebviewWindow,
     ipc::{Channel, InvokeResponseBody},
@@ -8,6 +9,7 @@ use tauri::{
 use super::cli::{Repo, require_cli, start_terminal};
 use crate::{
     curl::send::Requests,
+    files::place_of,
     plugins::{
         CURL, Plugin, Plugins,
         install::Preview,
@@ -202,6 +204,59 @@ pub async fn run_plugin_task<R: Runtime>(
         plugins.run_task(repository, &plugin, &command, &directory, input)
     })
     .await
+}
+
+/// Asks the service of a plugin, such as for what is wrong in a file that is being edited.
+#[tauri::command]
+pub async fn ask_plugin_service<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+    space_id: i64,
+    project: Option<String>,
+    question: Value,
+) -> Result<Value, String> {
+    require_cli(&window)?;
+    aside(repository, plugins, move |repository, plugins| {
+        let directory = directory_of(repository, space_id, project.as_deref())?;
+        plugins.ask(repository, &plugin, &directory, question)
+    })
+    .await
+}
+
+/// The lines of a file where debuggers stop.
+#[tauri::command(async)]
+pub fn read_breakpoints<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+) -> Result<Vec<usize>, String> {
+    require_cli(&window)?;
+    let directory = directory_of(&repository, space_id, project.as_deref())?;
+    let (root, file) = place_of(&directory, &path)?;
+    Ok(plugins.breakpoints.lines(&directory, &root.join(file)))
+}
+
+#[tauri::command(async)]
+pub fn set_breakpoints<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    lines: Vec<usize>,
+) -> Result<(), String> {
+    require_cli(&window)?;
+    let directory = directory_of(&repository, space_id, project.as_deref())?;
+    let (root, file) = place_of(&directory, &path)?;
+    plugins
+        .breakpoints
+        .set(&directory, &root.join(file), &lines)
 }
 
 #[tauri::command]

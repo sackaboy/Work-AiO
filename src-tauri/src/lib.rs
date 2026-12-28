@@ -10,6 +10,7 @@ pub mod database;
 pub mod endpoints;
 pub mod files;
 pub mod formatter;
+pub mod git_blame;
 pub mod git_branches;
 pub mod git_changes;
 pub mod git_history;
@@ -158,6 +159,7 @@ pub fn run() {
             commands::cli::list_commits,
             commands::cli::read_commit,
             commands::cli::read_commit_diff,
+            commands::cli::read_blame,
             commands::cli::list_directory,
             commands::cli::list_branches,
             commands::cli::run_git,
@@ -263,6 +265,9 @@ pub fn run() {
             commands::plugins::read_plugin_icons,
             commands::plugins::open_plugin_panel,
             commands::plugins::run_plugin_task,
+            commands::plugins::ask_plugin_service,
+            commands::plugins::read_breakpoints,
+            commands::plugins::set_breakpoints,
             commands::plugins::get_plugin_data,
             commands::plugins::set_plugin_data
         ])

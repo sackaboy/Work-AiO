@@ -406,7 +406,8 @@ pub fn place_of(directory: &Path, path: &str) -> Result<(PathBuf, PathBuf), Stri
     Ok((root, inside))
 }
 
-fn project_root(directory: &Path) -> Result<PathBuf, String> {
+/// What the paths of files in the window begin at.
+pub(crate) fn project_root(directory: &Path) -> Result<PathBuf, String> {
     repository_root(directory)
         .unwrap_or_else(|| directory.to_owned())
         .canonicalize()

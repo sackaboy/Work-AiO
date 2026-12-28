@@ -14,10 +14,12 @@ use crate::{
     code_search::{self, Names, Paths, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
     files::{self, FileContent, Folder, FoundFile},
     formatter::Formatter,
+    git_blame::{self, Blame},
     git_branches::{self, Branches, GitAction},
     git_changes::{self, Changes, FileDiff, FileStatus, FileVersions},
     git_history::{self, CommitDetails, CommitLog},
     git_host::{self, Account, PullRequest, Remote},
+    plugins::Plugins,
     repository::Repository,
     show_cli_window,
     spaces::{SpaceKind, SpaceView},
@@ -225,6 +227,21 @@ pub fn read_commit_diff<R: Runtime>(
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     git_history::read_commit_diff(&directory, &id, &path)
+}
+
+/// Who wrote the lines of a file. Nothing when git does not know it.
+#[tauri::command(async)]
+pub fn read_blame<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    text: String,
+) -> Result<Option<Blame>, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_blame::read_blame(&directory, &path, text)
 }
 
 #[tauri::command(async)]
@@ -459,6 +476,7 @@ pub fn copy_entry<R: Runtime>(
 pub fn rename_entry<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
+    plugins: State<'_, Arc<Plugins>>,
     space_id: i64,
     project: Option<String>,
     path: String,
@@ -466,7 +484,12 @@ pub fn rename_entry<R: Runtime>(
 ) -> Result<String, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    files::rename_entry(&directory, &path, &name)
+    let from = files::locate_entry(&directory, &path)?;
+    let next = files::rename_entry(&directory, &path, &name)?;
+    let to = files::locate_entry(&directory, &next)?;
+    // It has its new name already, also when its breakpoints cannot follow.
+    let _ = plugins.breakpoints.moved(&directory, &from, Some(&to));
+    Ok(next)
 }
 
 /// Moves it to the Trash, where the user can get it back.
@@ -474,13 +497,17 @@ pub fn rename_entry<R: Runtime>(
 pub fn delete_entry<R: Runtime>(
     window: WebviewWindow<R>,
     repository: Repo<'_>,
+    plugins: State<'_, Arc<Plugins>>,
     space_id: i64,
     project: Option<String>,
     path: String,
 ) -> Result<(), String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    files::trash_entry(&directory, &path).map(drop)
+    let place = files::locate_entry(&directory, &path)?;
+    files::trash_entry(&directory, &path)?;
+    let _ = plugins.breakpoints.moved(&directory, &place, None);
+    Ok(())
 }
 
 /// Shows a file or a folder in Finder.

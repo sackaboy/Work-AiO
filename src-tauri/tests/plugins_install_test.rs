@@ -546,3 +546,34 @@ fn a_panel_gets_its_files_its_data_and_its_commands_only() {
     place.install(ID).unwrap();
     assert_eq!(plugins.data(repository, ID, "k"), Ok(None));
 }
+
+#[test]
+fn a_service_runs_in_its_plugin_and_gets_the_whole_path_of_a_file() {
+    let place = Place::new("service");
+    // Of a project below the top of its repository, the window names files from there.
+    let project = place.folder.join("repo/backend");
+    fs::create_dir_all(project.join("src")).unwrap();
+    fs::create_dir_all(place.folder.join("repo/.git")).unwrap();
+    place.write(
+        "serve.sh",
+        "while IFS= read -r line; do printf '{\"id\":1,\"result\":{\"folder\":\"%s\",\"asked\":%s}}\\n' \"$PWD\" \"$line\"; done\n",
+    );
+    place.release(
+        "v1.0.0",
+        &json!({ "api": 1, "name": "Tools", "service": {
+            "title": "Code", "run": ["/bin/bash", "serve.sh"], "files": ["*.go"], "gives": ["problems"]
+        } }),
+    );
+    place.install(ID).unwrap();
+
+    let question = json!({ "do": "problems", "path": "backend/src/a.go", "project": "/elsewhere" });
+    let answer = place
+        .plugins
+        .ask(&place.repository, ID, &project, question)
+        .unwrap();
+
+    assert_eq!(answer["folder"], json!(place.installed()));
+    assert_eq!(answer["asked"]["path"], json!(project.join("src/a.go")));
+    assert_eq!(answer["asked"]["project"], json!(project));
+    place.plugins.stop_all();
+}

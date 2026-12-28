@@ -584,7 +584,7 @@ pub(crate) fn output_of(command: &mut Command) -> Result<Output, String> {
 }
 
 /// Like `output_of`, with something to read for the program.
-fn output_with(
+pub(crate) fn output_with(
     command: &mut Command,
     input: Option<String>,
     timeout: Duration,
@@ -641,7 +641,25 @@ impl Reader {
     }
 
     /// Keeps only the start of what is printed, but reads all of it.
-    pub(crate) fn limited(mut stream: impl Read + Send + 'static, limit: usize) -> Self {
+    pub(crate) fn limited(stream: impl Read + Send + 'static, limit: usize) -> Self {
+        Self::collect(stream, move |kept, next| {
+            let room = limit.saturating_sub(kept.len());
+            kept.extend_from_slice(&next[..next.len().min(room)]);
+        })
+    }
+
+    /// Keeps only the end of what is printed.
+    pub(crate) fn last(stream: impl Read + Send + 'static, limit: usize) -> Self {
+        Self::collect(stream, move |kept, next| {
+            kept.extend_from_slice(next);
+            kept.drain(..kept.len().saturating_sub(limit));
+        })
+    }
+
+    fn collect(
+        mut stream: impl Read + Send + 'static,
+        keep: impl Fn(&mut Vec<u8>, &[u8]) + Send + 'static,
+    ) -> Self {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let (end, ended) = channel();
         let target = bytes.clone();
@@ -649,8 +667,7 @@ impl Reader {
             let mut buffer = [0; 16 * 1024];
             while let Ok(count @ 1..) = stream.read(&mut buffer) {
                 let mut target = target.lock().unwrap_or_else(PoisonError::into_inner);
-                let room = limit.saturating_sub(target.len());
-                target.extend_from_slice(&buffer[..count.min(room)]);
+                keep(&mut target, &buffer[..count]);
             }
             let _ = end.send(());
         });

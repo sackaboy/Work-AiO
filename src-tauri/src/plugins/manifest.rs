@@ -90,6 +90,12 @@ pub struct Manifest {
     /// Commands that find code which is not in the project.
     #[serde(default)]
     pub sources: Vec<Source>,
+    /// A program that keeps running while its files are open.
+    #[serde(default)]
+    pub service: Option<Service>,
+    /// The files that its debugger can stop in.
+    #[serde(default)]
+    pub breakpoints: Vec<String>,
     #[serde(default)]
     pub panels: Vec<Panel>,
 }
@@ -165,6 +171,28 @@ pub struct Source {
     pub files: Vec<String>,
 }
 
+/// What a service can be asked for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gift {
+    /// What is wrong in a file, while it is edited.
+    Problems,
+    /// How to go on with what is typed.
+    Completions,
+    /// Code that is not in the project.
+    Source,
+}
+
+/// It reads questions and writes answers, one in each line; see docs/plugins.md.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub title: String,
+    pub run: Vec<String>,
+    pub files: Vec<String>,
+    pub gives: Vec<Gift>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -191,8 +219,10 @@ impl Manifest {
     pub fn programs(&self) -> Vec<(&str, &[String])> {
         let commands = self.commands.iter().map(|item| (&item.title, &item.run));
         let checks = self.checks.iter().map(|item| (&item.title, &item.run));
+        let service = self.service.iter().map(|item| (&item.title, &item.run));
         commands
             .chain(checks)
+            .chain(service)
             .map(|(title, run)| (title.as_str(), run.as_slice()))
             .collect()
     }
@@ -234,6 +264,8 @@ impl Manifest {
         self.check_commands()?;
         self.check_checks()?;
         self.check_sources()?;
+        self.check_service()?;
+        check_files(&self.breakpoints)?;
         let panels = self.panels.iter().map(|item| (&item.id, &item.title));
         check_ids("panel", panels)?;
         for panel in &self.panels {
@@ -288,14 +320,34 @@ impl Manifest {
         Ok(())
     }
 
+    fn check_service(&self) -> Result<(), String> {
+        let Some(service) = &self.service else {
+            return Ok(());
+        };
+        check_text("title of the service", &service.title)?;
+        check_run(&service.run)?;
+        let others = ["project", "file", "line", "input", "breakpoints"];
+        if others.iter().any(|name| uses(&service.run, name)) {
+            return Err(
+                "the service can only use ${plugin}: it is one for all projects".to_owned(),
+            );
+        }
+        if service.files.is_empty() || service.gives.is_empty() {
+            return Err("the service has to name its files and what it gives".to_owned());
+        }
+        check_files(&service.files)
+    }
+
     fn check_checks(&self) -> Result<(), String> {
         let checks = self.checks.iter().map(|item| (&item.id, &item.title));
         check_ids("check", checks)?;
         for check in &self.checks {
             let id = &check.id;
             check_run(&check.run)?;
-            if uses(&check.run, "line") {
-                return Err(format!("the check {id} cannot use ${{line}}"));
+            for name in ["line", "breakpoints"] {
+                if uses(&check.run, name) {
+                    return Err(format!("the check {id} cannot use ${{{name}}}"));
+                }
             }
             if check.files.is_empty() {
                 return Err(format!("the check {id} names no files"));
@@ -423,7 +475,8 @@ fn check_run(run: &[String]) -> Result<(), String> {
             return Err("a command has characters that cannot be shown".to_owned());
         }
         for found in VARIABLE.captures_iter(part) {
-            if !["project", "file", "line", "plugin", "input"].contains(&&found[1]) {
+            let known = ["project", "file", "line", "plugin", "input", "breakpoints"];
+            if !known.contains(&&found[1]) {
                 return Err(format!("{} is not known", &found[0]));
             }
         }
