@@ -353,7 +353,7 @@ fn lists_files_and_folders_for_the_search_in_files() {
         ],
     );
     assert_eq!(
-        list_paths(&project.0).unwrap(),
+        list_paths(&project.0).unwrap().paths,
         [
             "apps/",
             "apps/api/",
@@ -368,7 +368,7 @@ fn lists_files_and_folders_for_the_search_in_files() {
     );
     // Only what the tree shows for a project further down.
     assert_eq!(
-        list_paths(&project.0.join("apps/api")).unwrap(),
+        list_paths(&project.0.join("apps/api")).unwrap().paths,
         ["apps/api/src/", "apps/api/src/tệp.ts"]
     );
 }
@@ -387,9 +387,20 @@ fn lists_submodules_and_links_to_folders_as_folders() {
     std::os::unix::fs::symlink("a.ts", project.0.join("b.ts")).unwrap();
 
     assert_eq!(
-        list_paths(&project.0).unwrap(),
+        list_paths(&project.0).unwrap().paths,
         ["link/", "vendor/", "vendor/lib/", "a.ts", "b.ts"]
     );
+}
+
+#[test]
+fn tells_how_many_paths_there_are_when_not_all_are_listed() {
+    let project = Project::new("many", &[]);
+    fs::create_dir(project.0.join("a")).unwrap();
+    for index in 0..50_010 {
+        fs::write(project.0.join(format!("a/{index}")), "").unwrap();
+    }
+    let found = list_paths(&project.0).unwrap();
+    assert_eq!((found.paths.len(), found.total), (50_000, 50_011));
 }
 
 #[test]
@@ -412,6 +423,6 @@ fn works_in_a_folder_without_git() {
 
     assert_eq!(places(&hits), [("Lớp.java", 1)]);
     assert_eq!((names.files.len(), names.types.len()), (1, 1));
-    assert_eq!(list_paths(&folder).unwrap(), names.files);
+    assert_eq!(list_paths(&folder).unwrap().paths, names.files);
     fs::remove_dir_all(&folder).unwrap();
 }

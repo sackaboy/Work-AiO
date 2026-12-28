@@ -2,7 +2,7 @@
 import { EditorView } from "@codemirror/view";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CliApi, Folder, Place, Target } from "../cli/api";
+import type { CliApi, Folder, Paths, Place, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
 import { createFilesPanel } from "../cli/files";
 import { all, byId, click, flush, maybe, type } from "./helpers";
@@ -209,7 +209,8 @@ describe("The opened file in Files", () => {
 describe("Search in Files", () => {
   const TREE = { "": ["src/", "README.md"], src: ["order/"], "src/order": ["OrderServiceImpl.java"] };
   const PATHS = ["src/", "src/order/", "README.md", "src/order/OrderServiceImpl.java"];
-  const search = (listPaths = vi.fn(async (_target: Target) => PATHS), more: Partial<CliApi> = {}) => {
+  const found = (paths: string[], total = paths.length) => ({ paths, total });
+  const search = (listPaths = vi.fn(async (_target: Target) => found(PATHS)), more: Partial<CliApi> = {}) => {
     const started = start(TREE, { listPaths, ...more });
     started.panel.show(ONE);
     return { ...started, listPaths, field: byId<HTMLInputElement>(started.root, "files-search") };
@@ -274,7 +275,7 @@ describe("Search in Files", () => {
 
   it("goes to the row that a folder shares with the one below it", async () => {
     const { root, field } = search(
-      vi.fn(async () => ["com/", "com/stove/", "com/stove/order/", "com/stove/order/A.java"]),
+      vi.fn(async () => found(["com/", "com/stove/", "com/stove/order/", "com/stove/order/A.java"])),
       {
         listDirectory: async (_target, path) => ({
           entries: path
@@ -307,28 +308,37 @@ describe("Search in Files", () => {
     type(field, "new");
     await flush();
     expect(names(root)).toEqual([]);
-    listPaths.mockResolvedValueOnce([...PATHS, "new.ts"]);
+    listPaths.mockResolvedValueOnce(found([...PATHS, "new.ts"]));
     field.dispatchEvent(new FocusEvent("focus"));
     await flush();
     expect(names(root)).toEqual(["new.ts"]);
   });
 
   it("says how many results are not listed", async () => {
-    const { root, field } = search(vi.fn(async () => Array.from({ length: 205 }, (_, index) => `a${index}.ts`)));
+    const { root, field } = search(vi.fn(async () => found(Array.from({ length: 205 }, (_, index) => `a${index}.ts`))));
     type(field, "a");
     await flush();
     expect(names(root)).toHaveLength(200);
     expect(root.textContent).toContain("and 5 more");
+    expect(maybe(root, "files-cut")).toBeNull();
+  });
+
+  it("says when the project is too large to be searched as a whole", async () => {
+    const { root, field } = search(vi.fn(async () => found(PATHS, 9)));
+    type(field, "zzz");
+    await flush();
+    expect(byId(root, "files-note").textContent).toBe("Nothing found.");
+    expect(byId(root, "files-cut").textContent).toContain("only 4 of its 9 files and folders");
   });
 
   it("starts anew in another project, and leaves out an answer that comes too late", async () => {
-    let answer: (paths: string[]) => void = () => {};
-    const { panel, root, field } = search(vi.fn(() => new Promise<string[]>((resolve) => (answer = resolve))));
+    let answer: (paths: Paths) => void = () => {};
+    const { panel, root, field } = search(vi.fn(() => new Promise<Paths>((resolve) => (answer = resolve))));
     type(field, "readme");
     expect(byId(root, "files-note").textContent).toBe("Searching…");
     panel.show(TWO);
     expect(field.value).toBe("");
-    answer(["README.md"]);
+    answer(found(["README.md"]));
     await flush();
     expect(names(root)).toEqual(["src", "README.md"]);
   });
@@ -337,7 +347,7 @@ describe("Search in Files", () => {
     const { panel, root, field, listPaths } = search();
     type(field, "readme");
     await flush();
-    listPaths.mockResolvedValueOnce([]);
+    listPaths.mockResolvedValueOnce(found([]));
     await panel.refresh();
     expect(names(root)).toEqual([]);
 

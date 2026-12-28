@@ -90,6 +90,14 @@ pub struct Names {
     pub endpoints: Vec<Endpoint>,
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Paths {
+    /// Folders come first and end with a slash.
+    pub paths: Vec<String>,
+    /// Can be more than `paths` holds.
+    pub total: usize,
+}
+
 // ---------- what a line of code declares ----------
 
 /// Languages by the way they declare things.
@@ -495,9 +503,9 @@ pub fn list_names(directory: &Path) -> Result<Names, String> {
     })
 }
 
-/// Every file and folder of the project, for the search in Files. Folders come
-/// first and end with a slash. Ignored folders are named, but not what is in them.
-pub fn list_paths(directory: &Path) -> Result<Vec<String>, String> {
+/// Every file and folder of the project, for the search in Files.
+/// Ignored folders are named, but not what is in them.
+pub fn list_paths(directory: &Path) -> Result<Paths, String> {
     let directory = directory
         .canonicalize()
         .map_err(|error| error.to_string())?;
@@ -543,7 +551,10 @@ pub fn list_paths(directory: &Path) -> Result<Vec<String>, String> {
                 .map(|folder| format!("{}/", folder.display())),
         );
     }
-    Ok(folders.into_iter().chain(files).take(MAX_NAMES).collect())
+    Ok(Paths {
+        total: folders.len() + files.len(),
+        paths: folders.into_iter().chain(files).take(MAX_NAMES).collect(),
+    })
 }
 
 /// Runs a git command that prints paths with a zero byte after each.

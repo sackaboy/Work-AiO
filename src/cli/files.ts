@@ -57,6 +57,8 @@ export function createFilesPanel(
   let query = "";
   /** Everything that can be found; `null` until it is read, which a new search does. */
   let entries: Entry[] | null = null;
+  /** Can be more than `entries` holds. */
+  let total = 0;
   let results: Entry[] = [];
   let searchError: string | null = null;
   let searchTurn = 0;
@@ -205,14 +207,18 @@ export function createFilesPanel(
     if (!target) return;
     const mine = (searchTurn += 1);
     let next: Entry[] = [];
+    let count = 0;
     let failure: string | null = null;
     try {
-      next = (await api.listPaths(target)).map(entryOf);
+      const found = await api.listPaths(target);
+      next = found.paths.map(entryOf);
+      count = found.total;
     } catch (thrown) {
       failure = errorMessage(thrown);
     }
     if (mine !== searchTurn) return;
     entries = next;
+    total = count;
     searchError = failure;
     findResults();
   }
@@ -221,6 +227,10 @@ export function createFilesPanel(
     const rows = results.slice(0, MAX_RESULTS).map((entry) => row(entry, 0, true));
     const hidden = results.length - rows.length;
     if (hidden > 0) rows.push(h("p", { class: "changes-note", text: `and ${hidden} more` }));
+    if (entries && total > entries.length) {
+      const text = `The project is too large: only ${entries.length} of its ${total} files and folders were searched.`;
+      rows.push(h("p", { class: "changes-note", testid: "files-cut", text }));
+    }
     return rows;
   }
 

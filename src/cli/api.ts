@@ -270,6 +270,13 @@ export interface Names {
   endpoints: Endpoint[];
 }
 
+export interface Paths {
+  /** Folders come first and end with a slash. */
+  paths: string[];
+  /** Can be more than `paths` holds. */
+  total: number;
+}
+
 export interface TerminalSize {
   rows: number;
   cols: number;
@@ -328,8 +335,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   /** Methods, functions and fields whose name contains the query. */
   searchSymbols(target: Target, query: string): Promise<NamedPlace[]>;
   listNames(target: Target): Promise<Names>;
-  /** Every file and folder of the project. Folders come first and end with a slash. */
-  listPaths(target: Target): Promise<string[]>;
+  /** Every file and folder of the project. */
+  listPaths(target: Target): Promise<Paths>;
   findSymbol(target: Target, query: SymbolQuery): Promise<SymbolResult>;
 
   listBranches(target: Target): Promise<Branches>;

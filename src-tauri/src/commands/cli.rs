@@ -11,7 +11,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::{
     bookmarks::is_http_url,
     chats::{self, Chat, Chats},
-    code_search::{self, Names, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
+    code_search::{self, Names, Paths, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
     files::{self, FileContent, Folder, FoundFile},
     formatter::Formatter,
     git_branches::{self, Branches, GitAction},
@@ -349,7 +349,7 @@ pub fn list_paths<R: Runtime>(
     repository: Repo<'_>,
     space_id: i64,
     project: Option<String>,
-) -> Result<Vec<String>, String> {
+) -> Result<Paths, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     code_search::list_paths(&directory)
