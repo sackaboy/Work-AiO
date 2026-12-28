@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     endpoints::{Endpoint, list_endpoints},
-    git_changes::git,
+    git_changes::{git, git_error},
     spaces::repository_root,
 };
 
@@ -516,6 +516,12 @@ pub fn list_paths(directory: &Path) -> Result<Vec<String>, String> {
             ],
         )?);
     }
+    // Git lists submodules and links like files, also when they are folders in the tree.
+    for path in &mut paths {
+        if !path.ends_with('/') && root.join(path.as_str()).is_dir() {
+            path.push('/');
+        }
+    }
     // The project can be a folder further down in the repository.
     let project = directory.strip_prefix(&root).unwrap_or(Path::new(""));
     let mut folders = BTreeSet::new();
@@ -546,6 +552,10 @@ fn git_paths(root: &Path, arguments: &[&str]) -> Result<Vec<String>, String> {
         .args(arguments)
         .output()
         .map_err(|error| error.to_string())?;
+    // With 1, `git grep` only says that there is nothing.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(git_error(&output.stderr));
+    }
     Ok(String::from_utf8_lossy(&output.stdout)
         .split('\0')
         .filter(|path| !path.is_empty())

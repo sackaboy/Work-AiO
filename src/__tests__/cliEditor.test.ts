@@ -15,6 +15,8 @@ import { all, byId, click, flush, maybe } from "./helpers";
 const TARGET: Target = { spaceId: 1, project: null };
 
 beforeEach(() => {
+  // The page of a test has no layout, which the editor asks for when it scrolls.
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
   document.body.innerHTML = "";
   localStorage.clear();
 });
@@ -298,11 +300,6 @@ describe("Focus goes back to the code without scrolling it", () => {
 });
 
 describe("Find in the file", () => {
-  // There is no layout where the tests run, and CodeMirror measures text when it scrolls.
-  beforeEach(() => {
-    Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
-  });
-
   async function openFind(text: string, selection = { anchor: 0, head: 0 }) {
     const editor = await openEditor(text);
     const { root, view } = editor;

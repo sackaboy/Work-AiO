@@ -100,6 +100,10 @@ export function createFilesPanel(
         list.scrollTop = 0;
         if (started) void readEntries();
       },
+      // Files may have come or gone since the last search.
+      focus: () => {
+        if (query) void readEntries();
+      },
       keydown: (event) => {
         // The input method uses this key itself while it composes a word.
         if (event.key !== "Enter" || event.isComposing || !results.length) return;
@@ -176,7 +180,6 @@ export function createFilesPanel(
   }
 
   function stopSearch(): void {
-    search.value = "";
     query = "";
     entries = null;
     results = [];
@@ -184,6 +187,7 @@ export function createFilesPanel(
   }
 
   function showInTree(path: string): void {
+    search.value = "";
     stopSearch();
     reveal(path);
   }
@@ -192,7 +196,7 @@ export function createFilesPanel(
     const wantedPath = query.toLowerCase();
     // With a slash the folders above count too.
     results = query.includes("/")
-      ? (entries ?? []).filter((entry) => entry.path.toLowerCase().includes(wantedPath))
+      ? (entries ?? []).filter(({ path, folder }) => `${path}${folder ? "/" : ""}`.toLowerCase().includes(wantedPath))
       : bestMatches(entries ?? [], query, (entry) => entry.name, Infinity);
     render();
   }
@@ -298,10 +302,13 @@ export function createFilesPanel(
       // A folder can share its row with the ones below it, such as `com.example.app`.
       const joined = !query && !rowAt(path) && rows().find((item) => isWithin(item.dataset.id!, path));
       if (joined) {
-        selected = joined.dataset.id!;
-        render();
+        const shared = joined.dataset.id!;
+        // Chosen in the search, it is opened like any other folder.
+        if (expanded().has(path)) expanded().add(shared);
+        reveal(shared);
+        return;
       }
-      rowAt(joined ? selected! : path)?.scrollIntoView?.({ block: "nearest" });
+      rowAt(path)?.scrollIntoView?.({ block: "nearest" });
     }
     wanted = null;
   }
@@ -323,6 +330,7 @@ export function createFilesPanel(
       current = null;
       wanted = null;
       error = null;
+      search.value = "";
       stopSearch();
       render();
       void load();

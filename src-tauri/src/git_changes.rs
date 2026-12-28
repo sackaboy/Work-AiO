@@ -235,7 +235,7 @@ pub(crate) fn checked_output(mut command: Command) -> Result<Vec<u8>, String> {
     }
 }
 
-fn git_error(stderr: &[u8]) -> String {
+pub(crate) fn git_error(stderr: &[u8]) -> String {
     match String::from_utf8_lossy(stderr).trim() {
         "" => "git failed".to_owned(),
         message => message.to_owned(),

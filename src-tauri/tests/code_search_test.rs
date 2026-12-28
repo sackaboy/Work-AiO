@@ -374,6 +374,33 @@ fn lists_files_and_folders_for_the_search_in_files() {
 }
 
 #[test]
+fn lists_submodules_and_links_to_folders_as_folders() {
+    let project = Project::new("submodule", &[("a.ts", "1\n")]);
+    fs::create_dir_all(project.0.join("vendor/lib")).unwrap();
+    let added = Command::new("git")
+        .args(["update-index", "--add", "--cacheinfo"])
+        .arg(format!("160000,{},vendor/lib", "1".repeat(40)))
+        .current_dir(&project.0)
+        .status();
+    assert!(added.unwrap().success());
+    std::os::unix::fs::symlink("vendor", project.0.join("link")).unwrap();
+    std::os::unix::fs::symlink("a.ts", project.0.join("b.ts")).unwrap();
+
+    assert_eq!(
+        list_paths(&project.0).unwrap(),
+        ["link/", "vendor/", "vendor/lib/", "a.ts", "b.ts"]
+    );
+}
+
+#[test]
+fn says_why_git_cannot_list_the_files() {
+    let project = Project::new("broken", &[("a.ts", "1\n")]);
+    fs::write(project.0.join(".git/index"), "no index").unwrap();
+    let error = list_paths(&project.0).unwrap_err();
+    assert!(error.contains("index"), "{error}");
+}
+
+#[test]
 fn works_in_a_folder_without_git() {
     let folder = std::env::temp_dir().join(format!("carson-search-plain-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);

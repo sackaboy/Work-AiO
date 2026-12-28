@@ -229,6 +229,8 @@ describe("Search in Files", () => {
     expect(names(root)).toEqual(["order", "OrderServiceImpl.java"]);
     type(field, "SRC/ord");
     expect(names(root)).toEqual(["order", "OrderServiceImpl.java"]);
+    type(field, "src/order/");
+    expect(names(root)).toEqual(["order", "OrderServiceImpl.java"]);
     type(field, "nothing");
     expect(names(root)).toEqual([]);
     expect(byId(root, "files-note").textContent).toBe("Nothing found.");
@@ -273,7 +275,14 @@ describe("Search in Files", () => {
   it("goes to the row that a folder shares with the one below it", async () => {
     const { root, field } = search(
       vi.fn(async () => ["com/", "com/stove/", "com/stove/order/", "com/stove/order/A.java"]),
-      { listDirectory: async () => ({ entries: [{ name: "com.stove.order", path: "com/stove/order", folder: true }], total: 1 }) },
+      {
+        listDirectory: async (_target, path) => ({
+          entries: path
+            ? [{ name: "A.java", path: "com/stove/order/A.java", folder: false }]
+            : [{ name: "com.stove.order", path: "com/stove/order", folder: true }],
+          total: 1,
+        }),
+      },
     );
     type(field, "stove");
     await flush();
@@ -282,8 +291,26 @@ describe("Search in Files", () => {
     expect(field.value).toBe("stove");
     press(byId(root, "tree-folder"), 2);
     await flush();
-    expect(names(root)).toEqual(["com.stove.order"]);
+    expect(names(root)).toEqual(["com.stove.order", "A.java"]);
     expect(marked(root)).toBe("com/stove/order");
+  });
+
+  it("lets the user begin with a space", () => {
+    const { root, field } = search();
+    type(field, " ");
+    expect(field.value).toBe(" ");
+    expect(maybe(root, "files-note")?.textContent).not.toBe("Searching…");
+  });
+
+  it("looks again for files when the user comes back to the field", async () => {
+    const { root, field, listPaths } = search();
+    type(field, "new");
+    await flush();
+    expect(names(root)).toEqual([]);
+    listPaths.mockResolvedValueOnce([...PATHS, "new.ts"]);
+    field.dispatchEvent(new FocusEvent("focus"));
+    await flush();
+    expect(names(root)).toEqual(["new.ts"]);
   });
 
   it("says how many results are not listed", async () => {
