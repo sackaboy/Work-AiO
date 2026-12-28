@@ -33,10 +33,30 @@ with [Tauri 2](https://tauri.app) (Rust) and a TypeScript/Vite frontend.
 > **Platform:** only macOS is supported. The code uses macOS APIs (Trash, Keychain,
 > `java_home`, Unix file system calls), so it does not build for Windows or Linux.
 
-**Contents:** [Features](#features) · [Requirements](#requirements) ·
+**Contents:** [Screenshots](#screenshots) · [Features](#features) · [Requirements](#requirements) ·
 [Run locally](#run-locally) · [Build for macOS](#build-for-macos) · [First run](#first-run) ·
 [Carson CLI](#carson-cli) · [Carson Notes](#carson-notes) ·
 [Notifications](#notification-start-time) · [Known limits](#known-limits)
+
+## Screenshots
+
+The projects, people and tickets in these pictures are made up.
+
+**Carson CLI** – projects, an editor with a `▶` on every endpoint, and the history of the branch:
+
+![Carson CLI with a Java controller in the editor and the commits of the branch](docs/images/carson-cli.png)
+
+**Jira & Wiki** – the tickets assigned to you, with a read-only quick view:
+
+![The list of assigned tickets with the description and comments of one](docs/images/jira-wiki.png)
+
+**CarsonCurl** – a request made from the code, its answer, and the saved requests:
+
+![A POST request with its JSON body and the answer 201 Created](docs/images/carson-curl.png)
+
+**Carson Notes** – Live Preview with links, a callout, a Mermaid diagram and backlinks:
+
+![A note with a flow chart and the list of notes that link to it](docs/images/carson-notes.png)
 
 ## Features
 
