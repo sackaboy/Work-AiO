@@ -46,6 +46,10 @@ The projects, people and tickets in these pictures are made up.
 
 ![Carson CLI with a Java controller in the editor and the commits of the branch](docs/images/carson-cli.png)
 
+**Coding agents** – Claude Code in a tab. Images that it names are shown at the right; click one to enlarge it:
+
+![Claude Code compares two pictures, which are shown small at the right of the terminal](docs/images/claude-code.png)
+
 **Jira & Wiki** – the tickets assigned to you, with a read-only quick view:
 
 ![The list of assigned tickets with the description and comments of one](docs/images/jira-wiki.png)
