@@ -449,7 +449,7 @@ fn has_markers(file: &Path) -> bool {
     })
 }
 
-fn remotes(root: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn remotes(root: &Path) -> Result<Vec<String>, String> {
     Ok(text(git(root).arg("remote"))?
         .lines()
         .map(str::to_owned)

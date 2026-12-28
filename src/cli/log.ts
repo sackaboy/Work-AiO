@@ -1,12 +1,15 @@
 import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { formatDateTime, formatRelative } from "../format";
-import type { CliApi, Commit, CommitDetails, CommitFile, CommitLog, FileDiff, Target } from "./api";
+import type { CliApi, Commit, CommitDetails, CommitFile, CommitLog, FileDiff, Person, Target } from "./api";
+import { avatar } from "./avatar";
 import { STATUS } from "./changes";
 import { diffRows } from "./diff";
 
 /** How many commits are read at first, and with every "Load more". */
 const STEP = 100;
+/** Pictures in front of a commit; all names are there once it is open. */
+const MAX_AVATARS = 3;
 
 export interface LogView {
   element: HTMLElement;
@@ -72,8 +75,32 @@ export function createLogView(api: CliApi): LogView {
     ];
   }
 
+  function personRow(person: Person, index: number): HTMLElement {
+    return h(
+      "div",
+      { class: "log-person", testid: "log-person" },
+      avatar(person),
+      h("span", { class: "change-name", text: person.name }),
+      h("span", { class: "log-role", text: index ? "Co-author" : "Author" }),
+    );
+  }
+
+  function markRow(commit: Commit): HTMLElement | null {
+    if (!commit.unpushed && !commit.tags.length) return null;
+    const mark = (kind: string, text: string, title: string): HTMLElement =>
+      h("span", { class: `git-chip ${kind}`, testid: "log-mark", title, text });
+    return h(
+      "span",
+      { class: "log-marks" },
+      commit.unpushed ? mark("unpushed", "↑ Not pushed", "Only on this computer") : null,
+      ...commit.tags.map((tag) => mark("tag", tag, `Tag ${tag}`)),
+    );
+  }
+
   function commitRow(commit: Commit): HTMLElement[] {
     const active = commit.id === opened;
+    const people: Person[] = [{ name: commit.author, avatar: commit.avatar }, ...commit.co_authors];
+    const others = commit.co_authors.map((person) => person.name).join(", ");
     const row = h(
       "button",
       {
@@ -82,17 +109,19 @@ export function createLogView(api: CliApi): LogView {
         testid: "log-commit",
         data: { id: commit.id },
         "aria-expanded": String(active),
-        title: `${commit.subject}\n${formatDateTime(commit.date)}`,
+        title: `${commit.subject}\n${formatDateTime(commit.date)}${others ? `\nCo-authored by ${others}` : ""}`,
         on: { click: () => void openCommit(commit.id) },
       },
+      h("span", { class: "avatars" }, ...people.slice(0, MAX_AVATARS).map(avatar)),
       h(
         "span",
         { class: "agent-text" },
         h("span", { class: "agent-title", text: commit.subject }),
         h("span", { class: "agent-project", text: `${commit.author} · ${commit.short} · ${formatRelative(commit.date)}` }),
+        markRow(commit),
       ),
     );
-    return active ? [row, h("div", { class: "log-details" }, ...detailRows())] : [row];
+    return active ? [row, h("div", { class: "log-details" }, ...people.map(personRow), ...detailRows())] : [row];
   }
 
   function render(): void {

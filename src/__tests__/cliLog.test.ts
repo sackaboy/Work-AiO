@@ -24,6 +24,10 @@ const commit = (id: string): Commit => ({
   author: "alex",
   date: "2026-12-20T03:00:00+00:00",
   subject: `Subject of ${id}`,
+  avatar: null,
+  co_authors: [],
+  tags: [],
+  unpushed: false,
 });
 const DETAILS: CommitDetails = {
   message: "Subject\n\nWhy it was done",
@@ -106,6 +110,54 @@ describe("Git history", () => {
     await press(all(root, "log-commit")[0]);
     expect(maybe(root, "log-message")).toBeNull();
     expect(byId(root, "log-diff").hidden).toBe(true);
+  });
+
+  it("marks tags and commits that are not pushed", async () => {
+    const { root, git } = await start({
+      commits: [{ ...commit("aaaaaaaa1"), unpushed: true }, { ...commit("bbbbbbbb2"), tags: ["v1", "v1.0"] }, commit("cccccccc3")],
+      more: false,
+    });
+    const marks = () => all(root, "log-commit").map((row) => all(row, "log-mark").map((mark) => mark.textContent));
+    expect(marks()).toEqual([["↑ Not pushed"], ["v1", "v1.0"], []]);
+    git.log.commits[0].unpushed = false;
+    await wait();
+    expect(marks()).toEqual([[], ["v1", "v1.0"], []]);
+  });
+
+  it("shows who wrote a commit, with letters where there is no picture", async () => {
+    const written = {
+      ...commit("aaaaaaaa1"),
+      author: "Lê Văn Đạt",
+      avatar: "https://example.test/author",
+      co_authors: [
+        { name: "Claude Opus 5.6", avatar: "https://example.test/unknown" },
+        { name: "42", avatar: null },
+      ],
+    };
+    const { root } = await start({ commits: [written], more: false });
+    const row = () => all(root, "log-commit")[0];
+    const image = (index: number) => all(row(), "avatar")[index].querySelector("img");
+    expect(all(row(), "avatar").map((item) => item.textContent)).toEqual(["LĐ", "CO", "?"]);
+    expect(row().title).toContain("Co-authored by Claude Opus 5.6, 42");
+    expect(image(0)!.hidden).toBe(true);
+    image(0)!.dispatchEvent(new Event("load"));
+    expect(image(0)!.hidden).toBe(false);
+    // What GitHub sends for an address it does not know is larger than asked for.
+    Object.defineProperty(image(1), "naturalWidth", { value: 420 });
+    image(1)!.dispatchEvent(new Event("load"));
+    expect(image(1)).toBeNull();
+    expect(image(2)).toBeNull();
+
+    await press(row());
+    expect(image(0)!.hidden).toBe(false);
+    expect(image(1)).toBeNull();
+    expect(all(root, "log-person").map((item) => item.textContent)).toEqual([
+      "LĐLê Văn ĐạtAuthor",
+      "COClaude Opus 5.6Co-author",
+      "?42Co-author",
+    ]);
+    image(0)!.dispatchEvent(new Event("error"));
+    expect(image(0)).toBeNull();
   });
 
   it("reads more commits on demand", async () => {

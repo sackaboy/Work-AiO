@@ -95,6 +95,18 @@ export interface Commit {
   date: string;
   /** First line of the message. */
   subject: string;
+  /** Address of the author's picture. */
+  avatar: string | null;
+  /** Without the author. */
+  co_authors: Person[];
+  tags: string[];
+  /** No remote has it, as far as the last fetch or push tells. */
+  unpushed: boolean;
+}
+
+export interface Person {
+  name: string;
+  avatar: string | null;
 }
 
 export interface CommitLog {

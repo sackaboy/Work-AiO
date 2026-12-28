@@ -275,7 +275,10 @@ sidebar of the Jira and wiki window.
   red; *Open file* there opens it to edit. *Commit* takes the ticked files as they are on disk; what else is staged stays staged. A merge is committed with
   what it brought and nothing else. A rebase that a pull began is continued or aborted here too.
   *History* lists the commits of the current branch. Click one to see its message and files,
-  and a file to see what the commit changed in it.
+  and a file to see what the commit changed in it. Tags are yellow, and *Not pushed* marks
+  commits that no remote has, as of the last fetch or push. In front are the author and everyone
+  in `Co-Authored-By`. For a project on GitHub their pictures come from GitHub, which is asked
+  with the email addresses in the commits; elsewhere the first letters of the name are shown.
 
 - **DB** (right) – databases, see [below](#databases).
 - **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).
