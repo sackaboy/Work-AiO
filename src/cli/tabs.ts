@@ -60,6 +60,9 @@ export function cleanTitle(title: string): string | null {
   return title.replace(/^[^\p{L}\p{N}~/]+/u, "").trim() || null;
 }
 
+/** The tab on which the wheel of the mouse went down. The tabs can be drawn again before it comes up. */
+let pressed: number | null = null;
+
 export function renderTabs(props: TabsProps): HTMLElement[] {
   return [
     h(
@@ -76,6 +79,15 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
             data: { id: tab.id },
             on: {
               pointerdown: (event) => props.drag(event, event.currentTarget as HTMLElement),
+              // The wheel closes it, as in a browser. Without this the page would begin to scroll by itself.
+              mousedown: (event) => {
+                if (event.button !== 1) return;
+                event.preventDefault();
+                pressed = tab.id;
+              },
+              mouseup: (event) => {
+                if (event.button === 1 && pressed === tab.id) props.close(tab.id);
+              },
               contextmenu: (event) => {
                 event.preventDefault();
                 props.menu(tab.id, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });

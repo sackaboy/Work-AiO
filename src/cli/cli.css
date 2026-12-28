@@ -1575,6 +1575,7 @@ input {
 }
 
 .editor-body {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -2743,4 +2744,176 @@ input {
   border-color: transparent;
   background: #3f6fd1;
   color: #fff;
+}
+
+/* ---------- the margin of the editor ---------- */
+
+.cm-marks .cm-gutterElement {
+  width: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.cm-marks .cm-gutterElement:hover {
+  background: rgb(255 107 129 / 18%);
+}
+
+.line-breakpoint {
+  color: #ff5c73;
+  font-size: 14px;
+}
+
+.line-bookmark {
+  color: #ffd166;
+  font-size: 12px;
+}
+
+/* The buttons that fold a function or a class. */
+.cm-foldGutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+}
+
+.cm-foldGutter .cm-gutterElement span[title] {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #7d8296;
+  border-radius: 3px;
+  color: transparent;
+  font-size: 0;
+  background: linear-gradient(#aab0c4, #aab0c4) center / 7px 1px no-repeat;
+}
+
+.cm-foldGutter .cm-gutterElement span[title="Unfold line"] {
+  border-color: #6ea8ff;
+  background:
+    linear-gradient(#6ea8ff, #6ea8ff) center / 7px 1px no-repeat,
+    linear-gradient(#6ea8ff, #6ea8ff) center / 1px 7px no-repeat;
+}
+
+.cm-foldGutter .cm-gutterElement:hover span[title] {
+  border-color: #fff;
+}
+
+/* The editor itself says how a margin is shown, and insists on it. */
+.cm-editor:not(.annotated) .cm-blame {
+  display: none !important;
+}
+
+.blame {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px 0 8px;
+  color: #8e92a3;
+  font-size: 11px;
+  /* As high as a line of code. */
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.blame-author {
+  overflow: hidden;
+  max-width: 14ch;
+  text-overflow: ellipsis;
+}
+
+.code-author {
+  margin-left: 2.5ch;
+  color: #6b6f7d;
+  font-size: 11px;
+  font-style: italic;
+  user-select: none;
+}
+
+.docs-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.doc-block {
+  padding: 2px 0 4px;
+}
+
+.doc {
+  /* Lines of code can be wider than the window, but nobody wants to scroll to read a text. */
+  max-width: min(90ch, calc(100cqw - 150px));
+  padding: 4px 12px;
+  border-left: 3px solid #3f5f4a;
+  color: #a9b8ad;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.doc p,
+.doc ul,
+.doc ol,
+.doc pre,
+.doc table,
+.doc blockquote {
+  margin: 6px 0;
+}
+
+.doc h1,
+.doc h2,
+.doc h3,
+.doc h4,
+.doc h5,
+.doc h6 {
+  margin: 8px 0 4px;
+  font-size: 14px;
+}
+
+.doc ul,
+.doc ol {
+  padding-left: 22px;
+}
+
+.doc code,
+.doc pre {
+  color: #c5d3c9;
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 12px;
+}
+
+.doc pre {
+  overflow-x: auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 22%);
+  white-space: pre;
+}
+
+.doc table {
+  border-collapse: collapse;
+}
+
+.doc th,
+.doc td {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.doc dl {
+  margin: 8px 0 2px;
+}
+
+.doc dt {
+  margin-top: 6px;
+  color: #8e92a3;
+  font-size: 12px;
+}
+
+.doc dd {
+  margin: 0 0 0 14px;
+}
+
+.doc-link {
+  color: #6ea8ff;
+  cursor: pointer;
 }

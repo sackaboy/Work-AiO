@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import type { Blame } from "./blame";
 import { type CurlApi, tauriCurlApi } from "./curl/api";
 import { type DatabaseApi, tauriDatabaseApi } from "./database/api";
 import { type PluginsApi, tauriPluginsApi, terminalChannel } from "./plugins/api";
@@ -308,6 +309,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   readCommit(target: Target, id: string): Promise<CommitDetails>;
   /** What a commit changed in one of its files. */
   readCommitDiff(target: Target, id: string, path: string): Promise<FileDiff>;
+  /** Who wrote the lines of `text`, which is the file as it is on screen. Null when git does not know the file. */
+  readBlame(target: Target, path: string, text: string): Promise<Blame | null>;
   /** Lists a folder; null is the project itself. */
   listDirectory(target: Target, path: string | null): Promise<Folder>;
   readFile(target: Target, path: string): Promise<FileContent>;
@@ -328,6 +331,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   renameEntry(place: Place, name: string): Promise<string>;
   /** Moves it to the Trash. */
   deleteEntry(place: Place): Promise<void>;
+  /** Opens an address in the browser. */
+  openUrl(url: string): Promise<void>;
   /** Shows it in Finder. */
   revealEntry(place: Place): Promise<void>;
 
@@ -394,6 +399,7 @@ export const tauriCliApi: CliApi = {
   listCommits: ({ spaceId, project }, limit) => invoke("list_commits", { spaceId, project, limit }),
   readCommit: ({ spaceId, project }, id) => invoke("read_commit", { spaceId, project, id }),
   readCommitDiff: ({ spaceId, project }, id, path) => invoke("read_commit_diff", { spaceId, project, id, path }),
+  readBlame: ({ spaceId, project }, path, text) => invoke("read_blame", { spaceId, project, path, text }),
   listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
   findFiles: ({ spaceId, project }, paths) => invoke("find_files", { spaceId, project, paths }),
@@ -405,6 +411,7 @@ export const tauriCliApi: CliApi = {
     invoke("copy_entry", { spaceId, project, path, toSpaceId: to.spaceId, toProject: to.project, folder }),
   renameEntry: ({ spaceId, project, path }, name) => invoke("rename_entry", { spaceId, project, path, name }),
   deleteEntry: ({ spaceId, project, path }) => invoke("delete_entry", { spaceId, project, path }),
+  openUrl: (url) => invoke("open_external_url", { url }),
   revealEntry: ({ spaceId, project, path }) => invoke("reveal_entry", { spaceId, project, path }),
 
   searchText: ({ spaceId, project }, query) => invoke("search_text", { spaceId, project, query }),

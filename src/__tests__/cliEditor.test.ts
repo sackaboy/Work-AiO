@@ -628,7 +628,7 @@ describe("Tabs with files and programs", () => {
     expect(shown()).toBe(1);
 
     rightClick(all(root, "tab")[1]);
-    expect(items()).toEqual(["Close all code tabs", "Reformat file (⌥⌘L)"]);
+    expect(items()).toEqual(["Close all code tabs", "Reformat file (⌥⌘L)", "Annotate with Git Blame"]);
   });
 
   it("asks once before unsaved edits are lost, and closes nothing when cancelled", async () => {

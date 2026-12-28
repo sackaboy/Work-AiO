@@ -93,6 +93,27 @@ describe("Tabs", () => {
     expect(active()).toBe(0);
   });
 
+  it("closes a tab with the wheel of the mouse, and asks when something still runs", async () => {
+    const { panes } = await start();
+    open("claude");
+    const press = async (index: number, button: number) => {
+      for (const type of ["mousedown", "mouseup"]) all(root, "tab")[index].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button }));
+      await flush();
+    };
+    // The right button is not the wheel.
+    await press(0, 2);
+    expect(titles()).toEqual(["Terminal", "Claude Code"]);
+    await press(0, 1);
+    expect(titles()).toEqual(["Claude Code"]);
+
+    panes[1].busy = true;
+    await press(0, 1);
+    expect(titles()).toEqual(["Claude Code"]);
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(titles()).toEqual([]);
+  });
+
   it("keeps the tabs of each project apart", async () => {
     const { panes, shown } = await start();
     open("codex");

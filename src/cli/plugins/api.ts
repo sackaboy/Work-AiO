@@ -43,6 +43,14 @@ export interface PluginSource {
   files: string[];
 }
 
+/** A program that keeps running, and is asked while files are edited. */
+export interface PluginService {
+  title: string;
+  run: string[];
+  files: string[];
+  gives: Array<"problems" | "completions" | "source">;
+}
+
 /** What such a command reads. */
 export interface SourceQuestion {
   name: string;
@@ -76,6 +84,9 @@ export interface Manifest {
   menus: PluginMenu[];
   checks: PluginCheck[];
   sources: PluginSource[];
+  service?: PluginService | null;
+  /** The files that its debugger can stop in. */
+  breakpoints?: string[];
   panels: PluginPanel[];
 }
 
@@ -148,6 +159,11 @@ export interface PluginsApi {
   /** The address of a panel. */
   openPluginPanel(plugin: string, panel: string): Promise<string>;
   runPluginTask(plugin: string, command: string, target: Target, input: string): Promise<TaskResult>;
+  /** Asks the service of a plugin. What is asked and answered is between the two; see docs/plugins.md. */
+  askPluginService(plugin: string, target: Target, question: object): Promise<unknown>;
+  /** The lines of a file where debuggers stop. */
+  readBreakpoints(target: Target, path: string): Promise<number[]>;
+  setBreakpoints(target: Target, path: string, lines: number[]): Promise<void>;
   getPluginData(plugin: string, key: string): Promise<string | null>;
   /** Null removes it. */
   setPluginData(plugin: string, key: string, value: string | null): Promise<void>;
@@ -175,6 +191,9 @@ export const tauriPluginsApi: PluginsApi = {
   openPluginPanel: (plugin, panel) => invoke("open_plugin_panel", { plugin, panel }),
   runPluginTask: (plugin, command, { spaceId, project }, input) =>
     invoke("run_plugin_task", { plugin, command, spaceId, project, input }),
+  askPluginService: (plugin, { spaceId, project }, question) => invoke("ask_plugin_service", { plugin, spaceId, project, question }),
+  readBreakpoints: ({ spaceId, project }, path) => invoke("read_breakpoints", { spaceId, project, path }),
+  setBreakpoints: ({ spaceId, project }, path, lines) => invoke("set_breakpoints", { spaceId, project, path, lines }),
   getPluginData: (plugin, key) => invoke("get_plugin_data", { plugin, key }),
   setPluginData: (plugin, key, value) => invoke("set_plugin_data", { plugin, key, value }),
 };
