@@ -31,7 +31,7 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems" | "reformat" | "refreshStyle"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
@@ -339,6 +339,9 @@ export function createCliApp(
       async choose(look) {
         chooseLook(look);
         await refreshPlugins();
+      },
+      styled() {
+        for (const tab of allTabs()) tab.pane.refreshStyle?.();
       },
       checks: () =>
         project && installed.hasChecks()
@@ -961,9 +964,12 @@ export function createCliApp(
         tab.pane.paste?.(` ${text} `);
       },
     }));
-    openMenu(host, anchor, [...send, ...more, ...edit], point);
+    openMenu(host, anchor, [...send, ...more, ...formatMenu(currentTab()), ...edit], point);
     return true;
   }
+
+  const formatMenu = (tab: Tab | null | undefined): MenuItem[] =>
+    tab?.path ? [{ label: "Reformat file (⌥⌘L)", testid: "reformat-file", run: () => void tab.pane.reformat?.() }] : [];
 
   /** From a name in an open file to where it is declared, implemented or used. */
   async function goTo(goal: SymbolGoal, path: string, symbol: SymbolAt): Promise<void> {
@@ -1250,7 +1256,8 @@ export function createCliApp(
     }
     if (found.group && tab.path) {
       const { target } = found.group;
-      items.push(...installed.menu("tab", target, { path: tab.path }), ...installed.checkMenu(target, tab.path));
+      const format = formatMenu(tab).map((item) => ({ ...item, run: () => (selectTab(tab.id), item.run()) }));
+      items.push(...format, ...installed.menu("tab", target, { path: tab.path }), ...installed.checkMenu(target, tab.path));
     }
     if (items.length) openMenu(host, anchor, items, point);
   }

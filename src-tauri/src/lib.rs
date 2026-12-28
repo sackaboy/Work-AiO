@@ -9,6 +9,7 @@ pub mod curl;
 pub mod database;
 pub mod endpoints;
 pub mod files;
+pub mod formatter;
 pub mod git_branches;
 pub mod git_changes;
 pub mod git_history;
@@ -48,6 +49,7 @@ use crate::{
     commands::{cli::CLI_WINDOW, notes::NOTES_WINDOW},
     curl::send::Requests,
     database::Databases,
+    formatter::Formatter,
     live_sources::LiveSources,
     models::EventKind,
     notes::index::Index,
@@ -102,6 +104,9 @@ pub fn run() {
         .setup(|app| {
             start_background_sync(app)?;
             app.manage(Arc::new(Terminals::default()));
+            app.manage(Arc::new(Formatter::new(
+                app.path().app_cache_dir()?.join("intellij"),
+            )));
             app.manage(Arc::new(Index::default()));
             app.manage(Arc::new(Requests::default()));
             build_tray(app)?;
@@ -163,6 +168,7 @@ pub fn run() {
             commands::cli::find_symbol,
             commands::cli::read_file,
             commands::cli::write_file,
+            commands::cli::format_code,
             commands::cli::copy_entry,
             commands::cli::rename_entry,
             commands::cli::delete_entry,

@@ -13,6 +13,7 @@ use work_noti::{
     commands::{cli, curl, database, plugins},
     curl::send::Requests,
     database::Databases,
+    formatter::Formatter,
     plugins::Plugins,
     repository::Repository,
     spaces::SpaceKind,
@@ -43,6 +44,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let spaces = Arc::new(Repository::in_memory().unwrap());
     let app = mock_builder()
         .manage(Arc::new(Terminals::default()))
+        .manage(Arc::new(Formatter::new(std::env::temp_dir())))
         .manage(Arc::new(Requests::default()))
         .manage(spaces.clone())
         .manage(Arc::new(Databases::new(std::env::temp_dir())))
@@ -70,6 +72,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::find_symbol,
             cli::read_file,
             cli::write_file,
+            cli::format_code,
             cli::copy_entry,
             cli::rename_entry,
             cli::delete_entry,
@@ -181,6 +184,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         (
             "write_file",
             json!({ "spaceId": 1, "path": "a", "text": "" }),
+        ),
+        (
+            "format_code",
+            json!({ "spaceId": 1, "path": "a", "text": "", "style": "" }),
         ),
         (
             "copy_entry",

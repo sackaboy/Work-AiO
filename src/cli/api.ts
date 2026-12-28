@@ -274,6 +274,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   /** Lists a folder; null is the project itself. */
   listDirectory(target: Target, path: string | null): Promise<Folder>;
   readFile(target: Target, path: string): Promise<FileContent>;
+  /** `text` as the file at `path` would be in a code style, which is XML of IntelliJ. Nothing is saved. */
+  formatCode(target: Target, path: string, text: string, style: string): Promise<string>;
   /**
    * Resolves to the new version, or to null when the file is no longer the given version and was left alone.
    * Without a version it is overwritten.
@@ -350,6 +352,7 @@ export const tauriCliApi: CliApi = {
   readCommitDiff: ({ spaceId, project }, id, path) => invoke("read_commit_diff", { spaceId, project, id, path }),
   listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
+  formatCode: ({ spaceId, project }, path, text, style) => invoke("format_code", { spaceId, project, path, text, style }),
   writeFile: ({ spaceId, project }, path, text, version) =>
     invoke("write_file", { spaceId, project, path, text, version }),
   copyEntry: ({ spaceId, project, path }, to, folder) =>

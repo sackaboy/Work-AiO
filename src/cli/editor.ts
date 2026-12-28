@@ -8,7 +8,9 @@ import { basicSetup } from "codemirror";
 import { errorMessage } from "../api";
 import { h } from "../dom";
 import type { CliApi, Target } from "./api";
+import { styleXml } from "./codeStyle";
 import { isWithin } from "./files";
+import { indentationFor, indentWith, tabKey } from "./indentation";
 import type { MenuItem } from "./menu";
 import { codeNavigation, type SymbolAt, type SymbolGoal } from "./navigation";
 import type { FoundProblem } from "./plugins/api";
@@ -23,6 +25,10 @@ export interface FilePane extends TerminalPane {
   reload(): Promise<void>;
   /** The file has a new name or place. Unsaved edits stay. */
   move(path: string): void;
+  /** Lays the code out in the chosen style, as an edit that is not saved. */
+  reformat(): Promise<void>;
+  /** The code style was changed. */
+  refreshStyle(): void;
   /** Puts the cursor there and scrolls to it, once the file is shown. */
   reveal(line: number, column?: number): void;
   /** What is on screen, or null when the file is not read yet. */
@@ -111,6 +117,16 @@ export function difference(before: Text, after: Text): { from: number; to: numbe
   return { from: start, to: from.length - end, insert: after.slice(start, to.length - end) };
 }
 
+/** The place in `after` behind as much code as there is before `position`, when only its layout is different. */
+export function samePlace(before: string, position: number, after: string): number {
+  let left = before.slice(0, position).replace(/\s/g, "").length;
+  let place = 0;
+  for (; left > 0 && place < after.length; place += 1) if (/\S/.test(after[place])) left -= 1;
+  // At the start of a word it stays there.
+  if (/\s/.test(before.charAt(position - 1))) while (/\s/.test(after.charAt(place))) place += 1;
+  return place;
+}
+
 /** Where the selected code is. A selection that ends at the start of a line does not include that line. */
 export function selectedLines({ doc, selection }: EditorState, path: string): string {
   const { from, to } = selection.main;
@@ -177,13 +193,16 @@ export function createFilePane(
 
   const language = new Compartment();
   const plugins = new Compartment();
+  const indentation = new Compartment();
   let support: LanguageSupport | null = null;
+  let indenting: Extension = [];
   let view: EditorView | null = null;
   let version = "";
   /** The text on disk, as far as we know. */
   let saved: Text | null = null;
   let error: string | null = null;
   let saving = false;
+  let formatting = false;
   /** What the last check came to, until the file is edited. */
   let checked = "";
   let disposed = false;
@@ -196,7 +215,7 @@ export function createFilePane(
   function update(): void {
     const dirty = isDirty();
     onTitle(dirty ? `${name} ●` : name);
-    status.textContent = error ?? (saving ? "Saving…" : dirty ? "Unsaved" : checked);
+    status.textContent = error ?? (saving ? "Saving…" : formatting ? "Reformatting…" : dirty ? "Unsaved" : checked);
     status.classList.toggle("error", error !== null);
     saveButton.disabled = !dirty || saving;
   }
@@ -276,12 +295,17 @@ export function createFilePane(
         EditorState.lineSeparator.of(lineSeparatorOf(text)),
         EditorState.readOnly.of(readOnly),
         EditorView.clipboardInputFilter.of(withLineEnds),
-        keymap.of([{ key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) }]),
+        keymap.of([
+          { key: "Mod-s", scope: "editor search-panel", preventDefault: true, run: () => (void save(), true) },
+          { key: "Mod-Alt-l", preventDefault: true, run: () => (void reformat(), true) },
+        ]),
         codeNavigation(onSymbol),
         findInFile(),
         plugins.of(extras(() => path)),
         EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
+        tabKey,
+        indentation.of(indenting),
         look,
         codeColors,
         language.of(support ?? []),
@@ -361,9 +385,43 @@ export function createFilePane(
     update();
   }
 
+  async function reformat(): Promise<void> {
+    if (!view || readOnly || formatting) return;
+    const { state } = view;
+    formatting = true;
+    error = null;
+    update();
+    try {
+      const formatted = await api.formatCode(target, path, state.sliceDoc(), styleXml());
+      if (disposed) return;
+      if (!view.state.doc.eq(state.doc)) throw "The code was edited while it was reformatted, so it stays as it is.";
+      const next = state.toText(withLineEnds(formatted, state));
+      if (next.eq(state.doc)) checked = "Nothing to reformat";
+      else {
+        const anchor = samePlace(state.doc.toString(), view.state.selection.main.head, next.toString());
+        view.dispatch({ changes: difference(state.doc, next), selection: { anchor }, scrollIntoView: true, userEvent: "input.format" });
+      }
+    } catch (thrown) {
+      error = errorMessage(thrown);
+    } finally {
+      formatting = false;
+    }
+    update();
+  }
+
   async function loadLanguage(): Promise<void> {
     support = (await LanguageDescription.matchFilename(languages, name)?.load()) ?? null;
     view?.dispatch({ effects: language.reconfigure(support ?? []) });
+  }
+
+  async function loadIndentation(): Promise<void> {
+    if (!view || readOnly) return;
+    const wanted = path;
+    const found = await indentationFor(api, target, wanted, view.state.sliceDoc());
+    // It was renamed again, or closed.
+    if (wanted !== path || disposed) return;
+    indenting = indentWith(found);
+    view.dispatch({ effects: indentation.reconfigure(indenting) });
   }
 
   return {
@@ -374,7 +432,7 @@ export function createFilePane(
       view?.focus();
       reveal();
       // Without colours the file can still be edited.
-      await loadLanguage().catch(() => {});
+      await Promise.all([loadLanguage().catch(() => {}), loadIndentation()]);
     },
     focus: () => view?.focus(),
     isBusy: async () => isDirty(),
@@ -414,6 +472,8 @@ export function createFilePane(
       if (!isDirty()) await load();
     },
     reload: () => load(true),
+    reformat,
+    refreshStyle: () => void loadIndentation(),
     move(next) {
       path = next;
       name = path.slice(path.lastIndexOf("/") + 1);
@@ -422,6 +482,7 @@ export function createFilePane(
       error = null;
       update();
       void loadLanguage().catch(() => {});
+      void loadIndentation();
     },
     dispose() {
       disposed = true;

@@ -1,6 +1,7 @@
 import { errorMessage } from "../../api";
 import { field, openDialog } from "../../dialog";
 import { h } from "../../dom";
+import { createCodeStylePage } from "../codeStyleSettings";
 import type { Manifest, Plugin, Preview } from "./api";
 import type { LookChoice } from "./look";
 import { SUGGESTED } from "./suggested";
@@ -15,6 +16,8 @@ export interface SettingsEvents {
   remove(id: string): Promise<void>;
   look(): LookChoice;
   choose(look: LookChoice): Promise<void>;
+  /** The code style was changed. */
+  styled(): void;
   /** For the project on screen, if plugins check files. */
   checks(): { project: string; on: boolean; turn(on: boolean): void } | null;
 }
@@ -86,6 +89,7 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   const plugins = h("div", { role: "tabpanel" }, tabs, installed, marketplace, offer);
   const appearance = h("div", { class: "plugin-choices", role: "tabpanel" });
   const checking = h("div", { class: "plugin-choices", role: "tabpanel" });
+  const codeStyle = createCodeStylePage(events.styled);
   openDialog(host, {
     title: "Settings",
     body: h(
@@ -94,9 +98,10 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
       pageButtons("settings-menu", "Settings", [
         { id: "plugins", label: "Plugins", page: plugins },
         { id: "appearance", label: "Appearance", page: appearance },
+        { id: "code-style", label: "Code Style", page: codeStyle },
         { id: "checks", label: "Checks", page: checking },
       ]),
-      h("div", { class: "settings-pages" }, plugins, appearance, checking),
+      h("div", { class: "settings-pages" }, plugins, appearance, codeStyle, checking),
     ),
     submitLabel: "Done",
     noCancel: true,

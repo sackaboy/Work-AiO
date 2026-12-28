@@ -441,10 +441,23 @@ Passwords are kept in the app's own database, which only your account can read; 
 The tests against real servers are left out by default; `src-tauri/tests/database_test.rs`
 says how to run them.
 
+### Code style
+
+`⚙` → *Code Style* says how code is laid out: the indent, the continuation indent, the tab size and whether tabs are
+used, for each language. *Google Style* is the default, the one that Google published for IntelliJ. *Import…* adds
+another one from a file that IntelliJ exports (*Settings → Editor → Code Style → ⚙ → Export → IntelliJ IDEA code style
+XML*) or from `.idea/codeStyles/Project.xml`.
+
+- **Tab, Shift+Tab and Enter** go by `.editorconfig`, else by what the file has, else by files like it in the project,
+  else by the style. Turn off *While typing, follow the indentation…* to leave out the two in the middle.
+- **Reformat file** (`⌥⌘L`, or in the menu of a tab) goes by `.editorconfig` and the style, with all that is in the
+  imported file. It is an edit that you can undo, and that is not saved yet. It needs IntelliJ IDEA in *Applications*,
+  which works on a copy, takes a few seconds, and keeps what it needs in `~/Library/Caches/net.carson.worknoti/intellij`.
+
 ### Plugins
 
 `⚙` at the top right opens the settings of Carson CLI, with a menu on the left: *Plugins*, *Appearance* for the theme
-and the file icons, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
+and the file icons, *Code Style*, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
 it is off: *Curl*, the one that comes with the app, then has no list, no `▶` and no tabs, and keeps your requests.
 
 Others are installed from GitHub. *Plugins → Marketplace* suggests some: themes, Java, Maven and Go. The full list of plugins is at

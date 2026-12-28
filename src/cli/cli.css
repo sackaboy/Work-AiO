@@ -1080,6 +1080,32 @@ input {
   padding: 0 10px;
 }
 
+.style-table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+}
+
+.style-table th,
+.style-table td {
+  padding: 3px 10px;
+  text-align: left;
+  font-weight: normal;
+}
+
+.style-table tr:first-child th {
+  color: var(--muted);
+}
+
+.style-table input[type="number"] {
+  width: 64px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  padding: 3px 8px;
+}
+
 .plugin-frame {
   flex: 1;
   width: 100%;

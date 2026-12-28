@@ -478,7 +478,7 @@ describe("Tabs with files and programs", () => {
     panes[3].state = "ended";
 
     expect(rightClickCode(1, 10)).toBe(true);
-    expect(items()).toEqual(["✻Send to Claude Code · Sửa lỗi", "◎Send to Codex", "Cut", "Copy", "Paste"]);
+    expect(items()).toEqual(["✻Send to Claude Code · Sửa lỗi", "◎Send to Codex", "Reformat file (⌥⌘L)", "Cut", "Copy", "Paste"]);
     click(all(root, "send-code")[1]);
 
     expect(shown()).toBe(2);
@@ -613,7 +613,7 @@ describe("Tabs with files and programs", () => {
     expect(shown()).toBe(1);
 
     rightClick(all(root, "tab")[1]);
-    expect(items()).toEqual(["Close all code tabs"]);
+    expect(items()).toEqual(["Close all code tabs", "Reformat file (⌥⌘L)"]);
   });
 
   it("asks once before unsaved edits are lost, and closes nothing when cancelled", async () => {

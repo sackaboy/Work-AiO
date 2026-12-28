@@ -333,6 +333,17 @@ fn locate(directory: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// The top of the project, and where a file is in it.
+pub fn place_of(directory: &Path, path: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = project_root(directory)?;
+    let file = locate(directory, path)?;
+    let inside = file
+        .strip_prefix(&root)
+        .map_err(|error| error.to_string())?
+        .to_owned();
+    Ok((root, inside))
+}
+
 fn project_root(directory: &Path) -> Result<PathBuf, String> {
     repository_root(directory)
         .unwrap_or_else(|| directory.to_owned())

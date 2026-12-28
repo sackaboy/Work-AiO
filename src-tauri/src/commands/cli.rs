@@ -13,6 +13,7 @@ use crate::{
     chats::{self, Chat, Chats},
     code_search::{self, Names, Symbol, SymbolQuery, SymbolResult, TextQuery, TextResult},
     files::{self, FileContent, Folder},
+    formatter::Formatter,
     git_branches::{self, Branches, GitAction},
     git_changes::{self, Changes, FileDiff, FileStatus},
     git_history::{self, CommitDetails, CommitLog},
@@ -368,6 +369,23 @@ pub fn write_file<R: Runtime>(
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
     files::write_file(&directory, &path, &text, version.as_deref())
+}
+
+/// `text` as the file at `path` would be in this code style. Nothing is saved.
+#[tauri::command(async)]
+pub fn format_code<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    formatter: State<'_, Arc<Formatter>>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    text: String,
+    style: String,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    formatter.format(&directory, &path, &text, &style)
 }
 
 /// Copies `path` of one project into `folder` of another, or of the same.
