@@ -15,6 +15,7 @@ pub mod git_branches;
 pub mod git_changes;
 pub mod git_history;
 pub mod git_host;
+pub mod git_worktree;
 pub mod live_sources;
 pub mod mcp;
 pub mod models;
@@ -159,6 +160,7 @@ pub fn run() {
             commands::cli::list_commits,
             commands::cli::read_commit,
             commands::cli::read_commit_diff,
+            commands::cli::read_commit_versions,
             commands::cli::read_blame,
             commands::cli::list_directory,
             commands::cli::list_branches,

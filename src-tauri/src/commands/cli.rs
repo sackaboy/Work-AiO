@@ -229,6 +229,20 @@ pub fn read_commit_diff<R: Runtime>(
     git_history::read_commit_diff(&directory, &id, &path)
 }
 
+#[tauri::command(async)]
+pub fn read_commit_versions<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    id: String,
+    path: String,
+) -> Result<FileVersions, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    git_history::read_commit_versions(&directory, &id, &path)
+}
+
 /// Who wrote the lines of a file. Nothing when git does not know it.
 #[tauri::command(async)]
 pub fn read_blame<R: Runtime>(

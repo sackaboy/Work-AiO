@@ -124,6 +124,11 @@ fn follows_a_method_through_the_type_of_its_object() {
     assert_eq!(places(&result.usages), [(CONTROLLER, 10)]);
     assert_eq!(result.usages[0].column, 36);
 
+    // The editor asks the same at the declaration in the interface.
+    let declared = project.find(API, 5, "create", None);
+    assert_eq!(places(&declared.implementations), [(IMPL, 11)]);
+    assert_eq!(declared.total, 1);
+
     let inside = project.find(IMPL, 12, "save", None);
     assert!(inside.certain);
     assert_eq!(places(&inside.definitions), [(IMPL, 15)]);

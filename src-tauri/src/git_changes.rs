@@ -48,6 +48,9 @@ pub struct ChangedFile {
 pub struct Changes {
     /// `false` when the project is not in a git repository.
     pub repository: bool,
+    /// The top folder of the repository.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     pub branch: Option<String>,
     pub files: Vec<ChangedFile>,
     /// Can be more than `files` holds.
@@ -95,6 +98,7 @@ pub fn read_changes(directory: &Path) -> Result<Changes, String> {
     files.truncate(MAX_FILES);
     Ok(Changes {
         repository: true,
+        root: root.to_str().map(str::to_owned),
         branch: current_branch(&root),
         files,
         total,
@@ -142,18 +146,23 @@ pub fn read_versions(
         }
         Ok(_) => Some(files::read_file(directory, path)?.text),
     };
-    let mut before = committed_text(&root, old_path.unwrap_or(path))?;
+    let mut before = committed_text(&root, "HEAD", old_path.unwrap_or(path))?;
     // Once a rename is committed, only the new name is there.
     if before.is_none() && old_path.is_some() {
-        before = committed_text(&root, path)?;
+        before = committed_text(&root, "HEAD", path)?;
     }
     Ok(FileVersions { before, after })
 }
 
-fn committed_text(root: &Path, path: &str) -> Result<Option<String>, String> {
+/// The whole file in a commit or tree; `None` when it is not in there.
+pub(crate) fn committed_text(
+    root: &Path,
+    commit: &str,
+    path: &str,
+) -> Result<Option<String>, String> {
     let found = git(root)
         .args(["rev-parse", "--verify", "--quiet"])
-        .arg(format!("HEAD:{path}"))
+        .arg(format!("{commit}:{path}"))
         .output()
         .map_err(|error| error.to_string())?;
     if !found.status.success() {
@@ -165,7 +174,7 @@ fn committed_text(root: &Path, path: &str) -> Result<Option<String>, String> {
         .arg(String::from_utf8_lossy(&found.stdout).trim());
     let (bytes, _) = limited_output(command)?;
     if bytes.len() as u64 > files::MAX_BYTES {
-        return Err("the file in the last commit is too large to show here".to_owned());
+        return Err("the committed file is too large to show here".to_owned());
     }
     files::text_of(bytes).map(Some)
 }

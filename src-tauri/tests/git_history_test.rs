@@ -5,7 +5,7 @@ use work_noti::{
         FileStatus,
         LineKind::{self, Added, Context, Removed},
     },
-    git_history::{Commit, read_commit, read_commit_diff, read_commits},
+    git_history::{Commit, read_commit, read_commit_diff, read_commit_versions, read_commits},
 };
 
 /// A real repository, removed at the end of the test.
@@ -253,6 +253,22 @@ fn shows_what_a_commit_changed_and_not_what_came_later() {
     // Only renamed, so no line is different.
     let renamed = read_commit_diff(&repository.0, &second, "đổi tên.txt").unwrap();
     assert!(renamed.lines.is_empty());
+
+    // The whole files, whatever is on disk by now.
+    let versions = |id: &str, path: &str| {
+        let found = read_commit_versions(&repository.0, id, path).unwrap();
+        (found.before, found.after)
+    };
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(versions(&first, "a.txt"), (None, text("one\ntwo\n")));
+    assert_eq!(
+        versions(&second, "a.txt"),
+        (text("one\ntwo\n"), text("one\n2\n"))
+    );
+    assert_eq!(versions(&second, "gone.txt"), (text("x\n"), None));
+    assert_eq!(versions(&second, "thư mục/mới.txt"), (None, text("new\n")));
+    let same = text("some text\nthat stays\nthe same\n");
+    assert_eq!(versions(&second, "đổi tên.txt"), (same.clone(), same));
 }
 
 #[test]
@@ -288,12 +304,20 @@ fn takes_only_ids_of_commits_and_files_that_are_in_them() {
             read_commit_diff(&repository.0, id, "a.txt").is_err(),
             "{id}"
         );
+        assert!(
+            read_commit_versions(&repository.0, id, "a.txt").is_err(),
+            "{id}"
+        );
     }
     assert!(!output.exists());
     let id = repository.last();
     for path in ["*", ":/", "../a.txt", "none.txt"] {
         let diff = read_commit_diff(&repository.0, &id, path).unwrap();
         assert!(diff.lines.is_empty(), "{path}");
+        assert!(
+            read_commit_versions(&repository.0, &id, path).is_err(),
+            "{path}"
+        );
     }
 }
 

@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     git_changes::{ChangedFile, FileStatus, changed_files, git},
     git_host::{Account, Remote},
+    git_worktree,
     spaces::{current_branch, repository_root},
 };
 
@@ -97,6 +98,18 @@ pub enum GitAction {
         number: u64,
         branch: String,
         fork: bool,
+    },
+    /// Puts a file back as it is in the last commit.
+    Discard {
+        path: String,
+        status: FileStatus,
+    },
+    /// A path that ends with a slash is a folder.
+    IgnorePath {
+        path: String,
+    },
+    IgnoreExtension {
+        extension: String,
     },
 }
 
@@ -287,6 +300,13 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
                 return run(git(&root).args(["merge", "--ff-only", "FETCH_HEAD"]));
             }
             run(git(&root).args(["switch", "--create", &local, "FETCH_HEAD"]))
+        }
+        GitAction::Discard { path, status } => {
+            git_worktree::discard(&root, path, *status).map(drop)
+        }
+        GitAction::IgnorePath { path } => git_worktree::ignore_path(&root, path),
+        GitAction::IgnoreExtension { extension } => {
+            git_worktree::ignore_extension(&root, extension)
         }
     }
 }
@@ -483,7 +503,7 @@ fn default_branch(root: &Path, remotes: &[String], branches: &[Branch]) -> Optio
         })
 }
 
-fn is_merging(root: &Path) -> bool {
+pub(crate) fn is_merging(root: &Path) -> bool {
     succeeds(git(root).args(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]))
 }
 
@@ -547,7 +567,7 @@ fn online(root: &Path, account: Account) -> Command {
     command
 }
 
-fn succeeds(command: &mut Command) -> bool {
+pub(crate) fn succeeds(command: &mut Command) -> bool {
     output_of(command).is_ok_and(|output| output.status.success())
 }
 
@@ -557,7 +577,7 @@ pub(crate) fn text(command: &mut Command) -> Result<String, String> {
     finish(output).map(|()| text)
 }
 
-fn finish(output: Output) -> Result<(), String> {
+pub(crate) fn finish(output: Output) -> Result<(), String> {
     if output.status.success() {
         Ok(())
     } else {

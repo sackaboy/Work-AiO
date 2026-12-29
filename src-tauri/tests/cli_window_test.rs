@@ -62,6 +62,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::list_commits,
             cli::read_commit,
             cli::read_commit_diff,
+            cli::read_commit_versions,
             cli::list_directory,
             cli::list_branches,
             cli::run_git,
@@ -220,6 +221,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ("read_commit", json!({ "spaceId": 1, "id": "a" })),
         (
             "read_commit_diff",
+            json!({ "spaceId": 1, "id": "a", "path": "a" }),
+        ),
+        (
+            "read_commit_versions",
             json!({ "spaceId": 1, "id": "a", "path": "a" }),
         ),
         ("terminal_busy", json!({ "id": 99 })),
@@ -542,6 +547,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         changes,
         json!({
             "repository": true,
+            "root": root.to_string_lossy(),
             "branch": "main",
             "files": [{
                 "path": "a.txt", "old_path": null, "status": "untracked",

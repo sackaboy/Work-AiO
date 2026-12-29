@@ -8,8 +8,8 @@ use serde::Serialize;
 use crate::{
     git_branches::remotes,
     git_changes::{
-        FileDiff, FileStatus, MAX_FILES, checked_output, commit_exists, commit_or_empty,
-        diff_command, git, limited_diff,
+        FileDiff, FileStatus, FileVersions, MAX_FILES, checked_output, commit_exists,
+        commit_or_empty, committed_text, diff_command, git, limited_diff,
     },
     git_host::Remote,
     spaces::repository_root,
@@ -123,6 +123,24 @@ pub fn read_commit_diff(directory: &Path, id: &str, path: &str) -> Result<FileDi
     command.args(["-M", &parent(&root, id)?, id, "--"]);
     command.args(&file.old_path).arg(path);
     limited_diff(command)
+}
+
+/// One of the files of a commit, whole: before the commit and after it.
+pub fn read_commit_versions(
+    directory: &Path,
+    id: &str,
+    path: &str,
+) -> Result<FileVersions, String> {
+    let root = checked_root(directory, id)?;
+    let file = commit_files(&root, id)?
+        .into_iter()
+        .find(|file| file.path == path)
+        .ok_or("this file is not in the commit")?;
+    let old_path = file.old_path.as_deref().unwrap_or(path);
+    Ok(FileVersions {
+        before: committed_text(&root, &parent(&root, id)?, old_path)?,
+        after: committed_text(&root, id, path)?,
+    })
 }
 
 /// Only a full id is taken: a name could be an option for git.
