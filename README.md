@@ -298,10 +298,12 @@ sidebar of the Jira and wiki window.
   create, merge, fetch, pull, push, and check out a pull request. *Changes* lists the files that
   are not committed yet. Click one for a short look at its difference from the last commit, or
   double-click it to see the whole file in a tab, with added lines in green and removed ones in
-  red; *Open file* there opens it to edit. *Commit* takes the ticked files as they are on disk; what else is staged stays staged. A merge is committed with
+  red; *Open file* there opens it to edit. Right-click one to discard its changes, to add it, its folder or all files of
+  its kind to `.gitignore`, or to copy its path. *Discard Changes…* asks first and moves what is there to the Trash. *Commit* takes the ticked files as they are on disk; what else is staged stays staged. A merge is committed with
   what it brought and nothing else. A rebase that a pull began is continued or aborted here too.
-  *History* lists the commits of the current branch. Click one to see its message and files,
-  and a file to see what the commit changed in it. Tags are yellow, and *Not pushed* marks
+  *History* lists the commits of the current branch by day. Click one to see its message and files
+  below the list, or next to it when the right side is wide. Click a file to see what the commit
+  changed in it, or double-click it (or use `⤢`) to see the whole file in a tab. Tags are yellow, and *Not pushed* marks
   commits that no remote has, as of the last fetch or push. In front are the author and everyone
   in `Co-Authored-By`. For a project on GitHub their pictures come from GitHub, which is asked
   with the email addresses in the commits; elsewhere the first letters of the name are shown.
@@ -325,7 +327,7 @@ to go back to the default width.
 | `Cmd+C` / `Cmd+V` | Copy the selection / paste text or an image |
 | `Cmd+W` | Close the tab; it asks first when something still runs |
 | `Shift` twice | Search everywhere, see below |
-| `Cmd+Click` | Open the file or the class under the pointer in a tab, at its line, or show the image |
+| `Cmd+Click` | Open the file or the class under the pointer in a tab, at its line, show the image, or open a web address in the default browser |
 | `Option+Click` | Move the cursor to where you click |
 | `Option+←` / `Option+→` | Move by word |
 | `Cmd+←` / `Cmd+→` | Go to the start / end of the line |
@@ -356,6 +358,10 @@ In the editor they no longer change the indentation; `Tab` and `Shift+Tab` do th
 **Authors** – behind each function and class is who wrote most of its lines, as git tells, with `+1` for each other
 author and `*` when something is not committed yet. Turn it off in `⚙` → *Editor*. *Annotate with Git Blame* shows date and
 author of every line; point at one to see its commit.
+
+**Interfaces** – behind an interface of Java or TypeScript, and behind each method of one of Java, is how often it is used
+and implemented. Click that, or the green `I` next to the line numbers, to go there. It counts what `Option+F7` lists: git
+finds names, so a method of another class with the same name counts as well.
 
 **Doc comments** – HTML in `/** … */` and Markdown after `///` are shown as text with lists, links and tables. For the
 code of libraries that is on from the start. Double-click one to see how it is written, and to edit it.
