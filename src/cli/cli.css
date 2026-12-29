@@ -1300,6 +1300,29 @@ input {
   color: var(--danger);
 }
 
+.notice.closable {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* A plugin may say a lot, but what is below has to stay on screen. */
+.notice.closable [role="alert"] {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(4 * 1.45em);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.notice .icon-button {
+  flex: none;
+  padding: 0 6px;
+  color: inherit;
+}
+
 .stage {
   display: contents;
 }
@@ -2333,9 +2356,36 @@ input {
   justify-content: center;
 }
 
+/* As wide as it is, decides whether a commit is shown below the list or next to it. */
+.log-view {
+  container-type: inline-size;
+}
+
+.log-split {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .log-list {
   flex: 1 1 40%;
-  padding-top: 6px;
+}
+
+.log-list h2 {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.log-commit {
+  border-left: 3px solid transparent;
+}
+
+.log-commit.active {
+  border-left-color: var(--accent);
 }
 
 .avatar {
@@ -2394,11 +2444,21 @@ input {
   color: var(--accent);
 }
 
+.log-people {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  max-height: 76px;
+  padding: 0 14px 10px;
+  overflow-y: auto;
+}
+
 .log-person {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 3px 8px;
+  min-width: 0;
 }
 
 .log-role {
@@ -2407,14 +2467,94 @@ input {
 }
 
 .log-details {
-  margin: 2px 0 8px 8px;
-  padding-left: 4px;
-  border-left: 2px solid var(--border);
+  display: flex;
+  flex: 1 1 60%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-top: 2px solid var(--border);
+}
+
+/* The files keep at least half of the room, however long the message is. */
+.log-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 50%;
+}
+
+.log-head h2 {
+  margin: 0;
+  padding: 8px 14px 6px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-title {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 32px;
+  padding: 10px 8px 0 14px;
+}
+
+.log-facts {
+  flex: none;
+  margin: 0;
+  padding: 6px 14px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.log-file.active > .space-row {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+
+/* It lies on top of the folder. */
+.log-file .icon-button {
+  background: var(--raised);
+}
+
+.log-files {
+  /* The browser would hold on to a file further down while the difference above it is filled in. */
+  overflow-anchor: none;
+}
+
+/* Part of the files, which scroll as a whole. */
+.log-files .diff {
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  overflow: visible;
+}
+
+@container (min-width: 640px) {
+  .log-split {
+    flex-direction: row;
+  }
+
+  .log-list {
+    flex: 0 0 38%;
+  }
+
+  .log-details {
+    border-top: 0;
+    border-left: 2px solid var(--border);
+  }
 }
 
 .log-message {
+  flex: 1;
+  align-self: stretch;
   margin: 0;
-  padding: 6px 8px;
+  overflow-y: auto;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
@@ -2676,6 +2816,36 @@ input {
   background: #3a4a6b;
 }
 
+.menu-item:disabled {
+  background: transparent;
+  opacity: 0.45;
+}
+
+.menu-item.separated {
+  position: relative;
+  margin-top: 9px;
+}
+
+.menu-item.separated::before {
+  position: absolute;
+  top: -5px;
+  right: 6px;
+  left: 6px;
+  height: 1px;
+  background: var(--border);
+  content: "";
+}
+
+.menu-item.has-more {
+  width: 100%;
+}
+
+.menu-item.has-more::after {
+  margin-left: auto;
+  padding-left: 12px;
+  content: "›";
+}
+
 .overlay {
   position: fixed;
   inset: 0;
@@ -2826,6 +2996,53 @@ input {
   font-size: 11px;
   font-style: italic;
   user-select: none;
+}
+
+.code-counts {
+  margin-left: 2.5ch;
+  user-select: none;
+}
+
+.code-counts button {
+  margin: 0 1.5ch 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #6b6f7d;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.code-counts button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.code-counts + .code-author {
+  margin-left: 0.5ch;
+}
+
+.cm-implemented .cm-gutterElement {
+  cursor: pointer;
+}
+
+.implemented {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px 0 2px;
+  color: #aab0c4;
+  font-size: 11px;
+}
+
+.implemented span {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #5fad65;
+  border-radius: 50%;
+  color: #5fad65;
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
 }
 
 .docs-toggle[aria-pressed="true"] {

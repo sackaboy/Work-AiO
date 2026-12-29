@@ -63,12 +63,15 @@ export function createTerminalPane(
   openPlaces?: (name: string, places: PlaceInFile[]) => void,
 ): TerminalPane {
   const element = h("div", { class: "terminal-pane", testid: "terminal" });
+  const openUrl = (url: string): void => void api.openUrl(url).catch(() => {});
   const term = new Terminal({
     allowProposedApi: true,
     cursorBlink: true,
     fontFamily: `${FONT}, Menlo, monospace`,
     fontSize: 13,
     lineHeight: 1.25,
+    // For an address behind other text, which the program sends along with it.
+    linkHandler: { activate: (event, url) => event.metaKey && openUrl(url) },
     scrollback: 10_000,
     theme: terminalColors(),
   });
@@ -92,7 +95,8 @@ export function createTerminalPane(
   // In a shell, listing a folder of images would cover the list.
   if (tool !== "shell") term.onRender(images.look);
   const links = linkWords(term, createFinder(api, target), (found) => {
-    if ("image" in found) void images.enlarge(found.image).catch(() => {});
+    if ("url" in found) openUrl(found.url);
+    else if ("image" in found) void images.enlarge(found.image).catch(() => {});
     // Looking it up takes a moment; by then another project may be in front.
     else if (!element.hidden) openPlaces?.(found.name, found.places);
   });

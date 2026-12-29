@@ -7,6 +7,8 @@ export interface Row {
   text: string;
   /** The column of each character, from 1: some take two columns, others share one. */
   columns: number[];
+  /** The terminal ran out of room in the row above. */
+  wrapped?: boolean;
 }
 
 /** A word in a row that may name a file or a class. */
@@ -23,14 +25,19 @@ export interface PlaceInFile {
   column?: number;
 }
 
-/** Where a word leads: to an image, or to places in the project. */
-export type Found = { image: FoundFile } | { name: string; places: PlaceInFile[] };
+/** Where a word leads: to a page of the web, to an image, or to places in the project. */
+export type Found = { url: string } | { image: FoundFile } | { name: string; places: PlaceInFile[] };
 
 const WORD = /[^\s()[\]{}<>"'`“”‘’,;|│┃║*=]+/gu;
 /** Around the text of a row, such as the frame of a box. */
 const EDGE = /^[\s│┃║|⎿]*$/u;
 /** A path goes on over this many rows at most, in each direction. */
 const MAX_ROWS = 4;
+const ADDRESS = /https?:\/\/(?:(?!\]\()[^\s<>"'`“”‘’│┃║|])+/giu;
+/** An address goes on over this many rows at most, in each direction: some have a long token in them. */
+const MAX_ADDRESS_ROWS = 20;
+/** Agents leave up to this many columns free at the right when they break an address. */
+const FREE_COLUMNS = 4;
 /** Names are read again after this time: an agent adds files all the time. */
 const NAMES_KEEP_MS = 10_000;
 
@@ -48,7 +55,48 @@ export function rowOf(line: IBufferLine | undefined): Row | null {
     text += characters;
     for (let index = 0; index < characters.length; index += 1) columns.push(x + 1);
   }
-  return { text, columns };
+  return { text, columns, wrapped: line.isWrapped };
+}
+
+/** How much of a row is before the space, and the frame, at its end. */
+const endOf = (text: string): number => text.replace(/[\s│┃║|]+$/u, "").length;
+
+/** Whether an address at the end of a row goes on in the row below it. */
+function goesOn(row: Row | null, below: Row | null, width: number): below is Row {
+  if (!row || !below) return false;
+  if (below.wrapped) return true;
+  const end = endOf(row.text);
+  return end > 0 && row.columns[end - 1] >= width - FREE_COLUMNS && !/^[\s│┃║|⎿]*(?:https?:|$)/iu.test(below.text);
+}
+
+/** Without what the sentence around it has after it. */
+function addressIn(text: string): string {
+  const count = (character: string): number => text.split(character).length;
+  const open = { ")": "(", "]": "[", "}": "{" }[text.at(-1)!];
+  return (open ? count(text.at(-1)!) > count(open) : /[.,;:!?*…]$/u.test(text)) ? addressIn(text.slice(0, -1)) : text;
+}
+
+/** The web addresses in row `y` of a terminal with `width` columns, each with its part in that row. */
+export function addressesAt(rowAt: (y: number) => Row | null, y: number, width: number): Array<{ start: number; end: number; url: string }> {
+  let first = y;
+  while (y - first < MAX_ADDRESS_ROWS && goesOn(rowAt(first - 1), rowAt(first), width)) first -= 1;
+  let text = "";
+  /** Where each character of `text` is. */
+  const cells: Array<{ y: number; column: number }> = [];
+  for (let at = first, row = rowAt(first); row; at += 1) {
+    const below = rowAt(at + 1);
+    const more = at - y < MAX_ADDRESS_ROWS && goesOn(row, below, width);
+    const from = at === first || row.wrapped ? 0 : /^[\s│┃║|⎿]*/u.exec(row.text)![0].length;
+    const to = more && !below.wrapped ? endOf(row.text) : row.text.length;
+    text += row.text.slice(from, to);
+    for (const column of row.columns.slice(from, to)) cells.push({ y: at, column });
+    row = more ? below : null;
+  }
+  return Array.from(text.matchAll(ADDRESS)).flatMap(({ 0: match, index }) => {
+    const url = addressIn(match);
+    const here = cells.slice(index, index + url.length).filter((cell) => cell.y === y);
+    return here.length ? [{ start: here[0].column, end: here[here.length - 1].column, url }] : [];
+  });
 }
 
 function split(row: Row | null) {
@@ -139,7 +187,7 @@ export function createFinder(api: CliApi, target: Target): (texts: string[]) => 
   };
 }
 
-/** Cmd+click on a word opens where it leads. With Cmd held, such a word is underlined. */
+/** Cmd+click on a word, or on a web address, opens where it leads. With Cmd held, such a word is underlined. */
 export function linkWords(
   term: Terminal,
   find: (texts: string[]) => Promise<Found | null>,
@@ -147,14 +195,13 @@ export function linkWords(
 ): { dispose(): void } {
   let held = false;
   /** The word under the pointer. */
-  let over: { link: ILink; texts: string[]; found: Promise<Found | null> | null } | null = null;
-  const lookUp = (texts: string[]) => find(texts).catch(() => null);
+  let over: { link: ILink; lookUp: () => Promise<Found | null>; found: Promise<Found | null> | null } | null = null;
 
   async function mark(): Promise<void> {
     const at = over;
     if (!at) return;
     // Nothing is looked up for a pointer that only passes by.
-    if (held) at.found ??= lookUp(at.texts);
+    if (held) at.found ??= at.lookUp();
     const found = await at.found;
     if (at !== over || !at.link.decorations) return;
     const shown = held && Boolean(found);
@@ -178,16 +225,21 @@ export function linkWords(
 
   const provider = term.registerLinkProvider({
     provideLinks(y, callback) {
-      const words = wordsAt((row) => rowOf(term.buffer.active.getLine(row - 1)), y);
+      const rowAt = (row: number): Row | null => rowOf(term.buffer.active.getLine(row - 1));
+      const addresses = addressesAt(rowAt, y, term.cols);
+      const words = wordsAt(rowAt, y).filter((word) => !addresses.some(({ start, end }) => word.start <= end && word.end >= start));
       callback(
-        words.map(({ start, end, texts }): ILink => {
+        [
+          ...addresses.map(({ start, end, url }) => ({ start, end, text: url, lookUp: async (): Promise<Found | null> => ({ url }) })),
+          ...words.map(({ start, end, texts }) => ({ start, end, text: texts[texts.length - 1], lookUp: () => find(texts).catch(() => null) })),
+        ].map(({ start, end, text, lookUp }): ILink => {
           const link: ILink = {
             range: { start: { x: start, y }, end: { x: end, y } },
-            text: texts[texts.length - 1],
+            text,
             decorations: { underline: false, pointerCursor: false },
             hover(event) {
               held = event.metaKey;
-              over = { link, texts, found: null };
+              over = { link, lookUp, found: null };
               void mark();
             },
             leave() {
@@ -195,7 +247,7 @@ export function linkWords(
             },
             activate(event) {
               if (!event.metaKey || event.button !== 0) return;
-              const found = (over?.link === link && over.found) || lookUp(texts);
+              const found = (over?.link === link && over.found) || lookUp();
               void found.then((place) => place && open(place));
             },
           };

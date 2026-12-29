@@ -725,6 +725,12 @@ describe("Opening files from Changes", () => {
       }),
       readVersions: async (_target: Target, path: string) => ({ before: "old\n", after: path === "gone.ts" ? null : "new\n" }),
       readDiff: async () => ({ binary: false, truncated: false, lines: [] }),
+      listCommits: async () => ({
+        commits: [{ id: "abcdef0123", short: "abcdef0", author: "alex", date: "2026-12-20T03:00:00Z", subject: "One", avatar: null, co_authors: [], tags: [], unpushed: false }],
+        more: false,
+      }),
+      readCommit: async () => ({ message: "One", files: [{ path: "src/a.ts", old_path: null, status: "modified" }], total: 1 }),
+      readCommitVersions: async () => ({ before: "before\n", after: "after\n" }),
       readFile: async (_target: Target, path: string) => ({ text: path, version: "1" }),
     } as unknown as CliApi;
     await createCliApp(root, api, () => ({
@@ -777,6 +783,21 @@ describe("Opening files from Changes", () => {
 
     expect(titles(root)).toEqual(["Terminal", "Changes: a.ts", "Changes: b.ts"]);
     expect(all(root, "tab")[1].getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("keeps a file of a commit apart from its uncommitted changes", async () => {
+    const root = await start();
+    await doubleClick(root, 0);
+    click(byId(root, "git-history"));
+    await flush();
+    click(all(root, "log-commit")[0]);
+    await flush();
+    for (let times = 0; times < 2; times += 1) {
+      click(byId(root, "log-file-open"));
+      await flush();
+    }
+    expect(titles(root)).toEqual(["Terminal", "Changes: a.ts", "abcdef0: a.ts"]);
+    expect(all(root, "diff-tab").at(-1)!.querySelector(".cm-deletedChunk")!.textContent).toContain("before");
   });
 
   it("shows what a deleted file had, with nothing to open", async () => {

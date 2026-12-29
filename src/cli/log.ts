@@ -1,6 +1,6 @@
 import { errorMessage } from "../api";
 import { findByFocusKey, focusKey, h } from "../dom";
-import { formatDateTime, formatRelative } from "../format";
+import { formatDateTime, formatDay, formatRelative, formatTime } from "../format";
 import type { CliApi, Commit, CommitDetails, CommitFile, CommitLog, FileDiff, Person, Target } from "./api";
 import { avatar } from "./avatar";
 import { STATUS } from "./changes";
@@ -17,8 +17,11 @@ export interface LogView {
   load(): Promise<void>;
 }
 
-/** Commits of the current branch, and what each of them changed. */
-export function createLogView(api: CliApi): LogView {
+/**
+ * Commits of the current branch, and next to them what the open one changed. `onOpen` shows a
+ * file of a commit in a tab.
+ */
+export function createLogView(api: CliApi, onOpen: (file: CommitFile, commit: Commit) => void): LogView {
   let target: Target | null = null;
   let log: CommitLog | null = null;
   let error: string | null = null;
@@ -37,42 +40,76 @@ export function createLogView(api: CliApi): LogView {
   let diffTurn = 0;
   let loading = false;
 
-  const list = h("div", { class: "side-list log-list" });
+  /** The last click on a file. */
+  let pressed: CommitFile | null = null;
+
+  const list = h("div", { class: "side-list log-list", testid: "log-list" });
+  const head = h("div", { class: "log-head" });
+  const files = h("div", { class: "side-list log-files" });
   const diffView = h("div", { class: "diff", testid: "log-diff" });
-  const element = h("div", { class: "commit-view", testid: "log-view", hidden: true }, list, diffView);
+  const detailsView = h("section", { class: "log-details", "aria-label": "Commit", testid: "log-details" }, head, files);
+  const element = h(
+    "div",
+    { class: "commit-view log-view", testid: "log-view", hidden: true },
+    h("div", { class: "log-split" }, list, detailsView),
+  );
 
   const note = (text: string): HTMLElement => h("p", { class: "changes-note", testid: "log-note", text });
 
-  function fileRow(file: CommitFile): HTMLElement {
+  function fileRow(file: CommitFile, commit: Commit): HTMLElement {
     const slash = file.path.lastIndexOf("/") + 1;
     const { letter, label } = STATUS[file.status];
     const active = file.path === selected;
-    return h(
-      "button",
-      {
-        type: "button",
-        class: `change${active ? " active" : ""}`,
-        testid: "log-file",
-        data: { id: file.path },
-        "aria-expanded": String(active),
-        title: `${file.old_path ? `${file.old_path} → ` : ""}${file.path}`,
-        on: { click: () => void selectFile(file.path) },
-      },
-      h("span", { class: `change-status ${file.status}`, "aria-label": label, text: letter }),
-      h("span", { class: "change-name", text: file.path.slice(slash) }),
-      h("span", { class: "change-folder", text: file.path.slice(0, slash) }),
+    const row = h(
+      "div",
+      { class: "space-row" },
+      h(
+        "button",
+        {
+          type: "button",
+          class: `change${active ? " active" : ""}`,
+          testid: "log-file",
+          data: { id: file.path },
+          "aria-expanded": String(active),
+          title: `${file.old_path ? `${file.old_path} → ` : ""}${file.path}\nDouble-click to see the whole file in a tab`,
+          on: {
+            // Counted here rather than with "dblclick": the first click draws the files again, and
+            // can put another one under the pointer.
+            click: (event) => {
+              if (event.detail < 2) {
+                pressed = file;
+                void selectFile(file.path);
+              } else if (event.detail === 2) openInTab(pressed ?? file, commit);
+            },
+          },
+        },
+        h("span", { class: `change-status ${file.status}`, "aria-label": label, text: letter }),
+        h("span", { class: "change-name", text: file.path.slice(slash) }),
+        h("span", { class: "change-folder", text: file.path.slice(0, slash) }),
+      ),
+      h(
+        "div",
+        { class: "space-actions" },
+        h("button", {
+          type: "button",
+          class: "icon-button",
+          testid: "log-file-open",
+          data: { id: file.path },
+          "aria-label": `Show ${file.path} in a tab`,
+          title: "Show the whole file in a tab",
+          text: "⤢",
+          on: { click: () => openInTab(file, commit) },
+        }),
+      ),
     );
+    return h("div", { class: `log-file${active ? " active" : ""}` }, row, active ? diffView : null);
   }
 
-  function detailRows(): HTMLElement[] {
-    if (detailsError) return [note(detailsError)];
-    if (!details) return [h("p", { class: "changes-note", text: "Reading the commit…" })];
-    const hidden = details.total - details.files.length;
-    return [
-      h("p", { class: "log-message", testid: "log-message", text: details.message }),
-      ...details.files.map(fileRow),
-      ...(hidden > 0 ? [h("p", { class: "changes-note", text: `and ${hidden} more files` })] : []),
-    ];
+  /** The tab shows more than there is room for here. */
+  function openInTab(file: CommitFile, commit: Commit): void {
+    closeFile();
+    renderDetails();
+    onOpen(file, commit);
   }
 
   function personRow(person: Person, index: number): HTMLElement {
@@ -97,31 +134,42 @@ export function createLogView(api: CliApi): LogView {
     );
   }
 
-  function commitRow(commit: Commit): HTMLElement[] {
+  const peopleOf = (commit: Commit): Person[] => [{ name: commit.author, avatar: commit.avatar }, ...commit.co_authors];
+
+  function commitRow(commit: Commit, day: string): HTMLElement {
     const active = commit.id === opened;
-    const people: Person[] = [{ name: commit.author, avatar: commit.avatar }, ...commit.co_authors];
     const others = commit.co_authors.map((person) => person.name).join(", ");
-    const row = h(
+    return h(
       "button",
       {
         type: "button",
-        class: `change git-row pull${active ? " active" : ""}`,
+        class: `change git-row pull log-commit${active ? " active" : ""}`,
         testid: "log-commit",
         data: { id: commit.id },
         "aria-expanded": String(active),
         title: `${commit.subject}\n${formatDateTime(commit.date)}${others ? `\nCo-authored by ${others}` : ""}`,
         on: { click: () => void openCommit(commit.id) },
       },
-      h("span", { class: "avatars" }, ...people.slice(0, MAX_AVATARS).map(avatar)),
+      h("span", { class: "avatars" }, ...peopleOf(commit).slice(0, MAX_AVATARS).map(avatar)),
       h(
         "span",
         { class: "agent-text" },
         h("span", { class: "agent-title", text: commit.subject }),
-        h("span", { class: "agent-project", text: `${commit.author} · ${commit.short} · ${formatRelative(commit.date)}` }),
+        h("span", { class: "agent-project", text: `${commit.author} · ${commit.short} · ${day === "Today" ? formatRelative(commit.date) : formatTime(commit.date)}` }),
         markRow(commit),
       ),
     );
-    return active ? [row, h("div", { class: "log-details" }, ...people.map(personRow), ...detailRows())] : [row];
+  }
+
+  /** The commits, with a heading wherever another day begins. */
+  function commitRows(): HTMLElement[] {
+    let day = "";
+    return (log?.commits ?? []).flatMap((commit) => {
+      const next = formatDay(commit.date);
+      const heading = next !== day;
+      day = next;
+      return heading ? [h("h2", { testid: "log-day", text: next }), commitRow(commit, next)] : [commitRow(commit, next)];
+    });
   }
 
   function render(): void {
@@ -129,16 +177,65 @@ export function createLogView(api: CliApi): LogView {
     const text = error ?? (!log ? "Reading commits…" : log.commits.length ? null : "No commits yet.");
     list.replaceChildren(
       text ? note(text) : "",
-      ...(log?.commits ?? []).flatMap(commitRow),
+      ...commitRows(),
       log?.more
         ? h("button", { type: "button", class: "button small log-more", testid: "log-more", text: "Load more", on: { click: loadMore } })
         : "",
     );
-    if (document.activeElement === document.body) findByFocusKey(list, focused)?.focus({ preventScroll: true });
+    renderDetails();
+    if (document.activeElement === document.body) findByFocusKey(element, focused)?.focus({ preventScroll: true });
+  }
+
+  /** What the open commit is about, its files, and the difference below the chosen one. */
+  function renderDetails(): void {
+    const focused = focusKey(document.activeElement);
+    const commit = log?.commits.find((item) => item.id === opened);
+    detailsView.hidden = !commit;
+    diffView.hidden = selected === null;
+    if (!commit) {
+      head.replaceChildren();
+      files.replaceChildren(diffView);
+      return;
+    }
+    // Known from the list, so there is something to read at once.
+    const message = details?.message ?? commit.subject;
+    const end = message.indexOf("\n");
+    const subject = end < 0 ? message : message.slice(0, end);
+    head.replaceChildren(
+      h(
+        "div",
+        { class: "log-title" },
+        h("p", { class: "log-message", testid: "log-message" }, h("strong", { text: subject }), message.slice(subject.length)),
+        h("button", {
+          type: "button",
+          class: "icon-button",
+          testid: "log-close",
+          "aria-label": "Close the commit",
+          title: "Close",
+          text: "×",
+          on: {
+            click: () => {
+              closeCommit();
+              render();
+            },
+          },
+        }),
+      ),
+      h("p", { class: "log-facts", testid: "log-facts", title: commit.id, text: `${commit.short} · ${formatDateTime(commit.date)}` }),
+      h("div", { class: "log-people" }, ...peopleOf(commit).map(personRow)),
+      h("h2", { testid: "log-files-title", text: details ? `Files ${details.total}` : "Files" }),
+    );
+    const hidden = details ? details.total - details.files.length : 0;
+    files.replaceChildren(
+      ...(detailsError ? [note(detailsError)] : !details ? [h("p", { class: "changes-note", text: "Reading the commit…" })] : []),
+      ...(details?.files ?? []).map((file) => fileRow(file, commit)),
+      hidden > 0 ? h("p", { class: "changes-note", text: `and ${hidden} more files` }) : "",
+      selected === null ? diffView : "",
+    );
+    if (document.activeElement === document.body) findByFocusKey(element, focused)?.focus({ preventScroll: true });
   }
 
   function renderDiff(): void {
-    diffView.hidden = selected === null;
     if (diffError) diffView.replaceChildren(h("p", { class: "changes-note", text: diffError }));
     else diffView.replaceChildren(...(diff ? diffRows(diff, "No difference in the text.") : []));
   }
@@ -167,7 +264,10 @@ export function createLogView(api: CliApi): LogView {
       return;
     }
     opened = id;
+    files.scrollTop = 0;
     render();
+    // The list gets shorter to make room for the commit.
+    findByFocusKey(list, `log-commit:${id}`)?.scrollIntoView?.({ block: "nearest" });
     const mine = detailsTurn;
     try {
       const next = await api.readCommit(target, id);
@@ -177,20 +277,21 @@ export function createLogView(api: CliApi): LogView {
       if (mine !== detailsTurn) return;
       detailsError = errorMessage(thrown);
     }
-    render();
+    renderDetails();
   }
+
+  const rowOf = (path: string): HTMLElement | null => findByFocusKey(files, `log-file:${path}`);
 
   async function selectFile(path: string): Promise<void> {
     const again = path === selected;
+    const top = rowOf(path)?.getBoundingClientRect().top ?? 0;
     closeFile();
-    if (again || !target || !opened) {
-      render();
-      return;
-    }
-    selected = path;
-    diffView.scrollTop = 0;
-    render();
-    renderDiff();
+    if (!again) selected = path;
+    renderDetails();
+    // The file stays under the pointer, also when a long difference above it goes away.
+    // Its row can stick to the top; what is around it tells where it really is.
+    files.scrollTop += (rowOf(path)?.closest(".log-file")?.getBoundingClientRect().top ?? top) - top;
+    if (again || !target || !opened) return;
     const mine = diffTurn;
     try {
       const next = await api.readCommitDiff(target, opened, path);

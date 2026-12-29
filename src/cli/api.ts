@@ -65,6 +65,8 @@ export interface ChangedFile {
 export interface Changes {
   /** False when the project is not in a git repository. */
   repository: boolean;
+  /** The top folder of the repository. */
+  root?: string;
   branch: string | null;
   files: ChangedFile[];
   /** Can be more than `files` holds. */
@@ -198,7 +200,12 @@ export type GitAction =
   /** `paths` null means every change. */
   | { type: "commit"; paths: string[] | null; summary: string; description: string }
   | { type: "commit_all_but"; except: string[]; summary: string; description: string }
-  | { type: "checkout_pull"; number: number; branch: string; fork: boolean };
+  | { type: "checkout_pull"; number: number; branch: string; fork: boolean }
+  /** Puts a file back as it is in the last commit. What is on disk goes to the Trash. */
+  | { type: "discard"; path: string; status: FileStatus }
+  /** These add a line to `.gitignore`. A path that ends with a slash is a folder. */
+  | { type: "ignore_path"; path: string }
+  | { type: "ignore_extension"; extension: string };
 
 /** Whose sign-in is used on the server. */
 export type Account = "automatic" | "github_desktop" | "glab";
@@ -309,6 +316,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   readCommit(target: Target, id: string): Promise<CommitDetails>;
   /** What a commit changed in one of its files. */
   readCommitDiff(target: Target, id: string, path: string): Promise<FileDiff>;
+  /** One of the files of a commit, whole: before the commit and after it. */
+  readCommitVersions(target: Target, id: string, path: string): Promise<FileVersions>;
   /** Who wrote the lines of `text`, which is the file as it is on screen. Null when git does not know the file. */
   readBlame(target: Target, path: string, text: string): Promise<Blame | null>;
   /** Lists a folder; null is the project itself. */
@@ -399,6 +408,7 @@ export const tauriCliApi: CliApi = {
   listCommits: ({ spaceId, project }, limit) => invoke("list_commits", { spaceId, project, limit }),
   readCommit: ({ spaceId, project }, id) => invoke("read_commit", { spaceId, project, id }),
   readCommitDiff: ({ spaceId, project }, id, path) => invoke("read_commit_diff", { spaceId, project, id, path }),
+  readCommitVersions: ({ spaceId, project }, id, path) => invoke("read_commit_versions", { spaceId, project, id, path }),
   readBlame: ({ spaceId, project }, path, text) => invoke("read_blame", { spaceId, project, path, text }),
   listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),

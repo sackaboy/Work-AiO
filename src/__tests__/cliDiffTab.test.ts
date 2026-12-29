@@ -90,4 +90,17 @@ describe("Changes in a tab", () => {
     await pane.refresh();
     expect(byId(root, "diff-status").textContent).toBe("");
   });
+
+  it("shows a file of a commit, which is read only once", async () => {
+    const readCommitVersions = vi.fn(async () => ({ before: "old", after: "new" }));
+    const file = { path: "src/A.txt", old_path: null };
+    const pane = createDiffPane({ readCommitVersions } as unknown as CliApi, TARGET, file, vi.fn(), "abc");
+    document.body.append(pane.element);
+    await pane.start();
+    await pane.refresh();
+    expect(readCommitVersions).toHaveBeenCalledOnce();
+    expect(readCommitVersions).toHaveBeenCalledWith(TARGET, "abc", "src/A.txt");
+    expect(pane.element.querySelector(".cm-insertedLine, .cm-changedLine")!.textContent).toBe("new");
+    expect(byId(pane.element, "diff-status").textContent).toBe("");
+  });
 });

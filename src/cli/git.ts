@@ -2,7 +2,7 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { formatDateTime, formatRelative } from "../format";
-import type { Account, Branch, Branches, ChangedFile, CliApi, GitAction, PullRequest, Target } from "./api";
+import type { Account, Branch, Branches, CliApi, Commit, CommitFile, GitAction, PullRequest, Target } from "./api";
 import { createCommitView } from "./commit";
 import { createLogView } from "./log";
 import type { SidePanel } from "./panel";
@@ -28,7 +28,8 @@ export function createGitPanel(
   onChanged: () => void,
   /** The branch that the changes are on, each time they are read. */
   onBranch: (branch: string | null) => void = () => {},
-  onOpen: (file: ChangedFile) => void = () => {},
+  /** Shows what changed in a file, since the last commit or in one. */
+  onOpen: (file: CommitFile, commit?: Commit) => void = () => {},
 ): SidePanel {
   let target: Target | null = null;
   let open = false;
@@ -87,8 +88,8 @@ export function createGitPanel(
   const filterRow = h("div", { class: "search-row git-filter" }, filter, newBranch);
   const list = h("div", { class: "side-list", testid: "git-list" });
   const footer = h("div", { class: "git-footer" });
-  const commit = createCommitView(api, (action) => run(action, "Committing…"), onBranch, onOpen);
-  const log = createLogView(api);
+  const commit = createCommitView(api, host, run, onBranch, onOpen);
+  const log = createLogView(api, onOpen);
   const element = h(
     "section",
     { class: "side-view git", "aria-label": "Git", testid: "git", hidden: true },
@@ -394,9 +395,9 @@ export function createGitPanel(
     message.classList.toggle("error", !busy && failed);
     tabs.replaceChildren(
       sideTab("commit", data?.changed ? `Changes ${data.changed}` : "Changes"),
+      sideTab("history", "History"),
       sideTab("branches", "Branches"),
       sideTab("pulls", "Pull Requests"),
-      sideTab("history", "History"),
     );
     commit.element.hidden = !usable || view !== "commit";
     log.element.hidden = !usable || view !== "history";

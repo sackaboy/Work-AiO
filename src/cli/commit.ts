@@ -1,8 +1,10 @@
 import { errorMessage } from "../api";
+import { openConfirmDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import type { Changes, ChangedFile, CliApi, FileDiff, GitAction, Target } from "./api";
 import { fileKey, stageLabel, STATUS } from "./changes";
 import { diffRows } from "./diff";
+import { openMenu } from "./menu";
 
 export interface CommitView {
   element: HTMLElement;
@@ -27,10 +29,15 @@ const DOUBLE_CLICK_MS = 500;
 /** A path that ends with a slash is a repository of its own, which cannot be committed here. */
 const committable = (file: ChangedFile): boolean => !file.path.endsWith("/");
 
+/** `src/cli/` and `src/` for `src/cli/a.ts`. */
+const foldersOf = (path: string): string[] =>
+  Array.from(path.matchAll(/\//g), ({ index }) => path.slice(0, index + 1)).reverse();
+
 /** Uncommitted changes: look at them, choose files, describe them, commit. `run` resolves to whether it worked. */
 export function createCommitView(
   api: CliApi,
-  run: (action: GitAction) => Promise<boolean>,
+  host: HTMLElement,
+  run: (action: GitAction, label: string) => Promise<boolean>,
   onBranch: (branch: string | null) => void,
   onOpen: (file: ChangedFile) => void,
 ): CommitView {
@@ -130,6 +137,7 @@ export function createCommitView(
       except.length
         ? { type: "commit_all_but", except: except.map((file) => file.path), ...words }
         : { type: "commit", paths: isRestIn() ? null : wanted.map((file) => file.path), ...words },
+      "Committing…",
     );
     if (!done) return;
     mine.summary = "";
@@ -139,6 +147,97 @@ export function createCommitView(
       description.value = "";
     }
     await load();
+  }
+
+  function discard(file: ChangedFile): void {
+    const { path, status, old_path } = file;
+    openConfirmDialog(host, {
+      title: "Discard changes?",
+      message:
+        status === "deleted"
+          ? `${path} comes back as it is in the last commit.`
+          : status === "untracked" || status === "added"
+            ? `${path} is new, so it is moved to the Trash.`
+            : `${old_path ?? path} goes back to how it is in the last commit. What is there now is moved to the Trash.`,
+      confirmLabel: "Discard changes",
+      confirm: async () => {
+        if (state.busy) throw "Git is still busy. Try again in a moment.";
+        void run({ type: "discard", path, status }, "Discarding…");
+      },
+    });
+  }
+
+  function ignore(file: ChangedFile, action: GitAction): void {
+    const go = async (): Promise<void> => void run(action, "Ignoring…");
+    if (file.status === "untracked") return void go();
+    openConfirmDialog(host, {
+      title: "Ignore anyway?",
+      message: `Git already tracks ${file.path}, so its changes are still listed. A line in .gitignore only keeps out files that git does not know yet.`,
+      confirmLabel: "Add to .gitignore",
+      confirm: go,
+    });
+  }
+
+  function fileMenu(file: ChangedFile, event: MouseEvent): void {
+    event.preventDefault();
+    if (host.hasChildNodes()) return;
+    const { path, status } = file;
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const extension = /^.+\.([^.]+)$/.exec(name)?.[1];
+    const folders = foldersOf(path);
+    const root = changes?.root;
+    const copy = (text: string) => () => void navigator.clipboard.writeText(text.replace(/\/$/, ""));
+    openMenu(
+      host,
+      event.currentTarget as HTMLElement,
+      [
+        {
+          label: "Discard Changes…",
+          testid: "discard",
+          disabled: state.busy || state.merging || status === "conflicted" || !committable(file),
+          run: () => discard(file),
+        },
+        ...(name && name !== ".gitignore"
+          ? [
+              {
+                label: "Ignore File (Add to .gitignore)",
+                testid: "ignore-file",
+                separated: true,
+                disabled: state.busy,
+                run: () => ignore(file, { type: "ignore_path", path }),
+              },
+            ]
+          : []),
+        ...(folders.length
+          ? [
+              {
+                label: "Ignore Folder (Add to .gitignore)",
+                testid: "ignore-folder",
+                separated: !name || name === ".gitignore",
+                disabled: state.busy,
+                items: folders.map((folder) => ({
+                  label: folder,
+                  testid: "ignore-this-folder",
+                  run: () => ignore(file, { type: "ignore_path", path: folder }),
+                })),
+              },
+            ]
+          : []),
+        ...(extension
+          ? [
+              {
+                label: `Ignore All .${extension} Files (Add to .gitignore)`,
+                testid: "ignore-extension",
+                disabled: state.busy,
+                run: () => ignore(file, { type: "ignore_extension", extension }),
+              },
+            ]
+          : []),
+        ...(root ? [{ label: "Copy File Path", testid: "copy-path", separated: true, run: copy(`${root}/${path}`) }] : []),
+        { label: "Copy Relative File Path", testid: "copy-relative-path", separated: !root, run: copy(path) },
+      ],
+      { x: event.clientX, y: event.clientY },
+    );
   }
 
   function fileRow(file: ChangedFile): HTMLElement {
@@ -162,7 +261,7 @@ export function createCommitView(
     const active = key === selected;
     return h(
       "div",
-      { class: `change commit-file${active ? " active" : ""}` },
+      { class: `change commit-file${active ? " active" : ""}`, on: { contextmenu: (event) => fileMenu(file, event) } },
       box,
       h(
         "button",

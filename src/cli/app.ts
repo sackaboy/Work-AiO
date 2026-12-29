@@ -2,7 +2,7 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
-import type { ChangedFile, Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
+import type { Chat, CliApi, Commit, CommitFile, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
 import { moveBookmarks, openBookmarks } from "./bookmarks";
 import type { CurlPane } from "./curl/pane";
 import { createCurlPlugin, SAMPLES } from "./curl/plugin";
@@ -175,7 +175,27 @@ export function createCliApp(
   );
   const tabBar = h("div", { class: "titlebar", "data-tauri-drag-region": true });
   const header = h("header", { class: "panel-header" });
-  const notice = h("div", { class: "notice", role: "alert", testid: "notice", hidden: true });
+  const noticeText = h("span", { role: "alert", testid: "notice" });
+  const notice = h(
+    "div",
+    { class: "notice closable", hidden: true },
+    noticeText,
+    h("button", {
+      type: "button",
+      class: "icon-button",
+      testid: "close-notice",
+      title: "Close",
+      "aria-label": "Close this message",
+      text: "×",
+      on: {
+        click() {
+          error = null;
+          render();
+          currentTab()?.pane.focus();
+        },
+      },
+    }),
+  );
   // Terminals live here and are never re-rendered: moving one in the page would redraw it.
   const stage = h("div", { class: "stage" });
   const emptyTop = h("div", { class: "empty-top" });
@@ -623,7 +643,7 @@ export function createCliApp(
       tab?.source ? renderSource(tab.source) : "",
     );
     notice.hidden = error === null;
-    notice.textContent = error;
+    noticeText.textContent = error;
     empty.hidden = tab !== undefined;
     const choices = group ? toolItems(group.target) : spaces.length ? [] : addItems();
     pastChats.element.hidden = !group;
@@ -824,16 +844,17 @@ export function createCliApp(
     openSymbolList(host, name, { definitions, certain: false, implementations: [], usages: [], total: 0 }, ["definitions"], openFile);
   }
 
-  /** Shows in a tab what is different in a file since the last commit. */
-  function openDiff(file: ChangedFile): void {
+  /** Shows in a tab what is different in a file since the last commit, or what `commit` changed in it. */
+  function openDiff(file: CommitFile, commit?: Commit): void {
     const target = selected;
     // A path that ends with a slash is a repository of its own.
     if (!target || file.path.endsWith("/")) return;
     error = null;
-    const open = currentGroup()?.tabs.find((tab) => tab.diff === file.path);
+    const diff = commit ? `${commit.id}:${file.path}` : file.path;
+    const open = currentGroup()?.tabs.find((tab) => tab.diff === diff);
     if (open) return selectTab(open.id);
-    const tab = addTab(target, "diff", null, () => createDiffPane(api, target, file, () => openFile(file.path)));
-    Object.assign(tab, { diff: file.path, title: `Changes: ${file.path.slice(file.path.lastIndexOf("/") + 1)}` });
+    const tab = addTab(target, "diff", null, () => createDiffPane(api, target, file, () => openFile(file.path), commit?.id));
+    Object.assign(tab, { diff, title: `${commit?.short ?? "Changes"}: ${file.path.slice(file.path.lastIndexOf("/") + 1)}` });
     render();
   }
 

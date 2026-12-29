@@ -12,6 +12,7 @@ import { annotate, annotates, blameView, showBlame, showsAuthors } from "./blame
 import { bookmarksOf, keepBookmarks } from "./bookmarks";
 import { styleXml } from "./codeStyle";
 import { isWithin } from "./files";
+import { type Counted, countsView, interfacesIn, showCounts } from "./implementations";
 import { indentationFor, indentWith, tabKey } from "./indentation";
 import { docView, showDocs } from "./javadoc";
 import { lineChanges } from "./lineChanges";
@@ -108,6 +109,10 @@ const DRAFT = "carson-cli.draft:";
 const DRAFT_MS = 300;
 /** Until git is asked again, when the file was edited meanwhile. */
 const BLAME_MS = 1000;
+/** Usages are counted again after this time, when the user comes back to the file. */
+const COUNTS_KEEP_MS = 10_000;
+/** This many names are looked for at the same time. */
+const COUNTS_AT_ONCE = 4;
 
 const draftKey = ({ spaceId, project }: Target, path: string): string => DRAFT + JSON.stringify([spaceId, project, path]);
 
@@ -265,6 +270,8 @@ export function createFilePane(
   let pending: { line: number; column: number } | null = null;
   /** The text whose authors were asked for last. */
   let blamed: Text | null = null;
+  /** When usages were counted last. */
+  let countedAt = 0;
   /** The lines that are kept, by what they are marked with. */
   const kept: Record<MarkKind, string> = { breakpoint: "", bookmark: "" };
   /** Whether a debugger could stop in this file when the breakpoints were read. */
@@ -311,6 +318,28 @@ export function createFilePane(
       error = errorMessage(thrown);
       update();
     }
+  }
+
+  /** Counts where the interfaces on screen are used and implemented. */
+  async function loadCounts(): Promise<void> {
+    if (!view || readOnly) return;
+    countedAt = Date.now();
+    const { state } = view;
+    const wanted = interfacesIn(state);
+    // Methods with the same name have the same counts.
+    const names = [...new Map(wanted.map((item) => [item.name, item])).values()];
+    const counts = new Map<string, Omit<Counted, "line">>();
+    const countNext = async (): Promise<void> => {
+      for (let next = names.shift(); next && !disposed; next = names.shift()) {
+        const { name, line } = next;
+        const result = await api.findSymbol(target, { name, path, line, qualifier: null }).catch(() => null);
+        if (result) counts.set(name, { name, usages: result.total, implementations: result.implementations.length });
+      }
+    };
+    await Promise.all(Array.from({ length: COUNTS_AT_ONCE }, countNext));
+    // After an edit the lines are not right any more. They are counted again once it is saved.
+    if (disposed || view.state.doc !== state.doc) return;
+    showCounts(view, wanted.flatMap(({ name, line }) => (counts.has(name) ? { ...counts.get(name)!, line } : [])), onSymbol);
   }
 
   function toggleBlame(): void {
@@ -490,6 +519,8 @@ export function createFilePane(
         plugins.of(extras(() => path)),
         EditorView.domEventHandlers({ contextmenu: codeMenu }),
         basicSetup,
+        // Between the numbers and the code.
+        countsView(onSymbol),
         tabKey,
         indentation.of(indenting),
         look,
@@ -548,7 +579,10 @@ export function createFilePane(
         if (first) restoreDraft(view);
         keepDraft();
         if (first) await loadMarks();
-        else keepMarks();
+        else {
+          keepMarks();
+          void loadCounts();
+        }
         void loadBlame();
       }
     } catch (thrown) {
@@ -572,6 +606,7 @@ export function createFilePane(
         keepDraft();
         keepMarks();
         void loadBlame();
+        void loadCounts();
         onSaved();
       }
     } catch (thrown) {
@@ -608,6 +643,7 @@ export function createFilePane(
   async function loadLanguage(): Promise<void> {
     support = (await LanguageDescription.matchFilename(languages, name)?.load()) ?? null;
     view?.dispatch({ effects: language.reconfigure(support ?? []) });
+    void loadCounts();
   }
 
   async function loadIndentation(): Promise<void> {
@@ -630,7 +666,11 @@ export function createFilePane(
       // Without colours the file can still be edited.
       await Promise.all([loadLanguage().catch(() => {}), loadIndentation()]);
     },
-    focus: () => view?.focus(),
+    focus() {
+      view?.focus();
+      // Meanwhile other files may have changed.
+      if (Date.now() - countedAt > COUNTS_KEEP_MS) void loadCounts();
+    },
     isBusy: async () => isDirty(),
     state: () => "idle",
     reveal(line, column = 1) {

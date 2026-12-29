@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CliApi, FoundFile, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import { createFinder, type Found, linkWords, placeIn, type PlaceInFile, type Row, rowOf, wordsAt } from "../cli/links";
+import { addressesAt, createFinder, type Found, linkWords, placeIn, type PlaceInFile, type Row, rowOf, wordsAt } from "../cli/links";
 import type { createTerminalPane } from "../cli/terminal";
 import { all, byId, click, flush } from "./helpers";
 
@@ -39,6 +39,38 @@ describe("words of a row", () => {
     const line = { length: cells.length, getCell: (x: number) => ({ getChars: () => cells[x][0], getWidth: () => cells[x][1] }) };
     const [, word] = wordsAt((y) => (y === 0 ? rowOf(line as never) : null), 0);
     expect(word).toEqual({ start: 4, end: 5, texts: ["e\u0302x"] });
+  });
+});
+
+describe("web addresses of a row", () => {
+  const urlsOf = (rows: Array<string | Row>, y: number, width = 200) => {
+    const given = rows.map((item) => (typeof item === "string" ? row(item) : item));
+    return addressesAt((at) => given[at] ?? null, y, width).map(({ url }) => url);
+  };
+
+  it("leaves out the sentence around it", () => {
+    const cases: Array<[string, string[]]> = [
+      ["see https://a.vn/b?x=1&y=(2);z#top, or", ["https://a.vn/b?x=1&y=(2);z#top"]],
+      ["(http://localhost:8080/api).", ["http://localhost:8080/api"]],
+      ["[https://a.vn](https://a.vn/c) **https://b.vn**", ["https://a.vn", "https://a.vn/c", "https://b.vn"]],
+      ["│ https://a.vn/wiki/A_(b) │", ["https://a.vn/wiki/A_(b)"]],
+      ["file:///tmp/a ftp://a.vn a.vn", []],
+    ];
+    for (const [text, urls] of cases) expect(urlsOf([text], 0), text).toEqual(urls);
+    expect(addressesAt((y) => (y === 0 ? row("see http://a.vn.") : null), 0, 80)).toEqual([{ start: 5, end: 15, url: "http://a.vn" }]);
+  });
+
+  it("puts one together that goes on in the next rows", () => {
+    // Broken by the terminal, and by an agent that keeps the space in front.
+    const terminal = [row("x http://a.vn/12"), { ...row("3456789012345678"), wrapped: true }, { ...row("90 end"), wrapped: true }];
+    const agent = ["  http://a.vn/12", "  34567890123456", "  78 end"];
+    for (const y of [0, 1, 2]) {
+      expect(urlsOf(terminal, y, 16)).toEqual(["http://a.vn/12345678901234567890"]);
+      expect(urlsOf(agent, y, 16)).toEqual(["http://a.vn/123456789012345678"]);
+    }
+    // There was room for more, so it ends there.
+    expect(urlsOf(["http://a.vn/1", "next"], 0, 80)).toEqual(["http://a.vn/1"]);
+    expect(urlsOf(["http://a.vn/1", "http://a.vn/2"], 0, 13)).toEqual(["http://a.vn/1"]);
   });
 });
 

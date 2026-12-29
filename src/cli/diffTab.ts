@@ -7,7 +7,7 @@ import { basicSetup } from "codemirror";
 
 import { errorMessage } from "../api";
 import { h } from "../dom";
-import type { ChangedFile, CliApi, FileVersions, Target } from "./api";
+import type { CliApi, CommitFile, FileVersions, Target } from "./api";
 import { look } from "./editor";
 import { findInFile } from "./searchPanel";
 import type { TerminalPane } from "./terminal";
@@ -32,12 +32,16 @@ const changeColors = EditorView.theme(
   { dark: true },
 );
 
-/** A tab with a whole file, to read: what was added since the last commit is green, what was removed is red. */
+/**
+ * A tab with a whole file, to read: what was added since the last commit, or in `commit`, is
+ * green, what was removed is red.
+ */
 export function createDiffPane(
   api: CliApi,
   target: Target,
-  { path, old_path }: Pick<ChangedFile, "path" | "old_path">,
+  { path, old_path }: Pick<CommitFile, "path" | "old_path">,
   onOpen: () => void,
+  commit: string | null = null,
 ): DiffPane {
   const status = h("span", { class: "editor-status", testid: "diff-status" });
   const openButton = h("button", {
@@ -87,10 +91,11 @@ export function createDiffPane(
   }
 
   async function load(): Promise<void> {
-    if (loading) return;
+    // A commit stays as it is.
+    if (loading || (commit && shown)) return;
     loading = true;
     try {
-      const next = await api.readVersions(target, path, old_path);
+      const next = await (commit ? api.readCommitVersions(target, commit, path) : api.readVersions(target, path, old_path));
       if (next.before !== shown?.before || next.after !== shown?.after) {
         const state = await newState(next);
         if (disposed) return;
@@ -102,7 +107,7 @@ export function createDiffPane(
         view.scrollDOM.scrollTop = top;
         openButton.hidden = next.after === null;
       }
-      status.textContent = next.before === next.after ? "No changes since the last commit" : "";
+      status.textContent = next.before !== next.after ? "" : commit ? "No difference in the text" : "No changes since the last commit";
       status.classList.remove("error");
     } catch (thrown) {
       status.textContent = errorMessage(thrown);
