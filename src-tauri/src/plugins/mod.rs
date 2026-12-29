@@ -263,9 +263,23 @@ impl Plugins {
             question["path"] = place.to_string_lossy().into();
         }
         question["project"] = directory.to_string_lossy().into();
-        self.services
+        let mut answer = self
+            .services
             .ask(id, &arguments, &plugin, question, || is_on(repository, id))
-            .map_err(|error| format!("{}: {error}", service.title))
+            .map_err(|error| format!("{}: {error}", service.title))?;
+        // And it gets a place in the project back in the same way.
+        if let Some(place) = answer["place"].as_str().map(PathBuf::from) {
+            let root = files::project_root(directory)?;
+            let inside = place.strip_prefix(&root).map_err(|_| {
+                format!(
+                    "{}: {} is not in the project",
+                    service.title,
+                    place.display()
+                )
+            })?;
+            answer["path"] = inside.to_string_lossy().into();
+        }
+        Ok(answer)
     }
 
     /// The icons of a plugin as addresses for pictures, by the files that they are for.

@@ -5,7 +5,7 @@ import { h } from "../../dom";
 import type { CliApi, Target, TerminalEvents, TerminalSize } from "../api";
 import type { MenuItem } from "../menu";
 import type { SidePanel } from "../panel";
-import type { FoundProblem, Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, PluginService, Problem, SourceAnswer, SourceQuestion } from "./api";
+import type { FoundProblem, Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, PlaceAnswer, PluginService, Problem, SourceAnswer, SourceQuestion } from "./api";
 import { keyOf } from "../spaces";
 import { matchesFile } from "./look";
 import { createPluginPanel, type PagePanel } from "./panel";
@@ -40,7 +40,7 @@ export interface Installed {
   check(target: Target, path: string): Promise<void>;
   hasChecks(): boolean;
   /** Code of a library that a name in this file leads to, or null when no plugin knows it. */
-  findSource(target: Target, file: string, question: SourceQuestion): Promise<(SourceAnswer & { plugin: string }) | null>;
+  findSource(target: Target, file: string, question: SourceQuestion): Promise<(SourceAnswer & { plugin: string }) | PlaceAnswer | null>;
   /** Whether that is answered at once, by a program that runs already. */
   isQuickSource(file: string): boolean;
   /** What services add to a file while it is edited. `show` gets the problems of `text`. */
@@ -197,13 +197,16 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
     async findSource(target, file, question) {
       const service = serviceOf(file, "source");
       if (service) {
-        const answer = await api.askPluginService(service, target, { do: "source", ...question });
+        // A plugin that does not know `places` only tells what is not in the project.
+        const answer = (await api.askPluginService(service, target, { do: "source", places: true, ...question })) as Partial<SourceAnswer & PlaceAnswer> | null;
+        if (typeof answer?.path === "string" && typeof answer.line === "number") return { path: answer.path, line: answer.line, column: answer.column ?? 1 };
         if (answer) return checkedSource(answer, service, service);
       }
+      const { column: _column, ...asked } = question;
       for (const { id, manifest } of plugins) {
         for (const { command, files } of manifest.sources) {
           if (!matchesFile(files, file)) continue;
-          const { code, output, error } = await api.runPluginTask(id, command, target, JSON.stringify(question));
+          const { code, output, error } = await api.runPluginTask(id, command, target, JSON.stringify(asked));
           if (code !== 0) throw new Error(error.trim() || `${manifest.name} was stopped.`);
           if (!output.trim()) continue;
           return checkedSource(JSON.parse(output) as Partial<SourceAnswer>, id, manifest.name);

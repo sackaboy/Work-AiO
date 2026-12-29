@@ -59,7 +59,7 @@ pub struct SymbolQuery {
     pub name: String,
     pub path: String,
     pub line: usize,
-    /// `service` in `service.create()`.
+    /// `service` in `service.create()`. Empty when it is no name, as in `find().create()`.
     pub qualifier: Option<String>,
 }
 
@@ -747,7 +747,7 @@ pub fn find_symbol(directory: &Path, query: &SymbolQuery) -> Result<SymbolResult
         [only] => context.owner.is_none() || only.0 >= SURE,
         [first, second, ..] => {
             first.0 >= SURE && (second.0 < first.0 || second.1.path == first.1.path)
-                || first.0 >= NEAR && second.0 < NEAR
+                || first.0 >= NEAR && second.0 < NEAR && !context.is_unknown_object()
         }
     };
     // What an interface asks for is written in the classes that implement it.
@@ -774,9 +774,9 @@ pub fn find_symbol(directory: &Path, query: &SymbolQuery) -> Result<SymbolResult
     Ok(result)
 }
 
-/// The field `name` in the class `owner`, for `getName`, `setName` and `isName`.
+/// The field `name` in the class `owner`, for `getName`, `setName`, `isName` and `withName`.
 fn generated_for(directory: &Path, owner: &str, method: &str) -> Result<Option<Hit>, String> {
-    let Some(property) = ["get", "set", "is"]
+    let Some(property) = ["get", "set", "is", "with"]
         .iter()
         .find_map(|start| method.strip_prefix(start))
         .filter(|rest| rest.starts_with(char::is_uppercase))
@@ -803,7 +803,10 @@ fn generated_for(directory: &Path, owner: &str, method: &str) -> Result<Option<H
                     let names = declared(text, family);
                     names
                         .iter()
-                        .any(|(name, kind)| *name == field && *kind == Kind::Member)
+                        // Lombok can make them private, so that nothing is written before the type.
+                        .any(|(name, kind)| {
+                            *name == field && matches!(kind, Kind::Member | Kind::Local)
+                        })
                 });
             if is_field {
                 found = Some(hit(path, line, byte, text));
@@ -859,24 +862,54 @@ pattern!(
     r#"(?s)\b(?:import|export)\s+([^;'"]*?)\s+from\s+['"]([^'"]+)['"]"#
 );
 
+/// The type of a variable, as it is written where the variable is declared.
+fn type_of(name: &str, source: &str, line: usize) -> Option<String> {
+    let name = regex::escape(name);
+    let declared = [
+        format!(r"\b([A-Z][\w$]*)(?:<[^;=(){{}}]*>)?(?:\[\])?\s+{name}\b"),
+        format!(r"\b{name}\??\s*:\s*([A-Z][\w$]*)"),
+        format!(
+            r"\b(?:var|val|let|const|auto)\s+(?:mut\s+)?{name}\s*=\s*(?:await\s+)?(?:new\s+)?([A-Z][\w$]*)"
+        ),
+    ];
+    let assigned = [format!(r"\b{name}\s*=\s*(?:new\s+)?([A-Z][\w$]*)")];
+    // Other methods can have another variable of that name: the closest one above is in effect.
+    let closest = |patterns: &[String]| {
+        patterns
+            .iter()
+            .filter_map(|pattern| Regex::new(pattern).ok())
+            .flat_map(|pattern| {
+                pattern
+                    .captures_iter(source)
+                    .filter_map(|found| {
+                        let kind = found.get(1)?;
+                        let at = source[..kind.start()].matches('\n').count() + 1;
+                        let distance = if at <= line {
+                            line - at
+                        } else {
+                            1_000_000 + at
+                        };
+                        Some((distance, kind.as_str().to_owned()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, kind)| kind)
+    };
+    closest(&declared).or_else(|| closest(&assigned))
+}
+
 impl<'a> Context<'a> {
     fn new(query: &'a SymbolQuery, source: &str) -> Self {
         let qualifier = query
             .qualifier
             .as_deref()
-            .filter(|word| !matches!(*word, "this" | "self" | "super"));
+            .filter(|word| !matches!(*word, "" | "this" | "self" | "super"));
         let owner = qualifier.and_then(|word| {
             if word.starts_with(char::is_uppercase) {
                 return Some(word.to_owned());
             }
-            let word = regex::escape(word);
-            [
-                format!(r"\b([A-Z][\w$]*)(?:<[^;=(){{}}]*>)?(?:\[\])?\s+{word}\b"),
-                format!(r"\b{word}\??\s*:\s*([A-Z][\w$]*)"),
-                format!(r"\b{word}\s*=\s*(?:new\s+)?([A-Z][\w$]*)"),
-            ]
-            .iter()
-            .find_map(|pattern| Some(Regex::new(pattern).ok()?.captures(source)?[1].to_owned()))
+            type_of(word, source, query.line)
         });
         let wanted = owner.as_deref().unwrap_or(&query.name);
         let mut imported = Vec::new();
@@ -905,6 +938,16 @@ impl<'a> Context<'a> {
             imported,
             owner,
         }
+    }
+
+    /// There is something before the dot, and nothing tells what it is.
+    fn is_unknown_object(&self) -> bool {
+        self.owner.is_none()
+            && self
+                .query
+                .qualifier
+                .as_deref()
+                .is_some_and(|word| !matches!(word, "this" | "self" | "super"))
     }
 
     fn score(&self, hit: &Hit) -> i32 {

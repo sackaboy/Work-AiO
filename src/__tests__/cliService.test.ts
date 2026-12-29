@@ -229,6 +229,46 @@ describe("Going to the code of a library", () => {
     expect(byId(root, "finder-input")).not.toBeNull();
   });
 
+  it("goes to a variable of the file at once, and lists its uses there", async () => {
+    const api = await openApp(() => null);
+    const view = await openFile();
+    view.dispatch({ changes: { from: view.state.doc.line(5).from, insert: "int size = 1; use(size);" }, selection: { anchor: view.state.doc.line(5).from + 19 } });
+    const press = () => view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true }));
+    press();
+    await flush();
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(5).from + 4);
+    press();
+    await flush();
+    expect(all(root, "finder-row")).toHaveLength(1);
+    expect(asked(api, "source")).toEqual([]);
+    expect(api.findSymbol).not.toHaveBeenCalled();
+    await draftKept();
+  });
+
+  it("goes where the compiler says, and not where the search guesses", async () => {
+    const hit = { path: "wrong.txt", line: 2, column: 1, text: "open" };
+    const api = await goTo(Promise.resolve({ ...NOTHING, definitions: [hit], certain: true }), { place: "/one/a.txt", path: "a.txt", line: 3, column: 7 });
+    await vi.waitFor(() => expect(titles()).toEqual(["Shop.java", "a.txt"]));
+    expect(asked(api, "source")).toMatchObject([{ places: true, name: "open", line: 4, column: 8, qualifier: null }]);
+    const view = EditorView.findFromDOM(root.querySelector<HTMLElement>(".editor-pane:not([hidden])")!)!;
+    expect(view.state.selection.main.head).toBe(view.state.doc.line(3).from + 6);
+  });
+
+  it("shows where a method is used when the compiler says that this is its declaration", async () => {
+    const other = { path: "wrong.txt", line: 2, column: 1, text: "void open()" };
+    const usage = { path: "a.txt", line: 2, column: 1, text: "shop.open()" };
+    await goTo(Promise.resolve({ ...NOTHING, definitions: [other], certain: true, usages: [usage], total: 1 }), { path: "Shop.java", line: 4, column: 8 });
+    await vi.waitFor(() => expect(root.textContent).toContain("shop.open()"));
+    expect(titles()).toEqual(["Shop.java"]);
+  });
+
+  it("does not wait long for the compiler when the search has a good guess", async () => {
+    const hit = { path: "a.txt", line: 2, column: 1, text: "open" };
+    await goTo(Promise.resolve({ ...NOTHING, definitions: [hit], certain: true }), new Promise(() => {}));
+    expect(titles()).toEqual(["Shop.java"]);
+    await vi.waitFor(() => expect(titles()).toEqual(["Shop.java", "a.txt"]), 4000);
+  });
+
   it("goes to the project when the service knows nothing", async () => {
     const hit = { path: "a.txt", line: 2, column: 1, text: "open" };
     await goTo(Promise.resolve({ ...NOTHING, definitions: [hit], certain: true }), null);

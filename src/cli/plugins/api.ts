@@ -55,6 +55,8 @@ export interface PluginService {
 export interface SourceQuestion {
   name: string;
   line: number;
+  /** Only for a service. */
+  column?: number;
   /** `service` in `service.create()`. */
   qualifier: string | null;
   /** The file in the project that the name is in, and its text on screen. */
@@ -72,6 +74,13 @@ export interface SourceAnswer {
   key: string;
   line: number;
   text: string;
+}
+
+/** Or it answers with a place in the project. */
+export interface PlaceAnswer {
+  path: string;
+  line: number;
+  column: number;
 }
 
 /** What an installed plugin declares in its `plugin.json`. */

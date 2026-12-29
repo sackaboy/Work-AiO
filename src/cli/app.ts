@@ -10,6 +10,7 @@ import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
 import { createDatabasePanel, renderSource } from "./database/panel";
+import { usagesIn } from "./declarations";
 import { createDiffPane } from "./diffTab";
 import { autoSaves, type CodeMenu, createFilePane, type FilePane, keptDrafts, type MarginEvents, moveDrafts } from "./editor";
 import { createFilesPanel, isWithin, parentOf } from "./files";
@@ -94,6 +95,8 @@ const FILE_REFRESH_MS = 3000;
 const AUTO_SAVE_MS = 5000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
+/** How long a compiler may take for a name when the search in the project has a good guess. */
+const EXACT_MS = 2000;
 
 const isAgent = (tab: TabView): boolean => !["shell", "file", "diff", "history", "table", "console", "curl", "task"].includes(tab.tool);
 
@@ -1074,24 +1077,35 @@ export function createCliApp(
   async function goTo(goal: SymbolGoal, path: string, symbol: SymbolAt): Promise<void> {
     const target = selected;
     if (!target) return;
-    const { name, line, qualifier } = symbol;
+    const { name, line, column, qualifier, declared, isWord } = symbol;
+    const isDeclaration = declared?.line === line && declared.column === column;
+    if (goal === "definition" && declared && !isDeclaration) return openFile(path, declared.line, declared.column);
     // Only while the user still looks at the same file.
     const isGone = (): boolean => target !== selected || currentTab()?.path !== path || host.hasChildNodes();
     const text = currentTab()?.pane.text?.() ?? null;
-    const findSource = () => installed.findSource(target, path, { name, line, qualifier, path, text, key: null });
+    const findSource = () => installed.findSource(target, path, { name, line, column, qualifier, path, text, key: null });
+    const isQuick = goal === "definition" && !declared && installed.isQuickSource(path);
+    if (goal !== "implementations" && declared?.scope && text !== null) {
+      const usages = usagesIn(text, path, name, declared);
+      return openSymbolList(host, name, { definitions: [], certain: true, implementations: [], usages, total: usages.length }, ["usages"], openFile);
+    }
+    // Nobody but a compiler knows what `var` stands for.
+    if (isWord && !isQuick) return;
     try {
-      const search = api.findSymbol(target, { name, path, line, qualifier });
-      // What the compiler finds in a library is certain, and there before a large project is searched.
-      const quick = goal === "definition" && installed.isQuickSource(path) ? findSource() : null;
-      const early = quick && (await Promise.race([quick.then((source) => source ?? search.then(() => null), () => search.then(() => null)), search.then(() => null)]));
-      if (early) {
-        search.catch(() => {});
-        return isGone() ? undefined : openLibrary(target, early);
-      }
+      const quick = isQuick ? findSource() : null;
+      const search = isWord ? null : api.findSymbol(target, { name, path, line, qualifier });
+      search?.catch(() => {});
+      // A compiler knows it, and the search guesses. So it is only waited for less when the guess is a good one.
+      const known = quick?.catch(() => null);
+      const exact = known && (await Promise.race([known, search?.then(({ certain }) => (certain ? new Promise<null>((resolve) => setTimeout(resolve, EXACT_MS, null)) : known), () => known) ?? known]));
+      if (exact && isGone()) return;
+      const isExactlyHere = !!exact && "path" in exact && exact.path === path && exact.line === line && exact.column === column;
+      if (exact && !isExactlyHere) return "path" in exact ? openFile(exact.path, exact.line, exact.column) : openLibrary(target, exact);
+      if (!search) return;
       const result = await search;
       if (isGone()) return;
       const [first] = result.definitions;
-      const isHere = result.definitions.some((hit) => hit.path === path && hit.line === line);
+      const isHere = isDeclaration || isExactlyHere || result.definitions.some((hit) => hit.path === path && hit.line === line);
       if (goal === "definition" && !isHere && !(first && result.certain)) {
         let failure: string | null = null;
         const source = await (quick ?? findSource()).catch((thrown) => {
@@ -1099,7 +1113,7 @@ export function createCliApp(
           return null;
         });
         if (isGone()) return;
-        if (source) return openLibrary(target, source);
+        if (source) return "path" in source ? openFile(source.path, source.line, source.column) : openLibrary(target, source);
         if (failure !== null) {
           error = failure;
           render();
@@ -1141,13 +1155,17 @@ export function createCliApp(
   }
 
   /** From a name in the code of a library to where that leads. */
-  async function goOn(tab: Tab, title: string, { name, line, qualifier }: SymbolAt): Promise<void> {
+  async function goOn(tab: Tab, title: string, { name, line, column, qualifier, declared }: SymbolAt): Promise<void> {
     const target = selected;
     if (!target) return;
+    if (declared) {
+      remember();
+      return tab.pane.reveal?.(declared.line, declared.column);
+    }
     try {
-      const source = await installed.findSource(target, title, { name, line, qualifier, path: null, text: null, key: tab.library ?? null });
+      const source = await installed.findSource(target, title, { name, line, column, qualifier, path: null, text: null, key: tab.library ?? null });
       if (target !== selected || currentTab() !== tab) return;
-      if (source) return openLibrary(target, source);
+      if (source) return "path" in source ? openFile(source.path, source.line, source.column) : openLibrary(target, source);
       error = `No code was found for ${name}.`;
     } catch (thrown) {
       error = errorMessage(thrown);

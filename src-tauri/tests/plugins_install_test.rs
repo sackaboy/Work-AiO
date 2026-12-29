@@ -575,5 +575,22 @@ fn a_service_runs_in_its_plugin_and_gets_the_whole_path_of_a_file() {
     assert_eq!(answer["folder"], json!(place.installed()));
     assert_eq!(answer["asked"]["path"], json!(project.join("src/a.go")));
     assert_eq!(answer["asked"]["project"], json!(project));
+
+    // The program answers with a whole path too, and the window gets it as it names files.
+    let found = |file: PathBuf| {
+        let script = format!(
+            "while IFS= read -r line; do printf '{{\"id\":1,\"result\":{{\"place\":\"%s\",\"line\":3}}}}\\n' '{}'; done\n",
+            file.display()
+        );
+        place.plugins.stop_all();
+        fs::write(place.installed().join("serve.sh"), script).unwrap();
+        let question = json!({ "do": "source", "path": "backend/src/a.go" });
+        place.plugins.ask(&place.repository, ID, &project, question)
+    };
+    let root = place.folder.join("repo").canonicalize().unwrap();
+    let answer = found(root.join("backend/src/b.go")).unwrap();
+    assert_eq!(answer["path"], json!("backend/src/b.go"));
+    let error = found(PathBuf::from("/etc/hosts")).unwrap_err();
+    assert!(error.contains("not in the project"), "{error}");
     place.plugins.stop_all();
 }

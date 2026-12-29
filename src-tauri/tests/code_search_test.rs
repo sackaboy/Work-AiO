@@ -174,6 +174,43 @@ fn goes_to_the_field_of_a_generated_getter() {
     assert_eq!(places(&unknown.definitions), [("b/Other.java", 7)]);
 }
 
+/// `@FieldDefaults` makes fields private, and other methods can have another variable of the same name.
+#[test]
+fn goes_to_a_field_without_a_modifier_through_the_closest_variable() {
+    let project = Project::new(
+        "closest",
+        &[
+            (
+                "a/StatusDto.java",
+                "package a;\n\n@Getter\npublic class StatusDto {\n    Long seq;\n    Status status;\n}\n",
+            ),
+            (
+                "a/OtherDto.java",
+                "package a;\n\n@Getter\npublic class OtherDto {\n    Status status;\n}\n",
+            ),
+            (
+                "a/Use.java",
+                "package a;\n\nclass Use {\n    void one(OtherDto dto) {\n        dto.getStatus();\n    }\n    void two(StatusDto dto) {\n        dto.getStatus();\n        find().getStatus();\n    }\n    void three() {\n        OtherDto dto = StatusDto.other();\n        dto.getStatus();\n    }\n    Status getStatus() {\n        return null;\n    }\n}\n",
+            ),
+        ],
+    );
+    for (line, path, field) in [
+        (5, "a/OtherDto.java", 5),
+        (8, "a/StatusDto.java", 6),
+        (13, "a/OtherDto.java", 5),
+    ] {
+        let getter = project.find("a/Use.java", line, "getStatus", Some("dto"));
+        assert!(getter.certain, "{line}");
+        assert_eq!(places(&getter.definitions)[0], (path, field), "{line}");
+    }
+    project.write(
+        "b/More.java",
+        "class More {\n    Status getStatus() {}\n}\n",
+    );
+    // Nobody knows what is before this dot, so it is not the method of the class itself.
+    assert!(!project.find("a/Use.java", 9, "getStatus", Some("")).certain);
+}
+
 #[test]
 fn understands_typescript_kotlin_rust_and_python() {
     let project = Project::new(
