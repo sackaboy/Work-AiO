@@ -129,7 +129,11 @@ nothing to say or a newer question about the same file has come.
 | --- | --- | --- | --- |
 | `problems` | 0.3 seconds after the last key, and when a file is opened | | `{ "problems": [{ "line", "column", "severity", "message" }] }`. `severity` is `error`, `warning` or `info`. With `"again": 2000` it is asked again after so many milliseconds, for what is not known yet |
 | `completions` | While a name is typed, and after `.` and `::` | `offset`, the place of the cursor in `text` | `{ "from", "items", "more" }`, see below |
-| `source` | When the user goes to a declaration | What [sources](#sources) get | What these print, as an object |
+| `source` | When the user goes to a declaration | What [sources](#sources) get, with `column` and `places` | What these print, as an object, or a place in the project, see below |
+
+When a question has `"places": true`, `source` can also answer with `{ "place", "line", "column" }`: the whole path of a file in the project, and where in it
+the name is declared. It counts more than what the app finds by searching. When that has a good guess, it is only waited for 2 seconds. `line` and `column` count from 1.
+Versions up to 0.4.0 do not ask for places, and need `null` for what is in the project.
 
 `from` is where the word starts that is completed. An item has a `label` and a `kind`: `class`, `interface`, `annotation`, `enum`, `method`, `property`,
 `variable`, `namespace`, `keyword` or `snippet`. These are optional: `detail`, `boost` from -99 to 99, `template`, which is put in instead of the label and has

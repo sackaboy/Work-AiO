@@ -374,6 +374,9 @@ and declared types tell which declaration is meant. When that is not certain, yo
 from a list. Classes of libraries and the JDK are not part of the project, so only their
 usages are shown, unless a plugin such as the one for Java opens their code.
 
+In Java, TypeScript and JavaScript, a variable or parameter leads to the declaration that is in effect there, and its usages are
+only those that mean it. With the plugin for Java, its compiler tells where every other name of a `.java` file is declared.
+
 A pasted image is saved to a temporary file and its path is typed in, which is how
 Claude Code and Codex take images.
 
