@@ -250,15 +250,46 @@ pub fn copy_entry(directory: &Path, path: &str, to: &Path, folder: &str) -> Resu
     path_text(&Path::new(folder).join(name))
 }
 
-/// Gives a file or a folder another name in the same place and returns its new path.
-pub fn rename_entry(directory: &Path, path: &str, name: &str) -> Result<String, String> {
-    let source = locate_entry(directory, path)?;
+/// Creates an empty file or folder in `folder` of the project and returns its path.
+pub fn create_entry(
+    directory: &Path,
+    folder: &str,
+    name: &str,
+    is_folder: bool,
+) -> Result<String, String> {
+    let place = locate(directory, folder)?;
+    if !place.is_dir() {
+        return Err("this is not a folder".to_owned());
+    }
+    check_name(name)?;
+    let target = place.join(name);
+    // Neither replaces what is already there.
+    let created = if is_folder {
+        fs::create_dir(&target)
+    } else {
+        fs::File::create_new(&target).map(drop)
+    };
+    created.map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => format!("“{name}” already exists here"),
+        _ => error.to_string(),
+    })?;
+    path_text(&Path::new(folder).join(name))
+}
+
+fn check_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() || name == "." || name == ".." || name.contains('/') {
         return Err("this is not a valid name".to_owned());
     }
     if name.eq_ignore_ascii_case(".git") {
         return Err("this name belongs to git".to_owned());
     }
+    Ok(())
+}
+
+/// Gives a file or a folder another name in the same place and returns its new path.
+pub fn rename_entry(directory: &Path, path: &str, name: &str) -> Result<String, String> {
+    let source = locate_entry(directory, path)?;
+    check_name(name)?;
     let target = source.with_file_name(name);
     // Where case does not matter, `a.ts` is already there when it becomes `A.ts`.
     let same_file = |found: &fs::Metadata| {

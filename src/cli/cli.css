@@ -1196,11 +1196,13 @@ input {
   align-self: flex-end;
   gap: 2px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tab {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
   min-width: 64px;
   max-width: 240px;

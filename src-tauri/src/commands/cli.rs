@@ -486,6 +486,22 @@ pub fn copy_entry<R: Runtime>(
     files::copy_entry(&directory, &path, &to, &folder)
 }
 
+/// Creates an empty file, or a folder, in `path`.
+#[tauri::command(async)]
+pub fn create_entry<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    space_id: i64,
+    project: Option<String>,
+    path: String,
+    name: String,
+    folder: bool,
+) -> Result<String, String> {
+    require_cli(&window)?;
+    let directory = repository.space(space_id)?.directory(project.as_deref())?;
+    files::create_entry(&directory, &path, &name, folder)
+}
+
 #[tauri::command(async)]
 pub fn rename_entry<R: Runtime>(
     window: WebviewWindow<R>,

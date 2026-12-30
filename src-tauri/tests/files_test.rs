@@ -5,8 +5,8 @@ use std::{
 };
 
 use work_noti::files::{
-    copy_entry, find_files, list_directory, locate_entry, read_file, read_image, rename_entry,
-    trash_entry, write_file,
+    copy_entry, create_entry, find_files, list_directory, locate_entry, read_file, read_image,
+    rename_entry, trash_entry, write_file,
 };
 
 /// A folder that holds a project (`repo`) and a file next to it.
@@ -315,6 +315,40 @@ fn copies_next_to_what_is_there_and_never_over_it() {
     fs::create_dir_all(other.join(".git")).unwrap();
     assert_eq!(copy_entry(&repo, FILE, &other, "").unwrap(), "tệp.ts");
     assert!(other.join("tệp.ts").exists());
+}
+
+#[test]
+fn creates_files_and_folders_without_replacing_anything() {
+    let folder = TestFolder::new("create");
+    let repo = folder.repo();
+    symlink("missing", repo.join("link")).unwrap();
+    let create = |place: &str, name: &str, folder| create_entry(&repo, place, name, folder);
+
+    assert_eq!(create("", "a.ts", false).unwrap(), "a.ts");
+    assert_eq!(fs::read_to_string(repo.join("a.ts")).unwrap(), "");
+    assert_eq!(create("thư mục", "mới", true).unwrap(), "thư mục/mới");
+    assert_eq!(
+        create("thư mục/mới", "b.ts", false).unwrap(),
+        "thư mục/mới/b.ts"
+    );
+    assert!(repo.join("thư mục/mới/b.ts").is_file());
+
+    for is_folder in [false, true] {
+        for name in ["tệp.ts", "mới"] {
+            let error = create("thư mục", name, is_folder).unwrap_err();
+            assert!(error.contains("already exists"), "{error}");
+        }
+        // Also not through a link that leads nowhere yet.
+        assert!(create("", "link", is_folder).is_err());
+        for name in ["", "  ", ".", "..", "x/y", "../x", ".git", ".GIT", "x\0"] {
+            assert!(create("", name, is_folder).is_err(), "{name:?}");
+        }
+        for place in ["..", ".git", "no folder", FILE] {
+            assert!(create(place, "x", is_folder).is_err(), "{place}");
+        }
+    }
+    assert_eq!(fs::read_to_string(repo.join(FILE)).unwrap(), "một\r\nhai");
+    assert!(!repo.join("missing").exists());
 }
 
 #[test]

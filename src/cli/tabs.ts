@@ -67,7 +67,17 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
   return [
     h(
       "div",
-      { class: "tab-list", role: "tablist", "data-tauri-drag-region": true },
+      {
+        class: "tab-list",
+        role: "tablist",
+        "data-tauri-drag-region": true,
+        on: {
+          // A mouse has only a wheel that turns up and down.
+          wheel: (event) => {
+            if (!event.deltaX) (event.currentTarget as HTMLElement).scrollLeft += event.deltaY;
+          },
+        },
+      },
       ...props.tabs.map((tab) => {
         const active = tab.id === props.active;
         const title = tabTitle(tab);

@@ -79,6 +79,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::write_file,
             cli::format_code,
             cli::copy_entry,
+            cli::create_entry,
             cli::rename_entry,
             cli::delete_entry,
             cli::reveal_entry,
@@ -205,6 +206,10 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         (
             "copy_entry",
             json!({ "spaceId": 1, "path": "a", "toSpaceId": 1, "folder": "" }),
+        ),
+        (
+            "create_entry",
+            json!({ "spaceId": 1, "path": "", "name": "b", "folder": false }),
         ),
         (
             "rename_entry",
@@ -539,7 +544,12 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         "rename_entry",
         json!({ "spaceId": id, "project": null, "path": "a copy.txt", "name": "b.txt" }),
     );
+    let created = read(
+        "create_entry",
+        json!({ "spaceId": id, "project": null, "path": "", "name": "c", "folder": true }),
+    );
     std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!(created, "c");
     assert_eq!((copied, renamed), (json!("a copy.txt"), json!("b.txt")));
     assert_eq!(file["text"], "x\n");
     assert!(saved.is_string() && refused.is_null(), "{saved} {refused}");

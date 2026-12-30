@@ -365,7 +365,7 @@ describe("Search in Files", () => {
 describe("Right click in Files", () => {
   let root: HTMLElement;
   let disk: Map<string, string>;
-  let api: Record<"copyEntry" | "renameEntry" | "deleteEntry" | "revealEntry", ReturnType<typeof vi.fn>>;
+  let api: Record<"copyEntry" | "createEntry" | "renameEntry" | "deleteEntry" | "revealEntry", ReturnType<typeof vi.fn>>;
 
   /** A project with `src/a.ts`, `src/b.ts` and `c.ts`; every file holds its first path. */
   beforeEach(async () => {
@@ -377,6 +377,13 @@ describe("Right click in Files", () => {
         const path = `${folder ? `${folder}/` : ""}${from.path.split("/").pop()}`;
         disk.set(path, disk.get(from.path)!);
         return path;
+      }),
+      createEntry: vi.fn(async ({ path }: Place, name: string, folder: boolean) => {
+        const next = `${path ? `${path}/` : ""}${name}`;
+        if (disk.has(next)) throw `“${name}” already exists here`;
+        // A folder is only seen here by what is in it.
+        disk.set(folder ? `${next}/.keep` : next, "");
+        return next;
       }),
       renameEntry: vi.fn(async ({ path }: Place, name: string) => {
         if (name === "taken") throw "“taken” already exists here";
@@ -443,7 +450,7 @@ describe("Right click in Files", () => {
   it("offers Paste only after Copy, and pastes into the folder or next to the file", async () => {
     row("c.ts").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     expect(Array.from(byId(root, "menu").children, (item) => item.textContent)).toEqual([
-      "Copy", "Rename…", "Delete…", "Reload from Disk", "Reveal in Finder",
+      "New File…", "New Folder…", "Copy", "Rename…", "Delete…", "Reload from Disk", "Reveal in Finder",
     ]);
     click(byId(root, "file-copy"));
 
@@ -456,6 +463,44 @@ describe("Right click in Files", () => {
     expect(api.copyEntry).toHaveBeenLastCalledWith(place("c.ts"), ONE, "src");
     await choose("c.ts", "file-paste");
     expect(api.copyEntry).toHaveBeenLastCalledWith(place("c.ts"), ONE, "");
+  });
+
+  const create = async (name: string) => {
+    type(byId(root, "field-name"), name);
+    click(byId(root, "dialog-save"));
+    // The file is opened once the dialog is gone.
+    await new Promise((resolve) => window.setTimeout(resolve));
+    await flush();
+  };
+
+  it("creates a file in the folder or next to the file, and opens it", async () => {
+    await choose("src", "file-new");
+    expect(byId(root, "dialog").querySelector("h2")!.textContent).toBe("New file in “src”");
+    await create("a.ts");
+    expect(byId(root, "dialog-error").textContent).toContain("already exists");
+    expect(tabs()).toEqual([]);
+
+    await create("new.ts");
+    expect(maybe(root, "dialog")).toBeNull();
+    expect(api.createEntry).toHaveBeenLastCalledWith(place("src"), "new.ts", false);
+    expect(tabs()).toEqual(["new.ts"]);
+    expect(row("src/new.ts").classList).toContain("active");
+
+    await choose("src/a.ts", "file-new");
+    await create("next.ts");
+    expect(api.createEntry).toHaveBeenLastCalledWith(place("src"), "next.ts", false);
+    await choose("c.ts", "file-new");
+    expect(byId(root, "dialog").querySelector("h2")!.textContent).toBe("New file in the project");
+    await create("top.ts");
+    expect(api.createEntry).toHaveBeenLastCalledWith(place(""), "top.ts", false);
+  });
+
+  it("creates a folder and selects it, without opening a tab", async () => {
+    await choose("src", "folder-new");
+    await create("orders");
+    expect(api.createEntry).toHaveBeenCalledExactlyOnceWith(place("src"), "orders", true);
+    expect(row("src/orders").classList).toContain("active");
+    expect(tabs()).toEqual([]);
   });
 
   it("renames a folder and keeps its open files with their edits", async () => {

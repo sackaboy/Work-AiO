@@ -178,6 +178,7 @@ pub fn run() {
             commands::cli::write_file,
             commands::cli::format_code,
             commands::cli::copy_entry,
+            commands::cli::create_entry,
             commands::cli::rename_entry,
             commands::cli::delete_entry,
             commands::cli::reveal_entry,

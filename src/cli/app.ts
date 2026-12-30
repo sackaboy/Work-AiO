@@ -142,6 +142,9 @@ export function createCliApp(
   let arranging = false;
   /** Something is being dragged; drawing the window again would take it out of the user's hand. */
   let dragging = false;
+  /** The tab that was scrolled to last, and how far the tabs were scrolled then. */
+  let shownTab: number | null = null;
+  let shownAt = 0;
   const visits = createHistory<Stop>((a, b) => a.id === b.id || (a.path !== null && a.path === b.path && sameTarget(a.target, b.target)));
   /** Going back is not a visit of its own. */
   let stepping = false;
@@ -583,6 +586,7 @@ export function createCliApp(
     const project = findProject(spaces, selected);
     const group = currentGroup();
     const view = group ?? noProject;
+    const scrolled = tabBar.querySelector(".tab-list")?.scrollLeft ?? 0;
     tabBar.replaceChildren(
       ...(group || pinnedTabs.length
         ? renderTabs({
@@ -632,9 +636,19 @@ export function createCliApp(
         }),
       ),
     );
+    const tabList = tabBar.querySelector(".tab-list");
+    if (tabList) {
+      tabList.scrollLeft = scrolled;
+      // Not once the user looks at the others. Until then its title may still make it longer.
+      if (view.active !== shownTab || scrolled === shownAt) {
+        tabList.querySelector(".active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        shownAt = tabList.scrollLeft;
+      }
+      shownTab = view.active;
+    }
     for (const { panel } of rightViews()) panel.show(selected);
     files.follow(tab?.path ?? null);
-    findByFocusKey(root, focused)?.focus();
+    findByFocusKey(root, focused)?.focus({ preventScroll: true });
     header.replaceChildren(
       h("strong", { testid: "project-name", text: project?.name ?? "Carson CLI" }),
       project
@@ -953,17 +967,20 @@ export function createCliApp(
       render();
     };
     const source = copied;
+    const folder = entry.folder ? entry.path : parentOf(entry.path);
     openMenu(
       host,
       anchor,
       [
-        { label: "Copy", testid: "file-copy", run: () => (copied = place) },
+        { label: "New File…", testid: "file-new", run: () => createEntry({ ...target, path: folder }, false) },
+        { label: "New Folder…", testid: "folder-new", run: () => createEntry({ ...target, path: folder }, true) },
+        { label: "Copy", testid: "file-copy", separated: true, run: () => (copied = place) },
         ...(source
           ? [
               {
                 label: `Paste “${source.path.slice(source.path.lastIndexOf("/") + 1)}”`,
                 testid: "file-paste",
-                run: attempt(() => pasteEntry(source, target, entry.folder ? entry.path : parentOf(entry.path))),
+                run: attempt(() => pasteEntry(source, target, folder)),
               },
             ]
           : []),
@@ -986,6 +1003,24 @@ export function createCliApp(
       void files.refresh();
       void git.refresh();
     }
+  }
+
+  /** `at` is the folder it is created in. */
+  function createEntry(at: Place, folder: boolean): void {
+    openNameDialog(host, {
+      title: `New ${folder ? "folder" : "file"} in ${at.path ? `“${at.path.slice(at.path.lastIndexOf("/") + 1)}”` : "the project"}`,
+      label: "Name",
+      name: "",
+      submitLabel: "Create",
+      submit: async (name) => {
+        const path = await api.createEntry(at, name, folder);
+        void git.refresh();
+        if (!sameTarget(selected, at)) return;
+        files.reveal(path);
+        // Once this dialog is gone, as it gives the focus back.
+        if (!folder) window.setTimeout(() => openFile(path));
+      },
+    });
   }
 
   function renameEntry(place: Place): void {

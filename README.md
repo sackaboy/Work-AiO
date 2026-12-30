@@ -268,6 +268,7 @@ sidebar of the Jira and wiki window.
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
   closes. Click a tab with the wheel of the mouse to close it, too. Drag a tab to move it; `Esc` puts it back.
+  When there are more tabs than fit, scroll them with the trackpad or the wheel of the mouse.
   Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
   files without asking. *Claude Code (asks first)* starts it with its permission prompts;
   choose that for a project you do not trust.
@@ -291,6 +292,7 @@ sidebar of the Jira and wiki window.
   the file or go to the folder in the tree. What is inside folders that git ignores is not found. Neither
   are empty folders or, in a project without git, empty files. Of a very large project the
   first 50,000 files and folders are searched, and the list says so.
+  Right-click a folder to create a file or a folder in it; on a file they are created next to it.
   Right-click a file or folder to copy, paste, rename or delete it, to read it from disk
   again, or to show it in Finder. Pasting never replaces a file, and *Delete* asks first
   and moves to the Trash.
