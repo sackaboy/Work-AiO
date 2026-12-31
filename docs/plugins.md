@@ -163,7 +163,7 @@ other languages. It is replaced with each change, so a debugger that already run
 ```
 
 What the menu of a folder in Files offers in place of *New File…* and *New Folder…*, and also a right click next to the files. It
-counts for a folder when one of the files in `projects` is in it, or in a folder above it in the project. Needs Work-AiO 0.5.1;
+counts for a folder when one of the files in `projects` is in it, or in a folder above it in the project. Needs Work-AiO 0.5.2;
 earlier versions refuse a plugin with this field.
 
 - `title` is what the menu shows, `icon` an SVG file as in [icons](#icons). The icon is *optional*, and so is all that follows.
