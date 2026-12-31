@@ -173,6 +173,17 @@ pub fn read_plugin_icons<R: Runtime>(
     plugins.icons(&repository, &plugin)
 }
 
+#[tauri::command(async)]
+pub fn read_plugin_new_icons<R: Runtime>(
+    window: WebviewWindow<R>,
+    repository: Repo<'_>,
+    plugins: Installed<'_>,
+    plugin: String,
+) -> Result<Vec<Option<String>>, String> {
+    require_cli(&window)?;
+    plugins.new_icons(&repository, &plugin)
+}
+
 /// The address of a panel, for the frame that shows it.
 #[tauri::command]
 pub fn open_plugin_panel<R: Runtime>(

@@ -266,6 +266,7 @@ pub fn run() {
             commands::plugins::open_plugin_command,
             commands::plugins::run_plugin_check,
             commands::plugins::read_plugin_icons,
+            commands::plugins::read_plugin_new_icons,
             commands::plugins::open_plugin_panel,
             commands::plugins::run_plugin_task,
             commands::plugins::ask_plugin_service,

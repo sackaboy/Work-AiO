@@ -34,11 +34,14 @@ export interface FilesPanel extends SidePanel {
   reveal(path: string): void;
 }
 
-/** All files of the project as a tree. A folder is read when it is opened. */
+/**
+ * All files of the project as a tree. A folder is read when it is opened. `onMenu` gets no entry for a right
+ * click next to the rows; `folder` is then that of the project, and else the one that the entry is or is in.
+ */
 export function createFilesPanel(
   api: CliApi,
   onOpen: (path: string) => void,
-  onMenu: (entry: Entry, anchor: HTMLElement, point: { x: number; y: number }) => void = () => {},
+  onMenu: (entry: Entry | null, folder: string, anchor: HTMLElement, point: { x: number; y: number }) => void = () => {},
 ): FilesPanel {
   let target: Target | null = null;
   let open = false;
@@ -117,7 +120,20 @@ export function createFilesPanel(
   const list = h("div", { class: "side-list", role: "tree", "aria-label": "Files" });
   const element = h(
     "section",
-    { class: "side-view", "aria-label": "Files", testid: "files", hidden: true },
+    {
+      class: "side-view",
+      "aria-label": "Files",
+      testid: "files",
+      hidden: true,
+      on: {
+        contextmenu: (event) => {
+          const top = folders.get(TOP);
+          if (!top || (event.target as Element).closest("input, .file-row")) return;
+          event.preventDefault();
+          onMenu(null, top.path, list, { x: event.clientX, y: event.clientY });
+        },
+      },
+    },
     h("div", { class: "changes-heading" }, h("span", { text: "Files" }), followButton),
     search,
     list,
@@ -162,7 +178,8 @@ export function createFilesPanel(
             event.preventDefault();
             selected = entry.path;
             render();
-            onMenu(entry, rowAt(entry.path) ?? list, { x: event.clientX, y: event.clientY });
+            const folder = entry.folder ? entry.path : parentOf(entry.path);
+            onMenu(entry, folder, rowAt(entry.path) ?? list, { x: event.clientX, y: event.clientY });
           },
         },
       },

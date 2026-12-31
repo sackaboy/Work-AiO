@@ -150,6 +150,33 @@ Lets the user set breakpoints in these files. The app writes them to the file th
 line the number of the line, a tab, and the whole path. It is not there without breakpoints, and can have files of
 other languages. It is replaced with each change, so a debugger that already runs can look at it again.
 
+### new
+
+```json
+"new": {
+  "projects": ["go.mod"],
+  "items": [
+    { "title": "Go File", "icon": "icons/go.svg", "file": "${name}.go", "text": "package main\n" },
+    { "title": "Folder" }
+  ]
+}
+```
+
+What the menu of a folder in Files offers in place of *New File…* and *New Folder…*, and also a right click next to the files. It
+counts for a folder when one of the files in `projects` is in it, or in a folder above it in the project. Needs Work-AiO 0.5.1;
+earlier versions refuse a plugin with this field.
+
+- `title` is what the menu shows, `icon` an SVG file as in [icons](#icons). The icon is *optional*, and so is all that follows.
+- `file` is the name of the new file, where `${name}` is what the user enters. Without `${name}` nothing is asked. Without `file`
+  a folder is created.
+- `text` is what is in the file, 10,000 characters at most. `${package}` is the package of the folder, such as `com.example`. Folders are
+  packages below `src/…/java`, `kotlin`, `scala` or `groovy`. Elsewhere, and right in these folders, the line with `${package}` is left out,
+  with an empty one after it. A file without `${name}` that names its package cannot be chosen there.
+- With `"packages": true`, dots in the name stand for folders, where folders are packages: `order.Shop` creates `Shop` in the
+  folder `order`. The name of a file then has to be one that a class can have.
+
+Nothing is replaced: when there is such a file already, the user sees that.
+
 ### themes
 
 ```json

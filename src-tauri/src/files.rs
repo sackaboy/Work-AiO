@@ -1,7 +1,8 @@
 //! Text files of a project, opened and saved in the editor of Carson CLI.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     os::unix::fs::{MetadataExt, symlink},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
@@ -39,6 +40,8 @@ pub struct Entry {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Folder {
+    /// Where it is itself; empty for the top folder of the repository.
+    pub path: String,
     /// Folders first, then files, by name. Hidden ones are included.
     pub entries: Vec<Entry>,
     /// Can be more than `entries` holds.
@@ -81,7 +84,11 @@ pub fn list_directory(directory: &Path, path: Option<&str>) -> Result<Folder, St
     for entry in entries.iter_mut().filter(|entry| entry.folder) {
         join_single_folders(&folder.join(&entry.name), entry);
     }
-    Ok(Folder { entries, total })
+    Ok(Folder {
+        path: prefix.to_string_lossy().into_owned(),
+        entries,
+        total,
+    })
 }
 
 /// Like IntelliJ: a click opens the first folder with something to choose from.
@@ -250,30 +257,53 @@ pub fn copy_entry(directory: &Path, path: &str, to: &Path, folder: &str) -> Resu
     path_text(&Path::new(folder).join(name))
 }
 
-/// Creates an empty file or folder in `folder` of the project and returns its path.
+/// Creates a file with `text`, or a folder, in `folder` of the project and returns its path.
+/// The folders `above` lie between the two, and are created when they are not there.
 pub fn create_entry(
     directory: &Path,
     folder: &str,
+    above: &[String],
     name: &str,
     is_folder: bool,
+    text: &str,
 ) -> Result<String, String> {
-    let place = locate(directory, folder)?;
-    if !place.is_dir() {
-        return Err("this is not a folder".to_owned());
+    let locate_folder = |path: &Path| {
+        let place = locate(directory, &path_text(path)?)?;
+        if place.is_dir() {
+            Ok(place)
+        } else {
+            Err("this is not a folder".to_owned())
+        }
+    };
+    let mut path = PathBuf::from(folder);
+    let mut place = locate_folder(&path)?;
+    // All of them first, so that a wrong name leaves nothing behind.
+    for part in above {
+        check_name(part)?;
     }
     check_name(name)?;
+    for part in above {
+        match fs::create_dir(place.join(part)) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                return Err(error.to_string());
+            }
+            _ => path.push(part),
+        }
+        // It can be a link that was there, and lead anywhere.
+        place = locate_folder(&path)?;
+    }
     let target = place.join(name);
     // Neither replaces what is already there.
     let created = if is_folder {
         fs::create_dir(&target)
     } else {
-        fs::File::create_new(&target).map(drop)
+        fs::File::create_new(&target).and_then(|mut file| file.write_all(text.as_bytes()))
     };
     created.map_err(|error| match error.kind() {
         io::ErrorKind::AlreadyExists => format!("“{name}” already exists here"),
         _ => error.to_string(),
     })?;
-    path_text(&Path::new(folder).join(name))
+    path_text(&path.join(name))
 }
 
 fn check_name(name: &str) -> Result<(), String> {

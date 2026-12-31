@@ -146,6 +146,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             plugins::open_plugin_command,
             plugins::run_plugin_check,
             plugins::read_plugin_icons,
+            plugins::read_plugin_new_icons,
             plugins::open_plugin_panel,
             plugins::run_plugin_task,
             plugins::get_plugin_data,
@@ -364,6 +365,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "plugin": "a", "spaceId": 1, "check": "a", "path": "a" }),
         ),
         ("read_plugin_icons", json!({ "plugin": "a" })),
+        ("read_plugin_new_icons", json!({ "plugin": "a" })),
         ("open_plugin_panel", json!({ "plugin": "a", "panel": "a" })),
         (
             "run_plugin_task",
@@ -493,7 +495,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let entries = json!([{ "name": "a.txt", "path": "a.txt", "folder": false }]);
     assert_eq!(
         read("list_directory", place.clone()),
-        json!({ "entries": entries, "total": 1 })
+        json!({ "path": "", "entries": entries, "total": 1 })
     );
     let action = json!({ "type": "switch", "name": "nowhere", "remote": null });
     let run =
@@ -548,8 +550,13 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         "create_entry",
         json!({ "spaceId": id, "project": null, "path": "", "name": "c", "folder": true }),
     );
+    let filled = read(
+        "create_entry",
+        json!({ "spaceId": id, "project": null, "path": "c", "name": "e", "folder": false, "above": ["d"], "text": "f" }),
+    );
+    assert_eq!(std::fs::read_to_string(folder.join("c/d/e")).unwrap(), "f");
     std::fs::remove_dir_all(&folder).unwrap();
-    assert_eq!(created, "c");
+    assert_eq!((created, filled), (json!("c"), json!("c/d/e")));
     assert_eq!((copied, renamed), (json!("a copy.txt"), json!("b.txt")));
     assert_eq!(file["text"], "x\n");
     assert!(saved.is_string() && refused.is_null(), "{saved} {refused}");

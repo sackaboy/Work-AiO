@@ -23,6 +23,7 @@ import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
 import { createHistory, type Visit } from "./places";
 import type { Plugin, SourceAnswer } from "./plugins/api";
+import { asksName, fits, type NewEntry, newEntry } from "./plugins/create";
 import { createInstalled, isChecked, setChecked, type StartCommand } from "./plugins/installed";
 import { applyLook, chooseLook, chosenLook, onLook } from "./plugins/look";
 import { createRegistry } from "./plugins/registry";
@@ -138,6 +139,8 @@ export function createCliApp(
   let restored = false;
   /** What Paste in Files copies. */
   let copied: Place | null = null;
+  /** Counts the right clicks in Files. */
+  let lastFileMenu = 0;
   /** The pinned projects can be dragged. */
   let arranging = false;
   /** Something is being dragged; drawing the window again would take it out of the user's hand. */
@@ -952,11 +955,16 @@ export function createCliApp(
     return tabs.filter((_, index) => busy[index]).map((tab) => tab.path).join(", ");
   }
 
-  /** A right click in Files. */
-  function fileMenu(entry: Entry, anchor: HTMLElement, point: { x: number; y: number }): void {
+  /** A right click in Files, on a file or folder or next to them. */
+  async function fileMenu(entry: Entry | null, folder: string, anchor: HTMLElement, point: { x: number; y: number }): Promise<void> {
     const target = selected;
     if (!target) return;
-    const place: Place = { ...target, path: entry.path };
+    const turn = (lastFileMenu += 1);
+    const isFile = entry !== null && !entry.folder;
+    const finding = isFile ? null : installed.newItems(target, folder);
+    const offered = finding ? await finding : [];
+    // Something else was clicked while the plugins were asked.
+    if (turn !== lastFileMenu || target !== selected) return;
     const attempt = (work: () => Promise<void>) => async (): Promise<void> => {
       error = null;
       try {
@@ -966,15 +974,30 @@ export function createCliApp(
       }
       render();
     };
+    const at: Place = { ...target, path: folder };
+    const usual: MenuItem[] = [
+      { label: "New File…", testid: "file-new", run: () => askEntry(at, "file", (name) => ({ name, folder: false })) },
+      { label: "New Folder…", testid: "folder-new", run: () => askEntry(at, "folder", (name) => ({ name, folder: true })) },
+    ];
+    const own = offered.map(({ item, icon }): MenuItem => ({
+      label: item.title,
+      icon,
+      testid: "plugin-new",
+      disabled: !fits(item, folder),
+      run: asksName(item)
+        ? () => askEntry(at, item.title, (name) => newEntry(item, folder, name))
+        : attempt(() => addEntry(at, newEntry(item, folder, ""))),
+    }));
+    const created = isFile ? [] : own.length ? own : usual;
+    if (!entry) return openMenu(host, anchor, created, point);
+    const place: Place = { ...target, path: entry.path };
     const source = copied;
-    const folder = entry.folder ? entry.path : parentOf(entry.path);
     openMenu(
       host,
       anchor,
       [
-        { label: "New File…", testid: "file-new", run: () => createEntry({ ...target, path: folder }, false) },
-        { label: "New Folder…", testid: "folder-new", run: () => createEntry({ ...target, path: folder }, true) },
-        { label: "Copy", testid: "file-copy", separated: true, run: () => (copied = place) },
+        ...created,
+        { label: "Copy", testid: "file-copy", separated: created.length > 0, run: () => (copied = place) },
         ...(source
           ? [
               {
@@ -1006,20 +1029,22 @@ export function createCliApp(
   }
 
   /** `at` is the folder it is created in. */
-  function createEntry(at: Place, folder: boolean): void {
+  async function addEntry(at: Place, { name, folder, more }: NewEntry): Promise<void> {
+    const path = await (more ? api.createEntry(at, name, folder, more) : api.createEntry(at, name, folder));
+    void git.refresh();
+    if (!sameTarget(selected, at)) return;
+    files.reveal(path);
+    // Once the dialog is gone that asked for the name, as it gives the focus back.
+    if (!folder) window.setTimeout(() => openFile(path));
+  }
+
+  function askEntry(at: Place, what: string, make: (name: string) => NewEntry): void {
     openNameDialog(host, {
-      title: `New ${folder ? "folder" : "file"} in ${at.path ? `“${at.path.slice(at.path.lastIndexOf("/") + 1)}”` : "the project"}`,
+      title: `New ${what} in ${at.path ? `“${at.path.slice(at.path.lastIndexOf("/") + 1)}”` : "the project"}`,
       label: "Name",
       name: "",
       submitLabel: "Create",
-      submit: async (name) => {
-        const path = await api.createEntry(at, name, folder);
-        void git.refresh();
-        if (!sameTarget(selected, at)) return;
-        files.reveal(path);
-        // Once this dialog is gone, as it gives the focus back.
-        if (!folder) window.setTimeout(() => openFile(path));
-      },
+      submit: async (name) => addEntry(at, make(name)),
     });
   }
 

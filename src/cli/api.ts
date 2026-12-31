@@ -155,7 +155,15 @@ export interface Place extends Target {
   path: string;
 }
 
+/** What is in a new file, and the folders between it and the one it is created in, which need not be there. */
+export interface NewContent {
+  above: string[];
+  text: string;
+}
+
 export interface Folder {
+  /** Where it is itself; "" is the top one. */
+  path: string;
   entries: Entry[];
   /** Can be more than `entries` holds. */
   total: number;
@@ -336,8 +344,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   writeFile(target: Target, path: string, text: string, version: string | null): Promise<string | null>;
   /** Copies a file or folder into a folder, where "" is the top one. Nothing is replaced. Resolves to the new path. */
   copyEntry(from: Place, to: Target, folder: string): Promise<string>;
-  /** Creates an empty file, or a folder, in the folder `at`, where "" is the top one. Resolves to its path. */
-  createEntry(at: Place, name: string, folder: boolean): Promise<string>;
+  /** Creates a file, or a folder, in the folder `at`, where "" is the top one. Without `more` it is empty. Resolves to its path. */
+  createEntry(at: Place, name: string, folder: boolean, more?: NewContent): Promise<string>;
   /** Resolves to the new path. */
   renameEntry(place: Place, name: string): Promise<string>;
   /** Moves it to the Trash. */
@@ -421,8 +429,8 @@ export const tauriCliApi: CliApi = {
     invoke("write_file", { spaceId, project, path, text, version }),
   copyEntry: ({ spaceId, project, path }, to, folder) =>
     invoke("copy_entry", { spaceId, project, path, toSpaceId: to.spaceId, toProject: to.project, folder }),
-  createEntry: ({ spaceId, project, path }, name, folder) =>
-    invoke("create_entry", { spaceId, project, path, name, folder }),
+  createEntry: ({ spaceId, project, path }, name, folder, more) =>
+    invoke("create_entry", { spaceId, project, path, name, folder, ...more }),
   renameEntry: ({ spaceId, project, path }, name) => invoke("rename_entry", { spaceId, project, path, name }),
   deleteEntry: ({ spaceId, project, path }) => invoke("delete_entry", { spaceId, project, path }),
   openUrl: (url) => invoke("open_external_url", { url }),

@@ -206,6 +206,10 @@ fn lists_a_folder_with_paths_that_can_be_opened() {
     assert_eq!(names(repo.clone(), Some("thư mục")), [row(FILE, false)]);
     // A project inside of a repository starts at its own folder.
     assert_eq!(names(repo.join("thư mục"), None), [row(FILE, false)]);
+    let place = |directory: PathBuf, path| list_directory(&directory, path).unwrap().path;
+    assert_eq!(place(repo.clone(), None), "");
+    assert_eq!(place(repo.clone(), Some("")), "");
+    assert_eq!(place(repo.join("thư mục"), None), "thư mục");
     // Below a link that leads up, every path gets longer instead of going in circles.
     symlink(".", repo.join("loop")).unwrap();
     let below = names(repo.clone(), Some("loop"));
@@ -322,7 +326,8 @@ fn creates_files_and_folders_without_replacing_anything() {
     let folder = TestFolder::new("create");
     let repo = folder.repo();
     symlink("missing", repo.join("link")).unwrap();
-    let create = |place: &str, name: &str, folder| create_entry(&repo, place, name, folder);
+    let create =
+        |place: &str, name: &str, folder| create_entry(&repo, place, &[], name, folder, "");
 
     assert_eq!(create("", "a.ts", false).unwrap(), "a.ts");
     assert_eq!(fs::read_to_string(repo.join("a.ts")).unwrap(), "");
@@ -349,6 +354,44 @@ fn creates_files_and_folders_without_replacing_anything() {
     }
     assert_eq!(fs::read_to_string(repo.join(FILE)).unwrap(), "một\r\nhai");
     assert!(!repo.join("missing").exists());
+}
+
+#[test]
+fn creates_the_folders_above_a_new_file() {
+    let folder = TestFolder::new("create-above");
+    let repo = folder.repo();
+    symlink(&folder.0, repo.join("up")).unwrap();
+    let create = |above: &[&str], name: &str, is_folder, text: &str| {
+        let above: Vec<String> = above.iter().map(|part| part.to_string()).collect();
+        create_entry(&repo, "thư mục", &above, name, is_folder, text)
+    };
+
+    let path = "thư mục/com/shop/A.java";
+    assert_eq!(
+        create(&["com", "shop"], "A.java", false, "a\n"),
+        Ok(path.to_owned())
+    );
+    assert_eq!(fs::read_to_string(repo.join(path)).unwrap(), "a\n");
+    // Those that are there already are used, and nothing in them is replaced.
+    assert!(create(&["com"], "order", true, "").is_ok());
+    let error = create(&["com", "shop"], "A.java", false, "b").unwrap_err();
+    assert!(error.contains("already exists"), "{error}");
+    assert_eq!(fs::read_to_string(repo.join(path)).unwrap(), "a\n");
+
+    // A wrong name leaves no folders behind.
+    for (above, name) in [
+        (["new", ".."], "a"),
+        (["new", ""], "a"),
+        (["new", "b"], ".git"),
+    ] {
+        assert!(create(&above, name, false, "").is_err());
+    }
+    assert!(!repo.join("thư mục/new").exists());
+    // Neither a file nor a link can lead somewhere else.
+    assert!(create(&["tệp.ts"], "a", false, "").is_err());
+    assert!(create_entry(&repo, "", &["up".to_owned()], "a", false, "").is_err());
+    assert!(create_entry(&repo, "", &[".git".to_owned()], "a", false, "").is_err());
+    assert!(!folder.0.join("a").exists());
 }
 
 #[test]

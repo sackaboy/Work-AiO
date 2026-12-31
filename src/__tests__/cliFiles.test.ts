@@ -24,7 +24,7 @@ function start(tree: Record<string, string[]>, more: Partial<CliApi> = {}) {
       const plain = name.replace(/\/$/, "");
       return { name: plain, path: path ? `${path}/${plain}` : plain, folder: name.endsWith("/") };
     });
-    return { entries, total: entries.length };
+    return { path: path ?? "", entries, total: entries.length };
   });
   const onOpen = vi.fn();
   const panel = createFilesPanel({ listDirectory, ...more } as unknown as CliApi, onOpen);
@@ -117,6 +117,7 @@ describe("Files", () => {
   it("opens joined folders with one click", async () => {
     const path = "src/main/java/com/stove/social/coffice";
     const listDirectory = vi.fn(async (_target: Target, wanted: string | null): Promise<Folder> => ({
+      path: wanted ?? "",
       entries: wanted
         ? [{ name: "Application.java", path: `${path}/Application.java`, folder: false }]
         : [{ name: "com.stove.social.coffice", path, folder: true }],
@@ -278,6 +279,7 @@ describe("Search in Files", () => {
       vi.fn(async () => found(["com/", "com/stove/", "com/stove/order/", "com/stove/order/A.java"])),
       {
         listDirectory: async (_target, path) => ({
+          path: path ?? "",
           entries: path
             ? [{ name: "A.java", path: "com/stove/order/A.java", folder: false }]
             : [{ name: "com.stove.order", path: "com/stove/order", folder: true }],
@@ -411,7 +413,7 @@ describe("Right click in Files", () => {
           const [name, ...rest] = file.slice(start.length).split("/");
           found.set(name, rest.length > 0);
         }
-        return { entries: Array.from(found, ([name, folder]) => ({ name, path: start + name, folder })), total: found.size };
+        return { path: start.slice(0, -1), entries: Array.from(found, ([name, folder]) => ({ name, path: start + name, folder })), total: found.size };
       },
       readFile: async (_target: Target, path: string) => {
         const text = disk.get(path);
@@ -446,12 +448,24 @@ describe("Right click in Files", () => {
     await flush();
   };
   const place = (path: string) => ({ spaceId: 1, project: null, path });
+  const menuLabels = () => Array.from(byId(root, "menu").children, (item) => item.textContent);
+  /** Next to the files. */
+  const chooseBeside = async (item: string) => {
+    root.querySelector("[aria-label=Files] .side-list")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    expect(menuLabels()).toEqual(["New File…", "New Folder…"]);
+    click(byId(root, item));
+    await flush();
+  };
+
+  it("leaves the menu of the search field alone", () => {
+    const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+    byId(root, "files-search").dispatchEvent(event);
+    expect(maybe(root, "menu")).toBeNull();
+  });
 
   it("offers Paste only after Copy, and pastes into the folder or next to the file", async () => {
     row("c.ts").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    expect(Array.from(byId(root, "menu").children, (item) => item.textContent)).toEqual([
-      "New File…", "New Folder…", "Copy", "Rename…", "Delete…", "Reload from Disk", "Reveal in Finder",
-    ]);
+    expect(menuLabels()).toEqual(["Copy", "Rename…", "Delete…", "Reload from Disk", "Reveal in Finder"]);
     click(byId(root, "file-copy"));
 
     await choose("src", "file-paste");
@@ -473,7 +487,7 @@ describe("Right click in Files", () => {
     await flush();
   };
 
-  it("creates a file in the folder or next to the file, and opens it", async () => {
+  it("creates a file in the folder or in the project, and opens it", async () => {
     await choose("src", "file-new");
     expect(byId(root, "dialog").querySelector("h2")!.textContent).toBe("New file in “src”");
     await create("a.ts");
@@ -486,10 +500,7 @@ describe("Right click in Files", () => {
     expect(tabs()).toEqual(["new.ts"]);
     expect(row("src/new.ts").classList).toContain("active");
 
-    await choose("src/a.ts", "file-new");
-    await create("next.ts");
-    expect(api.createEntry).toHaveBeenLastCalledWith(place("src"), "next.ts", false);
-    await choose("c.ts", "file-new");
+    await chooseBeside("file-new");
     expect(byId(root, "dialog").querySelector("h2")!.textContent).toBe("New file in the project");
     await create("top.ts");
     expect(api.createEntry).toHaveBeenLastCalledWith(place(""), "top.ts", false);

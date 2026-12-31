@@ -280,6 +280,11 @@ fn a_manifest_is_checked_before_it_is_used() {
         "sources": [{ "command": "find", "files": ["*.go"] }],
         "checks": [{ "id": "vet", "title": "Vet", "run": ["go", "vet"], "files": ["*.go"], "pattern": "(?<line>\\d+): (?<message>.+)" }],
         "panels": [{ "id": "main", "title": "Go", "page": "page.html" }, { "id": "other", "title": "Other", "page": "page.html", "first": true }],
+        "new": { "projects": ["go.mod"], "items": [
+            { "title": "Go File", "icon": "icons/go.svg", "file": "${name}.go", "text": "package ${package}\n// ${name}\n", "packages": true },
+            { "title": "Folder" },
+            { "title": "doc.go", "file": "doc.go", "text": "package ${package}\n" },
+        ] },
     });
     let manifest = read(&whole).unwrap();
     assert_eq!(manifest.programs().len(), 4);
@@ -317,6 +322,31 @@ fn a_manifest_is_checked_before_it_is_used() {
         ("/checks/0/pattern", json!("(?<line>\\d+)"), "no group"),
         ("/checks/0/pattern", json!("("), "the pattern of"),
         ("/panels/0/page", json!("/etc/hosts"), "in the plugin"),
+        ("/new/projects", json!([]), "has to name"),
+        ("/new/projects", json!(["a/pom.xml"]), "an ending"),
+        ("/new/items", json!([]), "has to name"),
+        ("/new/items/0/title", json!(""), "must have 1 to"),
+        ("/new/items/0/icon", json!("page.html"), ".svg file"),
+        ("/new/items/0/icon", json!("large.svg"), "too large"),
+        (
+            "/new/items/0/file",
+            json!("../${name}"),
+            "must be a file name",
+        ),
+        ("/new/items/0/file", json!("*.go"), "must be a file name"),
+        (
+            "/new/items/0/file",
+            json!("${file}.go"),
+            "must be a file name",
+        ),
+        ("/new/items/0/text", json!("${home}"), "is not known"),
+        ("/new/items/0/text", json!("a".repeat(10_001)), "at most"),
+        ("/new/items/2/text", json!("${name}"), "is not known"),
+        (
+            "/new/items/1",
+            json!({ "title": "Folder", "text": "a" }),
+            "but no file",
+        ),
     ] {
         let mut other = whole.clone();
         *other.pointer_mut(pointer).unwrap() = value.clone();
@@ -492,6 +522,7 @@ fn a_panel_gets_its_files_its_data_and_its_commands_only() {
     let mut manifest = with_command(&["/bin/sh", "-c", "tr a-z A-Z; echo oops >&2; exit 3"]);
     manifest["panels"] = json!([{ "id": "main", "title": "Main", "page": "panel/index.html" }]);
     manifest["icons"] = json!({ "*.a": "icon.svg" });
+    manifest["new"] = json!({ "projects": ["a"], "items": [{ "title": "A" }, { "title": "B", "icon": "icon.svg" }] });
     place.write("panel/index.html", "<p>Hello</p>");
     place.write("panel/app.js", "1");
     place.write("icon.svg", "<svg a=\"b\"/>");
@@ -507,6 +538,8 @@ fn a_panel_gets_its_files_its_data_and_its_commands_only() {
     let icons = plugins.icons(repository, ID).unwrap();
     let icon = "data:image/svg+xml,%3Csvg%20a%3D%22b%22%2F%3E";
     assert_eq!(icons["*.a"], icon);
+    let new_icons = plugins.new_icons(repository, ID).unwrap();
+    assert_eq!(new_icons, [None, Some(icon.to_owned())]);
 
     assert_eq!(plugins.data(repository, ID, "k"), Ok(None));
     plugins.set_data(repository, ID, "k", Some("v")).unwrap();

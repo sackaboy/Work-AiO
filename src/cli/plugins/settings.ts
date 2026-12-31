@@ -30,7 +30,7 @@ const button = (testid: string, text: string, click: () => void): HTMLButtonElem
 /** As it would be typed; what has spaces in it is put between quotes. */
 const lineOf = (run: string[]): string => run.map((part) => (/^[^\s"'\\]+$/.test(part) ? part : JSON.stringify(part))).join(" ");
 
-function contentsOf({ themes, icons, commands, checks, sources, service, breakpoints, panels }: Manifest): string {
+function contentsOf({ themes, icons, commands, checks, sources, service, breakpoints, new: created, panels }: Manifest): string {
   const count = (number: number, name: string): string[] => (number ? [`${number} ${name}${number > 1 ? "s" : ""}`] : []);
   return [
     ...count(themes.length, "theme"),
@@ -41,6 +41,7 @@ function contentsOf({ themes, icons, commands, checks, sources, service, breakpo
     ...(service?.gives.includes("problems") ? ["errors while typing"] : []),
     ...(service?.gives.includes("completions") ? ["suggestions"] : []),
     ...(breakpoints?.length ? ["breakpoints"] : []),
+    ...(created ? ["new files"] : []),
     ...count(panels.length, "panel"),
   ].join(", ");
 }

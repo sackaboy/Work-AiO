@@ -3,9 +3,10 @@ import type { Extension, Text } from "@codemirror/state";
 import { errorMessage } from "../../api";
 import { h } from "../../dom";
 import type { CliApi, Target, TerminalEvents, TerminalSize } from "../api";
+import { parentOf } from "../files";
 import type { MenuItem } from "../menu";
 import type { SidePanel } from "../panel";
-import type { FoundProblem, Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, PlaceAnswer, PluginService, Problem, SourceAnswer, SourceQuestion } from "./api";
+import type { FoundProblem, Manifest, NewItem, Plugin, PluginCommand, PluginMenu, PluginPanel, PlaceAnswer, PluginService, Problem, SourceAnswer, SourceQuestion } from "./api";
 import { keyOf } from "../spaces";
 import { matchesFile } from "./look";
 import { createPluginPanel, type PagePanel } from "./panel";
@@ -47,7 +48,17 @@ export interface Installed {
   editor(target: Target, path: () => string, show: (problems: FoundProblem[], isComplete: boolean, text: Text) => void): Extension;
   /** Whether the debugger of a plugin can stop in a file. */
   canStop(path: string): boolean;
+  /**
+   * What stands in for New File and New Folder in `folder`: nothing when its project is not one of a plugin.
+   * Null when no plugin has such a thing, which is known without looking.
+   */
+  newItems(target: Target, folder: string): Promise<OfferedItem[]> | null;
   isOn(plugin: string): boolean;
+}
+
+export interface OfferedItem {
+  item: NewItem;
+  icon?: HTMLElement;
 }
 
 /** Projects, by their path, whose files are checked when they are saved. */
@@ -151,6 +162,23 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
     if (failures.length) host.report(failures.join("\n"));
   }
 
+  async function findNewItems(target: Target, folder: string): Promise<OfferedItem[]> {
+    const places = [folder];
+    while (places[0]) places.unshift(parentOf(places[0]));
+    // A folder that cannot be read tells nothing.
+    const lists = await Promise.all(places.map((place) => api.listDirectory(target, place).catch(() => null)));
+    const files = lists.flatMap((list) => list?.entries ?? []).filter((entry) => !entry.folder);
+    const found = plugins.map(async ({ id, manifest: { new: created } }) => {
+      if (!created || !files.some(({ name }) => matchesFile(created.projects, name))) return [];
+      const icons = await api.readPluginNewIcons(id).catch(() => []);
+      return created.items.map((item, index) => {
+        const src = icons[index];
+        return { item, icon: src ? h("img", { class: "file-picture", src, alt: "" }) : undefined };
+      });
+    });
+    return (await Promise.all(found)).flat();
+  }
+
   async function checkNow(target: Target, path: string): Promise<void> {
     if (await host.isSaved(target, path)) return check(target, path);
     host.report(`Save ${path} first: checks read the file from disk.`);
@@ -228,6 +256,7 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
       });
     },
     canStop: (path) => plugins.some(({ manifest: { breakpoints } }) => !!breakpoints?.length && matchesFile(breakpoints, path)),
+    newItems: (target, folder) => (plugins.some(({ manifest }) => manifest.new) ? findNewItems(target, folder) : null),
     isOn: (plugin) => plugins.some(({ id }) => id === plugin),
     hasChecks: () => plugins.some(({ manifest }) => manifest.checks.length > 0),
   };

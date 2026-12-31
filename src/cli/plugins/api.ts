@@ -51,7 +51,18 @@ export interface PluginService {
   gives: Array<"problems" | "completions" | "source">;
 }
 
-/** What such a command reads. */
+/** Something that can be created in a folder; see docs/plugins.md. */
+export interface NewItem {
+  title: string;
+  /** Its name in the plugin; the picture comes from `readPluginNewIcons`. */
+  icon?: string | null;
+  /** Without it, a folder is created. */
+  file?: string | null;
+  text: string;
+  packages: boolean;
+}
+
+/** What a command of `sources` reads. */
 export interface SourceQuestion {
   name: string;
   line: number;
@@ -96,6 +107,8 @@ export interface Manifest {
   service?: PluginService | null;
   /** The files that its debugger can stop in. */
   breakpoints?: string[];
+  /** Stands in for New File and New Folder below a folder with one of the files in `projects`. */
+  new?: { projects: string[]; items: NewItem[] } | null;
   panels: PluginPanel[];
 }
 
@@ -165,6 +178,8 @@ export interface PluginsApi {
   runPluginCheck(plugin: string, check: string, target: Target, path: string): Promise<Problem[]>;
   /** Addresses of pictures, by the files that they are for. */
   readPluginIcons(plugin: string): Promise<Record<string, string>>;
+  /** The same for what it can create, in the order of its items. */
+  readPluginNewIcons(plugin: string): Promise<Array<string | null>>;
   /** The address of a panel. */
   openPluginPanel(plugin: string, panel: string): Promise<string>;
   runPluginTask(plugin: string, command: string, target: Target, input: string): Promise<TaskResult>;
@@ -197,6 +212,7 @@ export const tauriPluginsApi: PluginsApi = {
   runPluginCheck: (plugin, check, { spaceId, project }, path) =>
     invoke("run_plugin_check", { plugin, check, spaceId, project, path }),
   readPluginIcons: (plugin) => invoke("read_plugin_icons", { plugin }),
+  readPluginNewIcons: (plugin) => invoke("read_plugin_new_icons", { plugin }),
   openPluginPanel: (plugin, panel) => invoke("open_plugin_panel", { plugin, panel }),
   runPluginTask: (plugin, command, { spaceId, project }, input) =>
     invoke("run_plugin_task", { plugin, command, spaceId, project, input }),

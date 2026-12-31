@@ -486,7 +486,8 @@ pub fn copy_entry<R: Runtime>(
     files::copy_entry(&directory, &path, &to, &folder)
 }
 
-/// Creates an empty file, or a folder, in `path`.
+/// Creates a file with `text`, or a folder, in `path` or in the folders `above` there.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command(async)]
 pub fn create_entry<R: Runtime>(
     window: WebviewWindow<R>,
@@ -496,10 +497,14 @@ pub fn create_entry<R: Runtime>(
     path: String,
     name: String,
     folder: bool,
+    above: Option<Vec<String>>,
+    text: Option<String>,
 ) -> Result<String, String> {
     require_cli(&window)?;
     let directory = repository.space(space_id)?.directory(project.as_deref())?;
-    files::create_entry(&directory, &path, &name, folder)
+    let above = above.unwrap_or_default();
+    let text = text.unwrap_or_default();
+    files::create_entry(&directory, &path, &above, &name, folder, &text)
 }
 
 #[tauri::command(async)]

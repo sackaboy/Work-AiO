@@ -292,7 +292,8 @@ sidebar of the Jira and wiki window.
   the file or go to the folder in the tree. What is inside folders that git ignores is not found. Neither
   are empty folders or, in a project without git, empty files. Of a very large project the
   first 50,000 files and folders are searched, and the list says so.
-  Right-click a folder to create a file or a folder in it; on a file they are created next to it.
+  Right-click a folder to create a file or a folder in it, or next to the files to create it in the project. In a
+  Java project the plugin for Java offers classes, packages and `package-info.java` there instead.
   Right-click a file or folder to copy, paste, rename or delete it, to read it from disk
   again, or to show it in Finder. Pasting never replaces a file, and *Delete* asks first
   and moves to the Trash.

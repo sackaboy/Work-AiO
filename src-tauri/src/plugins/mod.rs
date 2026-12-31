@@ -292,10 +292,25 @@ impl Plugins {
         manifest
             .icons
             .into_iter()
-            .map(|(files, icon)| {
-                let place = folder.join(&icon);
-                let bytes = fs::read(place).map_err(|error| error.to_string())?;
-                Ok((files, picture(&bytes)))
+            .map(|(files, icon)| Ok((files, read_picture(&folder.join(icon))?)))
+            .collect()
+    }
+
+    /// The same for what the plugin can create, in the order of its items.
+    pub fn new_icons(
+        &self,
+        repository: &Repository,
+        id: &str,
+    ) -> Result<Vec<Option<String>>, String> {
+        let (folder, manifest) = self.active(repository, id)?;
+        let items = manifest.creates.map(|creates| creates.items);
+        items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| {
+                item.icon
+                    .map(|icon| read_picture(&folder.join(icon)))
+                    .transpose()
             })
             .collect()
     }
@@ -348,6 +363,11 @@ impl Plugins {
         .map(drop)
         .map_err(|error| error.to_string())
     }
+}
+
+fn read_picture(place: &Path) -> Result<String, String> {
+    let bytes = fs::read(place).map_err(|error| error.to_string())?;
+    Ok(picture(&bytes))
 }
 
 /// As a picture an SVG file can neither run scripts nor load anything.
