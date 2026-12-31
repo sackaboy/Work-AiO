@@ -31,7 +31,7 @@ Menu do plugin khai báo trong `plugin.json` (trường `new`), app chỉ vẽ v
 - `src/cli/plugins/create.ts` (mới): tính package, tên và nội dung từ mẫu.
 - `src/cli/plugins/api.ts`, `installed.ts`, `settings.ts`, `src/cli/api.ts`: kiểu dữ liệu, tìm plugin hợp với thư mục.
 - `src/cli/files.ts`, `src/cli/app.ts`: menu ở chỗ trống, menu theo project.
-- Test, `docs/plugins.md`, `README.md`, `docs/release-notes/0.5.1.md`.
+- Test, `docs/plugins.md`, `README.md`, `docs/release-notes/0.5.2.md`.
 
 **aio-plugins-java:** `plugin.json`, `icons/`, `README.md`.
 
