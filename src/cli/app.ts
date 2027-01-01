@@ -2,23 +2,28 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { type AgentView, renderAgents } from "./agents";
-import type { Chat, CliApi, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
-import { createChangesPanel } from "./changes";
+import type { Chat, CliApi, Commit, CommitFile, Entry, Place, Project, Space, SpaceKind, Target, Tool } from "./api";
+import { moveBookmarks, openBookmarks } from "./bookmarks";
 import type { CurlPane } from "./curl/pane";
-import { createCurlPlugin } from "./curl/plugin";
+import { createCurlPlugin, SAMPLES } from "./curl/plugin";
 import { type DbSource, tableLabel } from "./database/api";
 import { type ConsolePane, createConsolePane } from "./database/consoleTab";
 import { createDataPane, type DataPane } from "./database/dataTab";
 import { createDatabasePanel, renderSource } from "./database/panel";
-import { type CodeMenu, createFilePane, type FilePane, keptDrafts, moveDrafts } from "./editor";
+import { usagesIn } from "./declarations";
+import { createDiffPane } from "./diffTab";
+import { autoSaves, type CodeMenu, createFilePane, type FilePane, keptDrafts, type MarginEvents, moveDrafts } from "./editor";
 import { createFilesPanel, isWithin, parentOf } from "./files";
 import { createGitPanel } from "./git";
 import { createChatHistory } from "./history";
 import { openImportDialog } from "./importChats";
+import type { PlaceInFile } from "./links";
 import { type MenuItem, openMenu } from "./menu";
 import type { SymbolAt, SymbolGoal } from "./navigation";
 import type { SidePanel } from "./panel";
+import { createHistory, type Visit } from "./places";
 import type { Plugin, SourceAnswer } from "./plugins/api";
+import { asksName, fits, type NewEntry, newEntry } from "./plugins/create";
 import { createInstalled, isChecked, setChecked, type StartCommand } from "./plugins/installed";
 import { applyLook, chooseLook, chosenLook, onLook } from "./plugins/look";
 import { createRegistry } from "./plugins/registry";
@@ -31,9 +36,11 @@ import { cleanTitle, renderTabs, type TabKind, TOOLS, type TabView, tabTitle, to
 import { createTerminalPane, type PaneState, type TerminalPane } from "./terminal";
 
 interface Tab extends TabView {
-  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
+  pane: TerminalPane & Partial<Pick<FilePane, "refresh" | "reload" | "move" | "reveal" | "text" | "refreshPlugins" | "showProblems" | "autoSave" | "reformat" | "refreshStyle" | "refreshAuthors" | "position" | "viewMenu"> & Pick<DataPane, "view"> & Pick<ConsolePane, "disconnected"> & Pick<CurlPane, "offer" | "rename">>;
   /** The file in the editor. */
   path: string | null;
+  /** The file whose changes it shows. */
+  diff?: string;
   /** The chat of an agent: the one it went on with, or the one it is in as far as that is known. */
   chat?: string;
   /** What an agent did when it was last asked for its chat. */
@@ -73,6 +80,9 @@ interface KeptAgent extends Target {
   title: string | null;
 }
 
+/** A tab, which can be opened again when it was a file. */
+type Stop = Pick<Tab, "id" | "path"> & { target: Target | null };
+
 type OpenPlace = (source: DbSource) => { title: string; pane: Tab["pane"] };
 
 /** What the row of tabs shows. */
@@ -83,10 +93,16 @@ const AGENTS_KEY = "carson-cli.agents";
 const AGENTS_REFRESH_MS = 1000;
 const AGENTS_KEEP_MS = 5000;
 const FILE_REFRESH_MS = 3000;
+const AUTO_SAVE_MS = 5000;
 /** Two taps of Shift within this time open the search. */
 const DOUBLE_TAP_MS = 400;
+/** How long a compiler may take for a name when the search in the project has a good guess. */
+const EXACT_MS = 2000;
 
-const isAgent = (tab: TabView): boolean => !["shell", "file", "history", "table", "console", "curl", "task"].includes(tab.tool);
+const isAgent = (tab: TabView): boolean => !["shell", "file", "diff", "history", "table", "console", "curl", "task"].includes(tab.tool);
+
+/** A file, or its changes. */
+const isCode = ({ tool }: TabView): boolean => tool === "file" || tool === "diff";
 
 function targetOf(key: string): Target {
   const slash = key.indexOf("/");
@@ -123,10 +139,18 @@ export function createCliApp(
   let restored = false;
   /** What Paste in Files copies. */
   let copied: Place | null = null;
+  /** Counts the right clicks in Files. */
+  let lastFileMenu = 0;
   /** The pinned projects can be dragged. */
   let arranging = false;
   /** Something is being dragged; drawing the window again would take it out of the user's hand. */
   let dragging = false;
+  /** The tab that was scrolled to last, and how far the tabs were scrolled then. */
+  let shownTab: number | null = null;
+  let shownAt = 0;
+  const visits = createHistory<Stop>((a, b) => a.id === b.id || (a.path !== null && a.path === b.path && sameTarget(a.target, b.target)));
+  /** Going back is not a visit of its own. */
+  let stepping = false;
 
   // Stays in the page while the list below is drawn again: replacing it would break typing with an input method.
   const search = h("input", {
@@ -160,7 +184,27 @@ export function createCliApp(
   );
   const tabBar = h("div", { class: "titlebar", "data-tauri-drag-region": true });
   const header = h("header", { class: "panel-header" });
-  const notice = h("div", { class: "notice", role: "alert", testid: "notice", hidden: true });
+  const noticeText = h("span", { role: "alert", testid: "notice" });
+  const notice = h(
+    "div",
+    { class: "notice closable", hidden: true },
+    noticeText,
+    h("button", {
+      type: "button",
+      class: "icon-button",
+      testid: "close-notice",
+      title: "Close",
+      "aria-label": "Close this message",
+      text: "×",
+      on: {
+        click() {
+          error = null;
+          render();
+          currentTab()?.pane.focus();
+        },
+      },
+    }),
+  );
   // Terminals live here and are never re-rendered: moving one in the page would redraw it.
   const stage = h("div", { class: "stage" });
   const emptyTop = h("div", { class: "empty-top" });
@@ -168,28 +212,22 @@ export function createCliApp(
   const pastChats = createChatHistory(api, openChat, importChats, chatMenu);
   const empty = h("div", { class: "empty", testid: "empty" }, emptyTop, pastChats.element);
   const host = h("div");
-  const changes = createChangesPanel(
+  const files = createFilesPanel(api, (path) => openFile(path), fileMenu);
+  const git = createGitPanel(
     api,
+    host,
+    () => {
+      void reload();
+      void files.refresh();
+      void currentTab()?.pane.refresh?.();
+      for (const tab of allTabs()) tab.pane.refreshAuthors?.();
+    },
     (branch) => {
       // Switched in a terminal; the list on the left still shows the old one.
       if (branch !== findProject(spaces, selected)?.branch) void reload();
     },
-    (file) => {
-      if (file.status === "deleted") {
-        error = `${file.path} was deleted, so there is no file to open.`;
-        render();
-      } else {
-        openFile(file.path);
-      }
-    },
+    openDiff,
   );
-  const files = createFilesPanel(api, (path) => openFile(path), fileMenu);
-  const git = createGitPanel(api, host, () => {
-    void reload();
-    void changes.refresh();
-    void files.refresh();
-    void currentTab()?.pane.refresh?.();
-  });
   const databases = createDatabasePanel(api, host, {
     openTable,
     openConsole,
@@ -237,7 +275,6 @@ export function createCliApp(
   });
   const coreViews: RightView[] = [
     { id: "files", label: "Files", panel: files },
-    { id: "changes", label: "Changes", panel: changes },
     { id: "git", label: "Git", panel: git },
     { id: "databases", label: "DB", panel: databases },
   ];
@@ -280,7 +317,7 @@ export function createCliApp(
 
   function showRight(next: string | null): void {
     // It can be the one of a plugin that is off by now.
-    rightView = next === null || rightViews().some(({ id }) => id === next) ? next : "changes";
+    rightView = next === null || rightViews().some(({ id }) => id === next) ? next : "git";
     right.hidden = rightView === null;
     for (const { id, panel } of [...coreViews, ...builtIn, ...installed.views()]) panel.setOpen(id === rightView);
   }
@@ -340,6 +377,9 @@ export function createCliApp(
         chooseLook(look);
         await refreshPlugins();
       },
+      styled() {
+        for (const tab of allTabs()) tab.pane.refreshStyle?.();
+      },
       checks: () =>
         project && installed.hasChecks()
           ? { project: project.name, on: isChecked(project.path), turn: (on) => setChecked(project.path, on) }
@@ -350,7 +390,7 @@ export function createCliApp(
   /** Runs the command of a plugin in a tab of its own. */
   function openCommand(target: Target, plugin: string, title: string, start: StartCommand): void {
     error = null;
-    const tab = addTab(target, "task", null, () => createPane(api, target, "shell", () => {}, undefined, start));
+    const tab = addTab(target, "task", null, () => createPane(api, target, "shell", () => {}, undefined, start, openPlaces));
     Object.assign(tab, { plugin, title });
     render();
   }
@@ -368,6 +408,45 @@ export function createCliApp(
   };
   const tabsIn = ({ tabs }: View): Tab[] => [...pinnedTabs, ...tabs];
   const allTabs = (): Tab[] => [...pinnedTabs, ...Array.from(groups.values()).flatMap(({ tabs }) => tabs)];
+  /** Where the user is now. */
+  function visit(): Visit<Stop> | null {
+    const tab = currentTab();
+    return tab ? { place: { id: tab.id, path: tab.path, target: selected }, ...(tab.pane.position?.() ?? { line: 1, column: 1 }) } : null;
+  }
+
+  /** Before something else is shown, so that Cmd+[ leads back. */
+  function remember(): void {
+    if (!stepping) visits.leave(visit());
+  }
+
+  /** Back to where the user was, or forward again. */
+  function step(by: -1 | 1): void {
+    stepping = true;
+    visits.step(by, visit(), ({ place: { id, path, target }, line, column }) => {
+      if (target && !findProject(spaces, target)) return false;
+      if (findTab(id)) selectTab(id);
+      else if (path !== null && target) {
+        select(target);
+        openFile(path);
+      } else return false;
+      if (currentTab()?.pane.position) currentTab()!.pane.reveal?.(line, column);
+      return true;
+    });
+    stepping = false;
+  }
+
+  const margin: MarginEvents = {
+    canStop: (path) => installed.canStop(path),
+    menu(items, anchor, point) {
+      if (!host.hasChildNodes()) openMenu(host, anchor, items, point);
+    },
+    listBookmarks: showBookmarks,
+  };
+
+  function showBookmarks(): void {
+    if (selected && !host.hasChildNodes()) openBookmarks(host, selected, openFile);
+  }
+
   const databaseTabs = (ids: number[]): Tab[] =>
     allTabs().filter((tab) => tab.source !== undefined && ids.includes(tab.source.connection.id));
 
@@ -510,6 +589,7 @@ export function createCliApp(
     const project = findProject(spaces, selected);
     const group = currentGroup();
     const view = group ?? noProject;
+    const scrolled = tabBar.querySelector(".tab-list")?.scrollLeft ?? 0;
     tabBar.replaceChildren(
       ...(group || pinnedTabs.length
         ? renderTabs({
@@ -559,9 +639,19 @@ export function createCliApp(
         }),
       ),
     );
+    const tabList = tabBar.querySelector(".tab-list");
+    if (tabList) {
+      tabList.scrollLeft = scrolled;
+      // Not once the user looks at the others. Until then its title may still make it longer.
+      if (view.active !== shownTab || scrolled === shownAt) {
+        tabList.querySelector(".active")?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+        shownAt = tabList.scrollLeft;
+      }
+      shownTab = view.active;
+    }
     for (const { panel } of rightViews()) panel.show(selected);
     files.follow(tab?.path ?? null);
-    findByFocusKey(root, focused)?.focus();
+    findByFocusKey(root, focused)?.focus({ preventScroll: true });
     header.replaceChildren(
       h("strong", { testid: "project-name", text: project?.name ?? "Carson CLI" }),
       project
@@ -573,7 +663,7 @@ export function createCliApp(
       tab?.source ? renderSource(tab.source) : "",
     );
     notice.hidden = error === null;
-    notice.textContent = error;
+    noticeText.textContent = error;
     empty.hidden = tab !== undefined;
     const choices = group ? toolItems(group.target) : spaces.length ? [] : addItems();
     pastChats.element.hidden = !group;
@@ -617,6 +707,7 @@ export function createCliApp(
   }
 
   function select(target: Target): void {
+    remember();
     selected = target;
     error = null;
     // Nothing is started here: the user chooses what to open.
@@ -633,7 +724,10 @@ export function createCliApp(
     create: (setTitle: (title: string | null) => void) => Tab["pane"],
     asleep = false,
   ): Tab {
-    if (!asleep) selected = target;
+    if (!asleep) {
+      remember();
+      selected = target;
+    }
     const group = groups.get(keyOf(target)) ?? { target, tabs: [], active: null };
     groups.set(keyOf(target), group);
     const pane = create((title) => {
@@ -654,7 +748,7 @@ export function createCliApp(
   function addProgram(tool: Tool, target: Target, chat?: string, asleep?: boolean): Tab {
     const create = (setTitle: (title: string | null) => void): Tab["pane"] =>
       // A shell reports its folder, which the header already shows.
-      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat);
+      createPane(api, target, tool, (title) => setTitle(tool === "shell" ? null : cleanTitle(title)), chat, undefined, openPlaces);
     const tab = addTab(target, tool, null, create, asleep);
     tab.chat = chat;
     return tab;
@@ -734,6 +828,7 @@ export function createCliApp(
     // A path that ends with a slash is a repository of its own.
     if (!target || path.endsWith("/")) return;
     error = null;
+    remember();
     const open = currentGroup()?.tabs.find((tab) => tab.path === path);
     if (open) selectTab(open.id);
     else {
@@ -744,18 +839,43 @@ export function createCliApp(
           path,
           setTitle,
           () => {
-            void changes.refresh();
+            void git.refresh();
             const project = findProject(spaces, target);
             if (tab.path && project && isChecked(project.path)) void installed.check(target, tab.path);
           },
           // The file may have been renamed since.
           (goal, symbol) => void goTo(goal, currentTab()?.path ?? path, symbol),
           (menu) => codeMenu(target, menu),
-          (file) => plugins.editor(target, file),
+          (file) => [plugins.editor(target, file), installed.editor(target, file, (problems, complete, text) => tab.pane.showProblems?.(problems, complete, text))],
+          false,
+          margin,
         ),
       );
     }
     if (line) currentTab()?.pane.reveal?.(line, column);
+  }
+
+  /** Opens what a word in a terminal names, or lets the user choose when that is in several places. */
+  function openPlaces(name: string, places: PlaceInFile[]): void {
+    if (host.hasChildNodes()) return;
+    const [only, ...others] = places;
+    if (!others.length) return openFile(only.path, only.line, only.column);
+    const definitions = places.map(({ path, line = 1, column = 1 }) => ({ path, line, column, text: name }));
+    openSymbolList(host, name, { definitions, certain: false, implementations: [], usages: [], total: 0 }, ["definitions"], openFile);
+  }
+
+  /** Shows in a tab what is different in a file since the last commit, or what `commit` changed in it. */
+  function openDiff(file: CommitFile, commit?: Commit): void {
+    const target = selected;
+    // A path that ends with a slash is a repository of its own.
+    if (!target || file.path.endsWith("/")) return;
+    error = null;
+    const diff = commit ? `${commit.id}:${file.path}` : file.path;
+    const open = currentGroup()?.tabs.find((tab) => tab.diff === diff);
+    if (open) return selectTab(open.id);
+    const tab = addTab(target, "diff", null, () => createDiffPane(api, target, file, () => openFile(file.path), commit?.id));
+    Object.assign(tab, { diff, title: `${commit?.short ?? "Changes"}: ${file.path.slice(file.path.lastIndexOf("/") + 1)}` });
+    render();
   }
 
   /** Opens something of a database in a tab, unless it is open already. */
@@ -835,11 +955,16 @@ export function createCliApp(
     return tabs.filter((_, index) => busy[index]).map((tab) => tab.path).join(", ");
   }
 
-  /** A right click in Files. */
-  function fileMenu(entry: Entry, anchor: HTMLElement, point: { x: number; y: number }): void {
+  /** A right click in Files, on a file or folder or next to them. */
+  async function fileMenu(entry: Entry | null, folder: string, anchor: HTMLElement, point: { x: number; y: number }): Promise<void> {
     const target = selected;
     if (!target) return;
-    const place: Place = { ...target, path: entry.path };
+    const turn = (lastFileMenu += 1);
+    const isFile = entry !== null && !entry.folder;
+    const finding = isFile ? null : installed.newItems(target, folder);
+    const offered = finding ? await finding : [];
+    // Something else was clicked while the plugins were asked.
+    if (turn !== lastFileMenu || target !== selected) return;
     const attempt = (work: () => Promise<void>) => async (): Promise<void> => {
       error = null;
       try {
@@ -849,18 +974,36 @@ export function createCliApp(
       }
       render();
     };
+    const at: Place = { ...target, path: folder };
+    const usual: MenuItem[] = [
+      { label: "New File…", testid: "file-new", run: () => askEntry(at, "file", (name) => ({ name, folder: false })) },
+      { label: "New Folder…", testid: "folder-new", run: () => askEntry(at, "folder", (name) => ({ name, folder: true })) },
+    ];
+    const own = offered.map(({ item, icon }): MenuItem => ({
+      label: item.title,
+      icon,
+      testid: "plugin-new",
+      disabled: !fits(item, folder),
+      run: asksName(item)
+        ? () => askEntry(at, item.title, (name) => newEntry(item, folder, name))
+        : attempt(() => addEntry(at, newEntry(item, folder, ""))),
+    }));
+    const created = isFile ? [] : own.length ? own : usual;
+    if (!entry) return openMenu(host, anchor, created, point);
+    const place: Place = { ...target, path: entry.path };
     const source = copied;
     openMenu(
       host,
       anchor,
       [
-        { label: "Copy", testid: "file-copy", run: () => (copied = place) },
+        ...created,
+        { label: "Copy", testid: "file-copy", separated: created.length > 0, run: () => (copied = place) },
         ...(source
           ? [
               {
                 label: `Paste “${source.path.slice(source.path.lastIndexOf("/") + 1)}”`,
                 testid: "file-paste",
-                run: attempt(() => pasteEntry(source, target, entry.folder ? entry.path : parentOf(entry.path))),
+                run: attempt(() => pasteEntry(source, target, folder)),
               },
             ]
           : []),
@@ -881,8 +1024,28 @@ export function createCliApp(
     } finally {
       // Also when only a part was copied.
       void files.refresh();
-      void changes.refresh();
+      void git.refresh();
     }
+  }
+
+  /** `at` is the folder it is created in. */
+  async function addEntry(at: Place, { name, folder, more }: NewEntry): Promise<void> {
+    const path = await (more ? api.createEntry(at, name, folder, more) : api.createEntry(at, name, folder));
+    void git.refresh();
+    if (!sameTarget(selected, at)) return;
+    files.reveal(path);
+    // Once the dialog is gone that asked for the name, as it gives the focus back.
+    if (!folder) window.setTimeout(() => openFile(path));
+  }
+
+  function askEntry(at: Place, what: string, make: (name: string) => NewEntry): void {
+    openNameDialog(host, {
+      title: `New ${what} in ${at.path ? `“${at.path.slice(at.path.lastIndexOf("/") + 1)}”` : "the project"}`,
+      label: "Name",
+      name: "",
+      submitLabel: "Create",
+      submit: async (name) => addEntry(at, make(name)),
+    });
   }
 
   function renameEntry(place: Place): void {
@@ -895,13 +1058,14 @@ export function createCliApp(
       submit: async (name) => {
         const next = await api.renameEntry(place, name);
         moveDrafts(place, path, next);
+        moveBookmarks(place, path, next);
         for (const tab of filesIn(place, path)) {
           tab.path = next + tab.path!.slice(path.length);
           tab.pane.move?.(tab.path);
         }
         render();
         if (sameTarget(selected, place)) files.reveal(next);
-        void changes.refresh();
+        void git.refresh();
       },
     });
   }
@@ -917,8 +1081,9 @@ export function createCliApp(
       confirm: async () => {
         await api.deleteEntry(place);
         removeTabs(filesIn(place, place.path));
+        moveBookmarks(place, place.path, null);
         void files.refresh();
-        void changes.refresh();
+        void git.refresh();
       },
     });
   }
@@ -927,7 +1092,7 @@ export function createCliApp(
     const reloadAll = async (): Promise<void> => {
       await Promise.all([
         files.refresh(),
-        changes.refresh(),
+        git.refresh(),
         ...filesIn(place, place.path).map((tab) => tab.pane.reload?.()),
       ]);
     };
@@ -961,26 +1126,60 @@ export function createCliApp(
         tab.pane.paste?.(` ${text} `);
       },
     }));
-    openMenu(host, anchor, [...send, ...more, ...edit], point);
+    openMenu(host, anchor, [...send, ...more, ...formatMenu(currentTab()), ...edit], point);
     return true;
   }
+
+  const formatMenu = (tab: Tab | null | undefined): MenuItem[] =>
+    tab?.path ? [{ label: "Reformat file (⌥⌘L)", testid: "reformat-file", run: () => void tab.pane.reformat?.() }] : [];
 
   /** From a name in an open file to where it is declared, implemented or used. */
   async function goTo(goal: SymbolGoal, path: string, symbol: SymbolAt): Promise<void> {
     const target = selected;
     if (!target) return;
-    const { name, line, qualifier } = symbol;
+    const { name, line, column, qualifier, declared, isWord } = symbol;
+    const isDeclaration = declared?.line === line && declared.column === column;
+    if (goal === "definition" && declared && !isDeclaration) return openFile(path, declared.line, declared.column);
+    // Only while the user still looks at the same file.
+    const isGone = (): boolean => target !== selected || currentTab()?.path !== path || host.hasChildNodes();
+    const text = currentTab()?.pane.text?.() ?? null;
+    const findSource = () => installed.findSource(target, path, { name, line, column, qualifier, path, text, key: null });
+    const isQuick = goal === "definition" && !declared && installed.isQuickSource(path);
+    if (goal !== "implementations" && declared?.scope && text !== null) {
+      const usages = usagesIn(text, path, name, declared);
+      return openSymbolList(host, name, { definitions: [], certain: true, implementations: [], usages, total: usages.length }, ["usages"], openFile);
+    }
+    // Nobody but a compiler knows what `var` stands for.
+    if (isWord && !isQuick) return;
     try {
-      const result = await api.findSymbol(target, { name, path, line, qualifier });
-      // Only while the user still looks at the same file.
-      if (target !== selected || currentTab()?.path !== path || host.hasChildNodes()) return;
+      const quick = isQuick ? findSource() : null;
+      const search = isWord ? null : api.findSymbol(target, { name, path, line, qualifier });
+      search?.catch(() => {});
+      // A compiler knows it, and the search guesses. So it is only waited for less when the guess is a good one.
+      const known = quick?.catch(() => null);
+      const exact = known && (await Promise.race([known, search?.then(({ certain }) => (certain ? new Promise<null>((resolve) => setTimeout(resolve, EXACT_MS, null)) : known), () => known) ?? known]));
+      if (exact && isGone()) return;
+      const isExactlyHere = !!exact && "path" in exact && exact.path === path && exact.line === line && exact.column === column;
+      if (exact && !isExactlyHere) return "path" in exact ? openFile(exact.path, exact.line, exact.column) : openLibrary(target, exact);
+      if (!search) return;
+      const result = await search;
+      if (isGone()) return;
       const [first] = result.definitions;
-      const isHere = result.definitions.some((hit) => hit.path === path && hit.line === line);
+      const isHere = isDeclaration || isExactlyHere || result.definitions.some((hit) => hit.path === path && hit.line === line);
       if (goal === "definition" && !isHere && !(first && result.certain)) {
-        const text = currentTab()?.pane.text?.() ?? null;
-        const source = await installed.findSource(target, path, { name, line, qualifier, path, text, key: null });
-        if (target !== selected || currentTab()?.path !== path || host.hasChildNodes()) return;
-        if (source) return openLibrary(target, source);
+        let failure: string | null = null;
+        const source = await (quick ?? findSource()).catch((thrown) => {
+          failure = errorMessage(thrown);
+          return null;
+        });
+        if (isGone()) return;
+        if (source) return "path" in source ? openFile(source.path, source.line, source.column) : openLibrary(target, source);
+        if (failure !== null) {
+          error = failure;
+          render();
+          // What was found in the project can still be what is meant.
+          if (!first && !result.implementations.length && !result.usages.length) return;
+        }
       }
       if (goal === "implementations" && result.implementations.length) {
         const [only, ...others] = result.implementations;
@@ -1002,12 +1201,13 @@ export function createCliApp(
   /** Shows code that a plugin found outside of the project. */
   function openLibrary(target: Target, { plugin, title, key, line, text }: SourceAnswer & { plugin: string }): void {
     error = null;
+    remember();
     const open = currentGroup()?.tabs.find((tab) => tab.plugin === plugin && tab.library === key);
     if (open) selectTab(open.id);
     else {
       const source = { ...api, readFile: async () => ({ text, version: key }) };
       const tab = addTab(target, "file", null, (setTitle) =>
-        createFile(source, target, title, setTitle, () => {}, (_goal, symbol) => void goOn(tab, title, symbol), undefined, undefined, true),
+        createFile(source, target, title, setTitle, () => {}, (_goal, symbol) => void goOn(tab, title, symbol), undefined, undefined, true, margin),
       );
       Object.assign(tab, { plugin, library: key });
     }
@@ -1015,13 +1215,17 @@ export function createCliApp(
   }
 
   /** From a name in the code of a library to where that leads. */
-  async function goOn(tab: Tab, title: string, { name, line, qualifier }: SymbolAt): Promise<void> {
+  async function goOn(tab: Tab, title: string, { name, line, column, qualifier, declared }: SymbolAt): Promise<void> {
     const target = selected;
     if (!target) return;
+    if (declared) {
+      remember();
+      return tab.pane.reveal?.(declared.line, declared.column);
+    }
     try {
-      const source = await installed.findSource(target, title, { name, line, qualifier, path: null, text: null, key: tab.library ?? null });
+      const source = await installed.findSource(target, title, { name, line, column, qualifier, path: null, text: null, key: tab.library ?? null });
       if (target !== selected || currentTab() !== tab) return;
-      if (source) return openLibrary(target, source);
+      if (source) return "path" in source ? openFile(source.path, source.line, source.column) : openLibrary(target, source);
       error = `No code was found for ${name}.`;
     } catch (thrown) {
       error = errorMessage(thrown);
@@ -1042,6 +1246,7 @@ export function createCliApp(
   }
 
   function selectTab(id: number): void {
+    remember();
     if (pinnedTabs.some((tab) => tab.id === id)) {
       // It belongs to every project, so this one stays.
       (currentGroup() ?? noProject).active = id;
@@ -1101,7 +1306,7 @@ export function createCliApp(
 
   /** Closes open files, never terminals or agents. `keep` stays open. */
   async function closeFiles(group: Group, keep?: Tab): Promise<void> {
-    const files = group.tabs.filter((tab) => tab.tool === "file" && tab !== keep);
+    const files = group.tabs.filter((tab) => isCode(tab) && tab !== keep);
     const unsaved = (await Promise.all(files.map(async (tab) => ((await tab.pane.isBusy()) ? tab : [])))).flat();
     const close = async (): Promise<void> => removeTabs(files, keep);
     if (!unsaved.length) return close();
@@ -1117,6 +1322,7 @@ export function createCliApp(
     const found = findTab(id);
     if (!found) return;
     const { tab } = found;
+    if (tab === currentTab()) remember();
     const target = found.group?.target ?? tab.home!;
     const close = async (): Promise<void> => removeTabs([tab]);
     // When in doubt, ask: closing cannot be undone.
@@ -1142,9 +1348,10 @@ export function createCliApp(
       return;
     }
     if (tab.tool === "curl") {
+      const name = tab.place === SAMPLES ? "The list of sample variables" : `The request ${tab.title?.replace(/ ●$/, "")}`;
       openConfirmDialog(host, {
         title: "Discard changes?",
-        message: `The request ${tab.title?.replace(/ ●$/, "")} has changes that are not saved. Closing the tab discards them.`,
+        message: `${name} has changes that are not saved. Closing the tab discards them.`,
         confirmLabel: "Discard changes",
         confirm: close,
       });
@@ -1241,16 +1448,18 @@ export function createCliApp(
       items.push({ label: "Pin tab in all projects", testid: "pin-tab", run: () => pinTab(group, tab) });
     }
     const group = currentGroup();
-    const files = group?.tabs.filter((item) => item.tool === "file").length ?? 0;
+    const files = group?.tabs.filter(isCode).length ?? 0;
     if (group && files) {
       items.push({ label: "Close all code tabs", testid: "close-files", run: () => void closeFiles(group) });
     }
-    if (group && tab.tool === "file" && files > 1) {
+    if (group && isCode(tab) && files > 1) {
       items.push({ label: "Close other code tabs", testid: "close-other-files", run: () => void closeFiles(group, tab) });
     }
     if (found.group && tab.path) {
       const { target } = found.group;
-      items.push(...installed.menu("tab", target, { path: tab.path }), ...installed.checkMenu(target, tab.path));
+      const format = formatMenu(tab).map((item) => ({ ...item, run: () => (selectTab(tab.id), item.run()) }));
+      const view = (tab.pane.viewMenu?.() ?? []).filter(({ testid }) => testid === "annotate").map((item) => ({ ...item, run: () => (selectTab(tab.id), item.run()) }));
+      items.push(...format, ...view, ...installed.menu("tab", target, { path: tab.path }), ...installed.checkMenu(target, tab.path));
     }
     if (items.length) openMenu(host, anchor, items, point);
   }
@@ -1331,6 +1540,20 @@ export function createCliApp(
     true,
   );
 
+  // Cmd+[ and Cmd+] go back and forward. By the place of the key too: some keyboards have other letters there.
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const by = event.key === "[" || event.code === "BracketLeft" ? -1 : event.key === "]" || event.code === "BracketRight" ? 1 : null;
+      if (by === null) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!host.hasChildNodes()) step(by);
+    },
+    true,
+  );
+
   // Escape ends arranging, but it belongs to a terminal or an editor that has the focus, and to a drag.
   window.addEventListener(
     "keydown",
@@ -1384,8 +1607,14 @@ export function createCliApp(
   window.setInterval(() => {
     const tab = currentTab();
     // Not the past chats: that reads many megabytes.
-    if (!document.hidden && tab?.path) void tab.pane.refresh?.();
+    if (!document.hidden && (tab?.path || tab?.diff)) void tab.pane.refresh?.();
   }, FILE_REFRESH_MS);
+
+  window.setInterval(() => {
+    // Not while a dialog is open: it may ask whether to discard these edits.
+    if (!autoSaves() || host.hasChildNodes()) return;
+    for (const tab of allTabs()) void tab.pane.autoSave?.();
+  }, AUTO_SAVE_MS);
 
   // Branches and folders may have changed while another app was in front.
   window.addEventListener("focus", () => {
@@ -1400,7 +1629,7 @@ export function createCliApp(
 
   async function boot(): Promise<void> {
     await loadPlugins();
-    const stored = localStorage.getItem(RIGHT_KEY) ?? "changes";
+    const stored = localStorage.getItem(RIGHT_KEY) ?? "git";
     showRight(stored === "closed" ? null : stored);
     render();
     // Not awaited: reading the shell profile may take a second.

@@ -33,10 +33,34 @@ with [Tauri 2](https://tauri.app) (Rust) and a TypeScript/Vite frontend.
 > **Platform:** only macOS is supported. The code uses macOS APIs (Trash, Keychain,
 > `java_home`, Unix file system calls), so it does not build for Windows or Linux.
 
-**Contents:** [Features](#features) · [Requirements](#requirements) ·
+**Contents:** [Screenshots](#screenshots) · [Features](#features) · [Requirements](#requirements) ·
 [Run locally](#run-locally) · [Build for macOS](#build-for-macos) · [First run](#first-run) ·
 [Carson CLI](#carson-cli) · [Carson Notes](#carson-notes) ·
 [Notifications](#notification-start-time) · [Known limits](#known-limits) · [License](#license)
+
+## Screenshots
+
+The projects, people and tickets in these pictures are made up.
+
+**Carson CLI** – projects, an editor with a `▶` on every endpoint, and the history of the branch:
+
+![Carson CLI with a Java controller in the editor and the commits of the branch](docs/images/carson-cli.png)
+
+**Coding agents** – Claude Code in a tab. Images that it names are shown at the right; click one to enlarge it:
+
+![Claude Code compares two pictures, which are shown small at the right of the terminal](docs/images/claude-code.png)
+
+**Jira & Wiki** – the tickets assigned to you, with a read-only quick view:
+
+![The list of assigned tickets with the description and comments of one](docs/images/jira-wiki.png)
+
+**CarsonCurl** – a request made from the code, its answer, and the saved requests:
+
+![A POST request with its JSON body and the answer 201 Created](docs/images/carson-curl.png)
+
+**Carson Notes** – Live Preview with links, a callout, a Mermaid diagram and backlinks:
+
+![A note with a flow chart and the list of notes that link to it](docs/images/carson-notes.png)
 
 ## Features
 
@@ -243,11 +267,14 @@ sidebar of the Jira and wiki window.
   by itself. `＋` opens a terminal, or Claude
   Code, Codex, Gemini or OpenCode when they are installed. Closing the window keeps
   everything running; *Quit* stops it. A tab that still runs something asks before it
-  closes. Drag a tab to move it; `Esc` puts it back.
+  closes. Click a tab with the wheel of the mouse to close it, too. Drag a tab to move it; `Esc` puts it back.
+  When there are more tabs than fit, scroll them with the trackpad or the wheel of the mouse.
   Claude Code starts with `--dangerously-skip-permissions`: it runs commands and edits
   files without asking. *Claude Code (asks first)* starts it with its permission prompts;
   choose that for a project you do not trust.
   `Shift+Enter` starts a new line in Claude Code and Codex.
+  Local images that an agent names on screen are shown small at the right of its terminal.
+  Click one to enlarge it, and click again or press `Esc` to shrink it; `×` hides it.
 - **AI Chat History** – past chats of the project with Claude Code and Codex, newest first.
   It is shown while no tab is open, and `＋` opens it as a tab. Click a chat to go on with
   it in a new tab, where Claude Code again does not ask before it acts. Chats started by
@@ -257,24 +284,37 @@ sidebar of the Jira and wiki window.
 - **Files** (right) – every file of the project, hidden ones included. Folders that hold
   nothing but the next one share a row, such as `com.example.app` in a Java project. Double-click a
   file to open it in a tab and edit it; `Cmd+S` saves. If another program, such as an
-  agent, changed the file meanwhile, saving asks before it overwrites.
+  agent, changed the file meanwhile, saving asks before it overwrites. To save all open
+  files with changes every 5 seconds, turn that on in `⚙` → *Editor*.
   The file of the open tab is selected in the tree; `◎` turns that off and on.
+  The field at the top finds files and folders by name (`orsi` finds `OrderServiceImpl`), or by
+  path when there is a `/` in it. Double-click a result, or press `Enter` for the first one, to open
+  the file or go to the folder in the tree. What is inside folders that git ignores is not found. Neither
+  are empty folders or, in a project without git, empty files. Of a very large project the
+  first 50,000 files and folders are searched, and the list says so.
+  Right-click a folder to create a file or a folder in it, or next to the files to create it in the project. In a
+  Java project the plugin for Java offers classes, packages and `package-info.java` there instead.
   Right-click a file or folder to copy, paste, rename or delete it, to read it from disk
   again, or to show it in Finder. Pasting never replaces a file, and *Delete* asks first
   and moves to the Trash.
-- **Changes** (right) – files that are not committed yet. Click one to see its
-  difference from the last commit, or double-click to open the whole file.
-- **Git** (right) – branches and pull requests (merge requests on GitLab): switch,
-  create, merge, fetch, pull, push, and check out a pull request. *Commit* takes the
-  ticked files as they are on disk; what else is staged stays staged. A merge is committed with
+- **Git** (right) – changes, branches and pull requests (merge requests on GitLab): switch,
+  create, merge, fetch, pull, push, and check out a pull request. *Changes* lists the files that
+  are not committed yet. Click one for a short look at its difference from the last commit, or
+  double-click it to see the whole file in a tab, with added lines in green and removed ones in
+  red; *Open file* there opens it to edit. Right-click one to discard its changes, to add it, its folder or all files of
+  its kind to `.gitignore`, or to copy its path. *Discard Changes…* asks first and moves what is there to the Trash. *Commit* takes the ticked files as they are on disk; what else is staged stays staged. A merge is committed with
   what it brought and nothing else. A rebase that a pull began is continued or aborted here too.
-  *History* lists the commits of the current branch. Click one to see its message and files,
-  and a file to see what the commit changed in it.
+  *History* lists the commits of the current branch by day. Click one to see its message and files
+  below the list, or next to it when the right side is wide. Click a file to see what the commit
+  changed in it, or double-click it (or use `⤢`) to see the whole file in a tab. Tags are yellow, and *Not pushed* marks
+  commits that no remote has, as of the last fetch or push. In front are the author and everyone
+  in `Co-Authored-By`. For a project on GitHub their pictures come from GitHub, which is asked
+  with the email addresses in the commits; elsewhere the first letters of the name are shown.
 
 - **DB** (right) – databases, see [below](#databases).
 - **Curl** (right) – HTTP requests that you keep, see [below](#carsoncurl).
 
-The buttons at the top right switch between these five, and those that [plugins](#plugins) add; the
+The buttons at the top right switch between these four, and those that [plugins](#plugins) add; the
 active one hides the side. `⚙` next to them opens the settings of Carson CLI.
 
 **Account** in Git chooses who signs in to the server. *Automatic* takes `glab` for
@@ -282,7 +322,7 @@ GitLab, also self-hosted, and GitHub Desktop for GitHub. Carson CLI stores no to
 its own: `glab` answers from its configuration, and GitHub Desktop keeps its accounts in
 the Keychain, so macOS asks before they are read.
 
-Drag the inner edge of the left list or of Changes to resize it; double-click the edge
+Drag the inner edge of the left list or of the right side to resize it; double-click the edge
 to go back to the default width.
 
 | In a terminal | |
@@ -290,6 +330,7 @@ to go back to the default width.
 | `Cmd+C` / `Cmd+V` | Copy the selection / paste text or an image |
 | `Cmd+W` | Close the tab; it asks first when something still runs |
 | `Shift` twice | Search everywhere, see below |
+| `Cmd+Click` | Open the file or the class under the pointer in a tab, at its line, show the image, or open a web address in the default browser |
 | `Option+Click` | Move the cursor to where you click |
 | `Option+←` / `Option+→` | Move by word |
 | `Cmd+←` / `Cmd+→` | Go to the start / end of the line |
@@ -306,14 +347,38 @@ Finding things in the chosen project works like in IntelliJ:
 | `Cmd+Click` / `Cmd+B` | Go to the declaration; on the declaration itself, show implementations and usages |
 | `Cmd+Option+Click` / `Cmd+Option+B` | Go to the implementations |
 | `Option+F7` | Show the usages |
+| `Cmd+F8`, or click left of the line numbers | Set or remove a breakpoint, in files that the debugger of a plugin can stop in |
+| `F3` | Set or remove a bookmark in this line; `Cmd+F3` lists those of the project |
+| `Ctrl+Option+Q`, or *Docs* | Show the doc comments of Java as they are meant to be read, or as they are written |
+| Right-click left of the code | All of these, *Annotate with Git Blame*, *Collapse all* and *Expand all* |
 | Right-click selected code | *Send to* an agent that is open in the project: shows its tab and types in the file and lines, such as `src/App.ts:3-7`. Also *Cut*, *Copy* and *Paste* |
 
 Right-click a tab to close all code tabs, or all but that one. Terminals and agents stay open.
 
+`Cmd+[` goes back to where you were before, also in another file or project, and `Cmd+]` forward again.
+In the editor they no longer change the indentation; `Tab` and `Shift+Tab` do that.
+
+**Authors** – behind each function and class is who wrote most of its lines, as git tells, with `+1` for each other
+author and `*` when something is not committed yet. Turn it off in `⚙` → *Editor*. *Annotate with Git Blame* shows date and
+author of every line; point at one to see its commit.
+
+**Interfaces** – behind an interface of Java or TypeScript, and behind each method of one of Java, is how often it is used
+and implemented. Click that, or the green `I` next to the line numbers, to go there. It counts what `Option+F7` lists: git
+finds names, so a method of another class with the same name counts as well.
+
+**Doc comments** – HTML in `/** … */` and Markdown after `///` are shown as text with lists, links and tables. For the
+code of libraries that is on from the start. Double-click one to see how it is written, and to edit it.
+
+Breakpoints and bookmarks move along with the code while you edit it here. When another program changes a file that is not open,
+they stay at their lines. The boxes with `−` and `+` collapse and expand functions, classes and, in Go, structs and interfaces.
+
 There is no index and nothing to install: git searches the files, and imports, packages
 and declared types tell which declaration is meant. When that is not certain, you choose
 from a list. Classes of libraries and the JDK are not part of the project, so only their
-usages are shown.
+usages are shown, unless a plugin such as the one for Java opens their code.
+
+In Java, TypeScript and JavaScript, a variable or parameter leads to the declaration that is in effect there, and its usages are
+only those that mean it. With the plugin for Java, its compiler tells where every other name of a `.java` file is declared.
 
 A pasted image is saved to a temporary file and its path is typed in, which is how
 Claude Code and Codex take images.
@@ -339,10 +404,24 @@ Parameters, headers and the JSON body are filled in from the parameters of the m
 with the names that Jackson gives them. Those that can be left out are not ticked. Types of libraries are not part of
 the project; the tab names them. `{id}` in an address has to be filled in under *Params*.
 
+`＋` → *Sample variables* opens a tab where you keep values for names, such as `userId` = `42`, for all projects. The next
+time you press `▶`, they fill in the variables of the address, parameters, headers, cookies, form fields and fields of
+the JSON body that have the same name, and what they fill in is ticked. Capitals, `_` and `-` make no difference, so
+`userId`, `user_id` and `User-Id` are one variable. They come before the default values and examples in the code, but not
+before a header that the code or the settings of the project give. A value that does not fit the type of a field in the
+body, such as `abc` for a number, is not used there. Saved and imported requests do not change. The values are stored on
+this Mac as you write them.
+
 *Save* (`Cmd+S`) keeps a request in the **Curl** list on the right, which is the same in all projects. Right-click a
 folder or a request there to add a folder in it, or to rename, move or delete it; what is in a deleted folder moves up.
 Requests are stored on this Mac as you write them, tokens in headers included, also those that the settings of the
-project give to its other environments.
+project give to its other environments. The search field above the list finds requests by their name, their address and
+the names of their folders.
+
+*History* next to *Saved* lists what you sent, the last one first, with the status of the answer. Click one to open it
+again as it was sent, in a tab where you can change, send or save it; the search field finds it by its address.
+Right-click one to delete it or to clear the history. The last 500 are stored on this Mac with their headers and bodies,
+tokens included, but without the answers.
 
 A request that was made with `▶` remembers its method in the code, also after it is saved: `ƒ OrderController.cancel()`
 in its tab goes there, and so does *Go to code* in the menu of the list, where such requests have an `ƒ`. The tab of the
@@ -441,10 +520,23 @@ Passwords are kept in the app's own database, which only your account can read; 
 The tests against real servers are left out by default; `src-tauri/tests/database_test.rs`
 says how to run them.
 
+### Code style
+
+`⚙` → *Code Style* says how code is laid out: the indent, the continuation indent, the tab size and whether tabs are
+used, for each language. *Google Style* is the default, the one that Google published for IntelliJ. *Import…* adds
+another one from a file that IntelliJ exports (*Settings → Editor → Code Style → ⚙ → Export → IntelliJ IDEA code style
+XML*) or from `.idea/codeStyles/Project.xml`.
+
+- **Tab, Shift+Tab and Enter** go by `.editorconfig`, else by what the file has, else by files like it in the project,
+  else by the style. Turn off *While typing, follow the indentation…* to leave out the two in the middle.
+- **Reformat file** (`⌥⌘L`, or in the menu of a tab) goes by `.editorconfig` and the style, with all that is in the
+  imported file. It is an edit that you can undo, and that is not saved yet. It needs IntelliJ IDEA in *Applications*,
+  which works on a copy, takes a few seconds, and keeps what it needs in `~/Library/Caches/net.carson.worknoti/intellij`.
+
 ### Plugins
 
 `⚙` at the top right opens the settings of Carson CLI, with a menu on the left: *Plugins*, *Appearance* for the theme
-and the file icons, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
+and the file icons, *Editor*, *Code Style*, and *Checks*. *Plugins → Installed* lists the plugins and turns them on and off. What a plugin adds is gone while
 it is off: *Curl*, the one that comes with the app, then has no list, no `▶` and no tabs, and keeps your requests.
 
 Others are installed from GitHub. *Plugins → Marketplace* suggests some: themes, Java, Maven and Go. The full list of plugins is at
@@ -458,9 +550,13 @@ it can start the commands of its plugin, and it can make this Mac connect to a s
 *Update…* shows a new version in the same way. The app remembers the commit of each version, and refuses one that
 its author changed later. *Remove…* also deletes what the panels of the plugin saved.
 
-Commands are in the menus of projects, files, tabs and selected code, and run in a tab. Debuggers run there too;
-there are no breakpoints in the editor. *Check file* in the menu of a tab marks the problems that a plugin finds.
+Commands are in the menus of projects, files, tabs and selected code, and run in a tab. Debuggers run there too,
+and stop at the breakpoints of the editor. *Check file* in the menu of a tab marks the problems that a plugin finds.
 To check files whenever they are saved, turn that on in `⚙` → *Checks* for each project: a check can run code of the project.
+
+A plugin can also have a *service*, as the one for Java has: a program that marks problems and suggests how to go on while you
+type, without saving. It starts when you open one of its files, there is one for all projects together, and it ends when it was not used for
+2 minutes.
 
 [docs/plugins.md](docs/plugins.md) tells how to write a plugin.
 

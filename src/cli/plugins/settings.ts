@@ -1,6 +1,9 @@
 import { errorMessage } from "../../api";
 import { field, openDialog } from "../../dialog";
 import { h } from "../../dom";
+import { setShowsAuthors, showsAuthors } from "../blame";
+import { createCodeStylePage } from "../codeStyleSettings";
+import { autoSaves, setAutoSaves } from "../editor";
 import type { Manifest, Plugin, Preview } from "./api";
 import type { LookChoice } from "./look";
 import { SUGGESTED } from "./suggested";
@@ -15,6 +18,8 @@ export interface SettingsEvents {
   remove(id: string): Promise<void>;
   look(): LookChoice;
   choose(look: LookChoice): Promise<void>;
+  /** The code style, or what the editor shows, was changed. */
+  styled(): void;
   /** For the project on screen, if plugins check files. */
   checks(): { project: string; on: boolean; turn(on: boolean): void } | null;
 }
@@ -25,14 +30,18 @@ const button = (testid: string, text: string, click: () => void): HTMLButtonElem
 /** As it would be typed; what has spaces in it is put between quotes. */
 const lineOf = (run: string[]): string => run.map((part) => (/^[^\s"'\\]+$/.test(part) ? part : JSON.stringify(part))).join(" ");
 
-function contentsOf({ themes, icons, commands, checks, sources, panels }: Manifest): string {
+function contentsOf({ themes, icons, commands, checks, sources, service, breakpoints, new: created, panels }: Manifest): string {
   const count = (number: number, name: string): string[] => (number ? [`${number} ${name}${number > 1 ? "s" : ""}`] : []);
   return [
     ...count(themes.length, "theme"),
     ...(Object.keys(icons).length ? ["icons"] : []),
     ...count(commands.length, "command"),
     ...count(checks.length, "check"),
-    ...(sources.length ? ["code of libraries"] : []),
+    ...(sources.length || service?.gives.includes("source") ? ["code of libraries"] : []),
+    ...(service?.gives.includes("problems") ? ["errors while typing"] : []),
+    ...(service?.gives.includes("completions") ? ["suggestions"] : []),
+    ...(breakpoints?.length ? ["breakpoints"] : []),
+    ...(created ? ["new files"] : []),
     ...count(panels.length, "panel"),
   ].join(", ");
 }
@@ -86,6 +95,39 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   const plugins = h("div", { role: "tabpanel" }, tabs, installed, marketplace, offer);
   const appearance = h("div", { class: "plugin-choices", role: "tabpanel" });
   const checking = h("div", { class: "plugin-choices", role: "tabpanel" });
+  const editor = h(
+    "div",
+    { class: "plugin-choices", role: "tabpanel" },
+    h(
+      "label",
+      { class: "check" },
+      h("input", {
+        type: "checkbox",
+        testid: "auto-save",
+        checked: autoSaves(),
+        on: { change: (event) => setAutoSaves((event.currentTarget as HTMLInputElement).checked) },
+      }),
+      "Save open files with changes every 5 seconds",
+    ),
+    h("p", { class: "changes-note", text: "A file that another program changed too is not saved by itself: you choose what to keep." }),
+    h(
+      "label",
+      { class: "check" },
+      h("input", {
+        type: "checkbox",
+        testid: "show-authors",
+        checked: showsAuthors(),
+        on: {
+          change: (event) => {
+            setShowsAuthors((event.currentTarget as HTMLInputElement).checked);
+            events.styled();
+          },
+        },
+      }),
+      "Show who wrote each function and class, from git",
+    ),
+  );
+  const codeStyle = createCodeStylePage(events.styled);
   openDialog(host, {
     title: "Settings",
     body: h(
@@ -94,9 +136,11 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
       pageButtons("settings-menu", "Settings", [
         { id: "plugins", label: "Plugins", page: plugins },
         { id: "appearance", label: "Appearance", page: appearance },
+        { id: "editor", label: "Editor", page: editor },
+        { id: "code-style", label: "Code Style", page: codeStyle },
         { id: "checks", label: "Checks", page: checking },
       ]),
-      h("div", { class: "settings-pages" }, plugins, appearance, checking),
+      h("div", { class: "settings-pages" }, plugins, appearance, editor, codeStyle, checking),
     ),
     submitLabel: "Done",
     noCancel: true,
@@ -218,7 +262,7 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
   }
 
   function offerOf({ token, id, version, commit, manifest, replaces, commands_changed }: Preview): HTMLElement[] {
-    const programs = [...manifest.commands, ...manifest.checks];
+    const programs = [...manifest.commands, ...manifest.checks, ...(manifest.service ? [manifest.service] : [])];
     const close = (): void => {
       offer.hidden = true;
       offer.replaceChildren();
@@ -253,6 +297,7 @@ export function openSettings(host: HTMLElement, events: SettingsEvents): void {
           ]
         : [h("span", { text: "It starts no programs." })]),
       ...(manifest.checks.length ? [h("span", { text: "Its checks also run on saving, in projects where you turned that on." })] : []),
+      ...(manifest.service ? [h("span", { text: `“${manifest.service.title}” starts when you open one of its files (${manifest.service.files.join(", ")}), and ends when it is not used.` })] : []),
       ...(manifest.panels.length && manifest.commands.length
         ? [h("span", { text: "Its panels can start its commands without asking, and choose what these read." })]
         : []),

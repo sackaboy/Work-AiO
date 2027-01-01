@@ -1080,6 +1080,32 @@ input {
   padding: 0 10px;
 }
 
+.style-table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+}
+
+.style-table th,
+.style-table td {
+  padding: 3px 10px;
+  text-align: left;
+  font-weight: normal;
+}
+
+.style-table tr:first-child th {
+  color: var(--muted);
+}
+
+.style-table input[type="number"] {
+  width: 64px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: inherit;
+  padding: 3px 8px;
+}
+
 .plugin-frame {
   flex: 1;
   width: 100%;
@@ -1170,11 +1196,13 @@ input {
   align-self: flex-end;
   gap: 2px;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
 .tab {
   display: flex;
-  flex: 0 1 auto;
+  flex: none;
   align-items: center;
   min-width: 64px;
   max-width: 240px;
@@ -1274,6 +1302,29 @@ input {
   color: var(--danger);
 }
 
+.notice.closable {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+/* A plugin may say a lot, but what is below has to stay on screen. */
+.notice.closable [role="alert"] {
+  flex: 1;
+  min-width: 0;
+  max-height: calc(4 * 1.45em);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.notice .icon-button {
+  flex: none;
+  padding: 0 6px;
+  color: inherit;
+}
+
 .stage {
   display: contents;
 }
@@ -1286,8 +1337,99 @@ input {
 }
 
 .terminal-pane {
+  position: relative;
   padding: 6px 6px 8px 14px;
   overflow: hidden;
+}
+
+/* Over the layers of the terminal itself. */
+.terminal-images {
+  position: absolute;
+  z-index: 20;
+  top: 10px;
+  right: 22px;
+  display: flex;
+  max-height: calc(100% - 20px);
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.terminal-image {
+  position: relative;
+  flex: none;
+  width: 92px;
+  height: 60px;
+}
+
+.terminal-image > button:first-child {
+  width: 100%;
+  height: 100%;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  cursor: zoom-in;
+}
+
+.terminal-image > button:first-child:hover {
+  border-color: var(--accent);
+}
+
+.terminal-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  object-fit: contain;
+}
+
+.terminal-image-hide {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--raised);
+  line-height: 1;
+  opacity: 0;
+}
+
+.terminal-image:hover .terminal-image-hide,
+.terminal-image-hide:focus-visible {
+  opacity: 1;
+}
+
+.terminal-image-large {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px 20px;
+  border: 0;
+  background: var(--bg);
+  cursor: zoom-out;
+}
+
+.terminal-image-large img {
+  min-height: 0;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.terminal-image-large span {
+  max-width: 100%;
+  flex: none;
+  color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -1458,6 +1600,7 @@ input {
 }
 
 .editor-body {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: hidden;
@@ -1669,6 +1812,10 @@ input {
   overflow-y: auto;
 }
 
+.curl-fields > .db-hint {
+  margin-bottom: 10px;
+}
+
 .curl-field {
   display: flex;
   align-items: center;
@@ -1743,6 +1890,35 @@ input {
   color: var(--danger);
 }
 
+.curl-views {
+  padding: 0 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.curl-search {
+  margin: 8px;
+}
+
+.curl-sent {
+  flex: 1;
+  min-width: 0;
+}
+
+.curl-sent-url {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.curl-sent-more {
+  display: flex;
+  color: var(--muted);
+  font-size: 11px;
+}
+
 /* ---------- changes ---------- */
 
 .right-toggles {
@@ -1800,15 +1976,6 @@ input {
 .changes-count {
   color: var(--muted);
   font-weight: 400;
-}
-
-.changes-list {
-  flex: 0 1 auto;
-  min-height: 96px;
-  margin: 0;
-  padding: 0 6px 6px;
-  overflow-y: auto;
-  list-style: none;
 }
 
 .changes-note {
@@ -1978,6 +2145,16 @@ input {
   white-space: nowrap;
 }
 
+/* In the results of the search, the folder follows the name. */
+.file-name:has(+ .change-folder) {
+  flex: 0 1 auto;
+}
+
+.files-search {
+  flex: none;
+  margin: 2px 8px 8px;
+}
+
 .file-icon,
 .git-icon {
   flex: none;
@@ -2125,6 +2302,12 @@ input {
   min-height: 0;
 }
 
+/* Some files stay in sight above the difference of one. */
+.commit-view .side-list:has(+ .diff:not([hidden])) {
+  flex: 0 1 auto;
+  min-height: 120px;
+}
+
 .commit-heading {
   display: flex;
   flex: none;
@@ -2136,6 +2319,18 @@ input {
 
 .commit-file {
   align-items: center;
+}
+
+.commit-open {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
 }
 
 .commit-form {
@@ -2163,20 +2358,205 @@ input {
   justify-content: center;
 }
 
+/* As wide as it is, decides whether a commit is shown below the list or next to it. */
+.log-view {
+  container-type: inline-size;
+}
+
+.log-split {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .log-list {
   flex: 1 1 40%;
-  padding-top: 6px;
+}
+
+.log-list h2 {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--panel);
+  color: var(--muted);
+}
+
+.log-commit {
+  border-left: 3px solid transparent;
+}
+
+.log-commit.active {
+  border-left-color: var(--accent);
+}
+
+.avatar {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  overflow: hidden;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatars {
+  display: flex;
+  flex: none;
+}
+
+.avatars .avatar + .avatar {
+  margin-left: -4px;
+  box-shadow: 0 0 0 2px var(--panel);
+}
+
+.log-marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 3px;
+}
+
+.log-marks .git-chip {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.git-chip.tag {
+  border-color: #ffd166;
+  color: #ffd166;
+}
+
+.git-chip.unpushed {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.log-people {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  max-height: 76px;
+  padding: 0 14px 10px;
+  overflow-y: auto;
+}
+
+.log-person {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.log-role {
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .log-details {
-  margin: 2px 0 8px 8px;
-  padding-left: 4px;
-  border-left: 2px solid var(--border);
+  display: flex;
+  flex: 1 1 60%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-top: 2px solid var(--border);
+}
+
+/* The files keep at least half of the room, however long the message is. */
+.log-head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 50%;
+}
+
+.log-head h2 {
+  margin: 0;
+  padding: 8px 14px 6px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.log-title {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 32px;
+  padding: 10px 8px 0 14px;
+}
+
+.log-facts {
+  flex: none;
+  margin: 0;
+  padding: 6px 14px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.log-file.active > .space-row {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+}
+
+/* It lies on top of the folder. */
+.log-file .icon-button {
+  background: var(--raised);
+}
+
+.log-files {
+  /* The browser would hold on to a file further down while the difference above it is filled in. */
+  overflow-anchor: none;
+}
+
+/* Part of the files, which scroll as a whole. */
+.log-files .diff {
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 6px 6px;
+  overflow: visible;
+}
+
+@container (min-width: 640px) {
+  .log-split {
+    flex-direction: row;
+  }
+
+  .log-list {
+    flex: 0 0 38%;
+  }
+
+  .log-details {
+    border-top: 0;
+    border-left: 2px solid var(--border);
+  }
 }
 
 .log-message {
+  flex: 1;
+  align-self: stretch;
   margin: 0;
-  padding: 6px 8px;
+  overflow-y: auto;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
@@ -2438,6 +2818,36 @@ input {
   background: #3a4a6b;
 }
 
+.menu-item:disabled {
+  background: transparent;
+  opacity: 0.45;
+}
+
+.menu-item.separated {
+  position: relative;
+  margin-top: 9px;
+}
+
+.menu-item.separated::before {
+  position: absolute;
+  top: -5px;
+  right: 6px;
+  left: 6px;
+  height: 1px;
+  background: var(--border);
+  content: "";
+}
+
+.menu-item.has-more {
+  width: 100%;
+}
+
+.menu-item.has-more::after {
+  margin-left: auto;
+  padding-left: 12px;
+  content: "›";
+}
+
 .overlay {
   position: fixed;
   inset: 0;
@@ -2506,4 +2916,223 @@ input {
   border-color: transparent;
   background: #3f6fd1;
   color: #fff;
+}
+
+/* ---------- the margin of the editor ---------- */
+
+.cm-marks .cm-gutterElement {
+  width: 18px;
+  text-align: center;
+  cursor: pointer;
+}
+
+.cm-marks .cm-gutterElement:hover {
+  background: rgb(255 107 129 / 18%);
+}
+
+.line-breakpoint {
+  color: #ff5c73;
+  font-size: 14px;
+}
+
+.line-bookmark {
+  color: #ffd166;
+  font-size: 12px;
+}
+
+/* The buttons that fold a function or a class. */
+.cm-foldGutter .cm-gutterElement {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+}
+
+.cm-foldGutter .cm-gutterElement span[title] {
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  border: 1px solid #7d8296;
+  border-radius: 3px;
+  color: transparent;
+  font-size: 0;
+  background: linear-gradient(#aab0c4, #aab0c4) center / 7px 1px no-repeat;
+}
+
+.cm-foldGutter .cm-gutterElement span[title="Unfold line"] {
+  border-color: #6ea8ff;
+  background:
+    linear-gradient(#6ea8ff, #6ea8ff) center / 7px 1px no-repeat,
+    linear-gradient(#6ea8ff, #6ea8ff) center / 1px 7px no-repeat;
+}
+
+.cm-foldGutter .cm-gutterElement:hover span[title] {
+  border-color: #fff;
+}
+
+/* The editor itself says how a margin is shown, and insists on it. */
+.cm-editor:not(.annotated) .cm-blame {
+  display: none !important;
+}
+
+.blame {
+  display: flex;
+  gap: 8px;
+  padding: 0 10px 0 8px;
+  color: #8e92a3;
+  font-size: 11px;
+  /* As high as a line of code. */
+  line-height: 20px;
+  white-space: nowrap;
+}
+
+.blame-author {
+  overflow: hidden;
+  max-width: 14ch;
+  text-overflow: ellipsis;
+}
+
+.code-author {
+  margin-left: 2.5ch;
+  color: #6b6f7d;
+  font-size: 11px;
+  font-style: italic;
+  user-select: none;
+}
+
+.code-counts {
+  margin-left: 2.5ch;
+  user-select: none;
+}
+
+.code-counts button {
+  margin: 0 1.5ch 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #6b6f7d;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.code-counts button:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.code-counts + .code-author {
+  margin-left: 0.5ch;
+}
+
+.cm-implemented .cm-gutterElement {
+  cursor: pointer;
+}
+
+.implemented {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px 0 2px;
+  color: #aab0c4;
+  font-size: 11px;
+}
+
+.implemented span {
+  width: 14px;
+  height: 14px;
+  border: 1px solid #5fad65;
+  border-radius: 50%;
+  color: #5fad65;
+  font-size: 9px;
+  line-height: 12px;
+  text-align: center;
+}
+
+.docs-toggle[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.doc-block {
+  padding: 2px 0 4px;
+}
+
+.doc {
+  /* Lines of code can be wider than the window, but nobody wants to scroll to read a text. */
+  max-width: min(90ch, calc(100cqw - 150px));
+  padding: 4px 12px;
+  border-left: 3px solid #3f5f4a;
+  color: #a9b8ad;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
+.doc p,
+.doc ul,
+.doc ol,
+.doc pre,
+.doc table,
+.doc blockquote {
+  margin: 6px 0;
+}
+
+.doc h1,
+.doc h2,
+.doc h3,
+.doc h4,
+.doc h5,
+.doc h6 {
+  margin: 8px 0 4px;
+  font-size: 14px;
+}
+
+.doc ul,
+.doc ol {
+  padding-left: 22px;
+}
+
+.doc code,
+.doc pre {
+  color: #c5d3c9;
+  font-family: "JetBrains Mono", Menlo, monospace;
+  font-size: 12px;
+}
+
+.doc pre {
+  overflow-x: auto;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 22%);
+  white-space: pre;
+}
+
+.doc table {
+  border-collapse: collapse;
+}
+
+.doc th,
+.doc td {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.doc dl {
+  margin: 8px 0 2px;
+}
+
+.doc dt {
+  margin-top: 6px;
+  color: #8e92a3;
+  font-size: 12px;
+}
+
+.doc dd {
+  margin: 0 0 0 14px;
+}
+
+.doc-link {
+  color: #6ea8ff;
+  cursor: pointer;
 }

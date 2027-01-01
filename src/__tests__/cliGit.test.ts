@@ -45,6 +45,7 @@ async function start(initial: Partial<Branches> = {}, overrides: Partial<CliApi>
   const api = {
     listBranches: vi.fn(async () => structuredClone(git.state)),
     runGit: vi.fn(async () => {}),
+    listChanges: vi.fn(async () => ({ repository: true, branch: "fix/a", files: [], total: 0 })),
     listPulls: vi.fn(async () => [pull(5), pull(6, { fork: true, draft: true })]),
     openPull: vi.fn(async () => {}),
     ...overrides,
@@ -57,6 +58,7 @@ async function start(initial: Partial<Branches> = {}, overrides: Partial<CliApi>
   panel.setOpen(true);
   panel.show(TARGET);
   await flush();
+  click(byId(root, "git-branches"));
   return { git, api, panel, root, onChanged };
 }
 

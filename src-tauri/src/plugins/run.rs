@@ -31,6 +31,8 @@ pub struct Values<'a> {
     pub line: Option<usize>,
     /// What a panel sends along. Empty for menus and checks.
     pub input: &'a str,
+    /// The file with the breakpoints of the project.
+    pub breakpoints: Option<&'a Path>,
 }
 
 impl Values<'_> {
@@ -47,6 +49,9 @@ impl Values<'_> {
                         "file" => self.file.map(|file| file.to_string_lossy().into_owned()),
                         "line" => self.line.map(|line| line.to_string()),
                         "input" => Some(self.input.to_owned()),
+                        "breakpoints" => self
+                            .breakpoints
+                            .map(|file| file.to_string_lossy().into_owned()),
                         _ => None,
                     };
                     value.unwrap_or_else(|| {
@@ -93,23 +98,7 @@ impl Runs {
         input: Option<String>,
         is_on: impl Fn() -> bool,
     ) -> Result<Done, String> {
-        let [program, rest @ ..] = arguments else {
-            return Err("a command without a program".to_owned());
-        };
-        // Such as `./gradlew`, which is meant to be in the project.
-        let place = if program.contains('/') {
-            directory.join(program)
-        } else {
-            PathBuf::from(program)
-        };
-        let mut child = Command::new(place)
-            .args(rest)
-            .current_dir(directory)
-            .env("PATH", search_path())
-            .env("LC_ALL", "en_US.UTF-8")
-            .env("NO_COLOR", "1")
-            // Of its own, to be able to stop also what it starts.
-            .process_group(0)
+        let mut child = prepared(arguments, directory)?
             .stdin(if input.is_some() {
                 Stdio::piped()
             } else {
@@ -118,7 +107,7 @@ impl Runs {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|error| format!("{program} could not be started: {error}"))?;
+            .map_err(|error| format!("{} could not be started: {error}", arguments[0]))?;
         let id = child.id();
         self.lock().insert(id, (plugin.to_owned(), false));
         if !is_on() {
@@ -156,7 +145,7 @@ impl Runs {
         let stopped = self.lock().remove(&id).is_some_and(|(_, stopped)| stopped);
         let status = status.map_err(|error| error.to_string())?;
         if late {
-            return Err(format!("{program} did not finish in time"));
+            return Err(format!("{} did not finish in time", arguments[0]));
         }
         let text = |reader: Option<Reader>| {
             let bytes = reader.map(Reader::finish).unwrap_or_default();
@@ -180,8 +169,31 @@ impl Runs {
     }
 }
 
+/// A program of a plugin with its arguments, ready to be started in the background.
+pub(super) fn prepared(arguments: &[String], directory: &Path) -> Result<Command, String> {
+    let [program, rest @ ..] = arguments else {
+        return Err("a command without a program".to_owned());
+    };
+    // Such as `./gradlew`, which is meant to be in the project.
+    let place = if program.contains('/') {
+        directory.join(program)
+    } else {
+        PathBuf::from(program)
+    };
+    let mut command = Command::new(place);
+    command
+        .args(rest)
+        .current_dir(directory)
+        .env("PATH", search_path())
+        .env("LC_ALL", "en_US.UTF-8")
+        .env("NO_COLOR", "1")
+        // Of its own, to be able to stop also what it starts.
+        .process_group(0);
+    Ok(command)
+}
+
 /// A program and what it started.
-fn stop(group: u32) {
+pub(super) fn stop(group: u32) {
     let _ = Command::new("/bin/kill")
         .args(["-KILL", &format!("-{group}")])
         .stderr(Stdio::null())

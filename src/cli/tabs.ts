@@ -3,10 +3,10 @@ import type { Target, Tool } from "./api";
 import { fileIcon } from "./plugins/look";
 
 /**
- * What a tab holds: a program, a file in the editor, the list of past chats, something of a
+ * What a tab holds: a program, a file in the editor, its changes, the list of past chats, something of a
  * database, an HTTP request, or a command of a plugin.
  */
-export type TabKind = Tool | "file" | "history" | "table" | "console" | "curl" | "task";
+export type TabKind = Tool | "file" | "diff" | "history" | "table" | "console" | "curl" | "task";
 
 export const TOOLS: Record<TabKind, { label: string; icon: string; color: string }> = {
   shell: { label: "Terminal", icon: "❯", color: "#8be36b" },
@@ -16,6 +16,7 @@ export const TOOLS: Record<TabKind, { label: string; icon: string; color: string
   gemini: { label: "Gemini", icon: "✦", color: "#7aa7ff" },
   opencode: { label: "OpenCode", icon: "▣", color: "#c9a0e8" },
   file: { label: "File", icon: "≡", color: "#8fb0f0" },
+  diff: { label: "Changes", icon: "±", color: "#8be36b" },
   history: { label: "AI Chat History", icon: "↺", color: "#b9bdcb" },
   table: { label: "Table", icon: "▦", color: "#8fc7d4" },
   console: { label: "Console", icon: "⌗", color: "#e0c58a" },
@@ -59,11 +60,24 @@ export function cleanTitle(title: string): string | null {
   return title.replace(/^[^\p{L}\p{N}~/]+/u, "").trim() || null;
 }
 
+/** The tab on which the wheel of the mouse went down. The tabs can be drawn again before it comes up. */
+let pressed: number | null = null;
+
 export function renderTabs(props: TabsProps): HTMLElement[] {
   return [
     h(
       "div",
-      { class: "tab-list", role: "tablist", "data-tauri-drag-region": true },
+      {
+        class: "tab-list",
+        role: "tablist",
+        "data-tauri-drag-region": true,
+        on: {
+          // A mouse has only a wheel that turns up and down.
+          wheel: (event) => {
+            if (!event.deltaX) (event.currentTarget as HTMLElement).scrollLeft += event.deltaY;
+          },
+        },
+      },
       ...props.tabs.map((tab) => {
         const active = tab.id === props.active;
         const title = tabTitle(tab);
@@ -75,6 +89,15 @@ export function renderTabs(props: TabsProps): HTMLElement[] {
             data: { id: tab.id },
             on: {
               pointerdown: (event) => props.drag(event, event.currentTarget as HTMLElement),
+              // The wheel closes it, as in a browser. Without this the page would begin to scroll by itself.
+              mousedown: (event) => {
+                if (event.button !== 1) return;
+                event.preventDefault();
+                pressed = tab.id;
+              },
+              mouseup: (event) => {
+                if (event.button === 1 && pressed === tab.id) props.close(tab.id);
+              },
               contextmenu: (event) => {
                 event.preventDefault();
                 props.menu(tab.id, event.currentTarget as HTMLElement, { x: event.clientX, y: event.clientY });

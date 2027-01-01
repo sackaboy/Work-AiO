@@ -5,7 +5,8 @@ use std::{
 };
 
 use work_noti::files::{
-    copy_entry, list_directory, locate_entry, read_file, rename_entry, trash_entry, write_file,
+    copy_entry, create_entry, find_files, list_directory, locate_entry, read_file, read_image,
+    rename_entry, trash_entry, write_file,
 };
 
 /// A folder that holds a project (`repo`) and a file next to it.
@@ -104,6 +105,62 @@ fn stays_inside_the_project_and_out_of_git() {
 }
 
 #[test]
+fn finds_the_files_that_a_terminal_names() {
+    let folder = TestFolder::new("find");
+    let repo = folder.repo();
+    let secret = folder.0.join("secret.txt").canonicalize().unwrap();
+    // The terminal is in a folder of the repository.
+    let place = repo.join("thư mục");
+    let paths = [
+        "tệp.ts",
+        FILE,
+        repo.join(FILE).to_str().unwrap(),
+        "~/secret.txt",
+        secret.to_str().unwrap(),
+        ".git/config",
+        "thư mục",
+        "missing.txt",
+    ]
+    .map(str::to_owned);
+
+    let found = find_files(&place, &folder.0, &paths);
+
+    let inside: Vec<_> = found
+        .iter()
+        .map(|file| file.as_ref().map(|file| file.inside.as_deref()))
+        .collect();
+    assert_eq!(
+        inside,
+        [
+            Some(Some(FILE)),
+            Some(Some(FILE)),
+            Some(Some(FILE)),
+            Some(None),
+            Some(None),
+            Some(None),
+            None,
+            None
+        ]
+    );
+    let outside = found[3].as_ref().unwrap();
+    assert_eq!(outside.path, secret.to_str().unwrap());
+    assert!(outside.modified > 0);
+}
+
+#[test]
+fn reads_images_and_nothing_else() {
+    let folder = TestFolder::new("image");
+    let image = folder.0.join("a.png");
+    fs::write(&image, b"\x89PNG\0\0").unwrap();
+    assert_eq!(read_image(&image).unwrap(), b"\x89PNG\0\0");
+    let fake = folder.0.join("b.png");
+    fs::write(&fake, "secret").unwrap();
+    for file in [fake, folder.0.clone(), folder.0.join("missing.png")] {
+        assert!(read_image(&file).is_err(), "read {}", file.display());
+    }
+}
+
+#[test]
 fn refuses_binary_and_very_large_files() {
     let folder = TestFolder::new("kinds");
     fs::write(folder.repo().join("a.png"), b"\x89PNG\0\0").unwrap();
@@ -149,6 +206,10 @@ fn lists_a_folder_with_paths_that_can_be_opened() {
     assert_eq!(names(repo.clone(), Some("thư mục")), [row(FILE, false)]);
     // A project inside of a repository starts at its own folder.
     assert_eq!(names(repo.join("thư mục"), None), [row(FILE, false)]);
+    let place = |directory: PathBuf, path| list_directory(&directory, path).unwrap().path;
+    assert_eq!(place(repo.clone(), None), "");
+    assert_eq!(place(repo.clone(), Some("")), "");
+    assert_eq!(place(repo.join("thư mục"), None), "thư mục");
     // Below a link that leads up, every path gets longer instead of going in circles.
     symlink(".", repo.join("loop")).unwrap();
     let below = names(repo.clone(), Some("loop"));
@@ -258,6 +319,79 @@ fn copies_next_to_what_is_there_and_never_over_it() {
     fs::create_dir_all(other.join(".git")).unwrap();
     assert_eq!(copy_entry(&repo, FILE, &other, "").unwrap(), "tệp.ts");
     assert!(other.join("tệp.ts").exists());
+}
+
+#[test]
+fn creates_files_and_folders_without_replacing_anything() {
+    let folder = TestFolder::new("create");
+    let repo = folder.repo();
+    symlink("missing", repo.join("link")).unwrap();
+    let create =
+        |place: &str, name: &str, folder| create_entry(&repo, place, &[], name, folder, "");
+
+    assert_eq!(create("", "a.ts", false).unwrap(), "a.ts");
+    assert_eq!(fs::read_to_string(repo.join("a.ts")).unwrap(), "");
+    assert_eq!(create("thư mục", "mới", true).unwrap(), "thư mục/mới");
+    assert_eq!(
+        create("thư mục/mới", "b.ts", false).unwrap(),
+        "thư mục/mới/b.ts"
+    );
+    assert!(repo.join("thư mục/mới/b.ts").is_file());
+
+    for is_folder in [false, true] {
+        for name in ["tệp.ts", "mới"] {
+            let error = create("thư mục", name, is_folder).unwrap_err();
+            assert!(error.contains("already exists"), "{error}");
+        }
+        // Also not through a link that leads nowhere yet.
+        assert!(create("", "link", is_folder).is_err());
+        for name in ["", "  ", ".", "..", "x/y", "../x", ".git", ".GIT", "x\0"] {
+            assert!(create("", name, is_folder).is_err(), "{name:?}");
+        }
+        for place in ["..", ".git", "no folder", FILE] {
+            assert!(create(place, "x", is_folder).is_err(), "{place}");
+        }
+    }
+    assert_eq!(fs::read_to_string(repo.join(FILE)).unwrap(), "một\r\nhai");
+    assert!(!repo.join("missing").exists());
+}
+
+#[test]
+fn creates_the_folders_above_a_new_file() {
+    let folder = TestFolder::new("create-above");
+    let repo = folder.repo();
+    symlink(&folder.0, repo.join("up")).unwrap();
+    let create = |above: &[&str], name: &str, is_folder, text: &str| {
+        let above: Vec<String> = above.iter().map(|part| part.to_string()).collect();
+        create_entry(&repo, "thư mục", &above, name, is_folder, text)
+    };
+
+    let path = "thư mục/com/shop/A.java";
+    assert_eq!(
+        create(&["com", "shop"], "A.java", false, "a\n"),
+        Ok(path.to_owned())
+    );
+    assert_eq!(fs::read_to_string(repo.join(path)).unwrap(), "a\n");
+    // Those that are there already are used, and nothing in them is replaced.
+    assert!(create(&["com"], "order", true, "").is_ok());
+    let error = create(&["com", "shop"], "A.java", false, "b").unwrap_err();
+    assert!(error.contains("already exists"), "{error}");
+    assert_eq!(fs::read_to_string(repo.join(path)).unwrap(), "a\n");
+
+    // A wrong name leaves no folders behind.
+    for (above, name) in [
+        (["new", ".."], "a"),
+        (["new", ""], "a"),
+        (["new", "b"], ".git"),
+    ] {
+        assert!(create(&above, name, false, "").is_err());
+    }
+    assert!(!repo.join("thư mục/new").exists());
+    // Neither a file nor a link can lead somewhere else.
+    assert!(create(&["tệp.ts"], "a", false, "").is_err());
+    assert!(create_entry(&repo, "", &["up".to_owned()], "a", false, "").is_err());
+    assert!(create_entry(&repo, "", &[".git".to_owned()], "a", false, "").is_err());
+    assert!(!folder.0.join("a").exists());
 }
 
 #[test]

@@ -3,9 +3,11 @@ import { field, openDialog } from "../../dialog";
 import { openConfirmDialog, openMoveDialog, openNameDialog } from "../../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../../dom";
 import type { Folder } from "../../types";
+import { formatDateTime, formatRelative } from "../../format";
 import { type MenuItem, openMenu } from "../menu";
 import type { SidePanel } from "../panel";
-import type { CodeSource, CurlApi, ImportFolder, SavedCurl, SavedRequest } from "./api";
+import { plain } from "../spaces";
+import type { CodeSource, CurlApi, ImportFolder, SavedCurl, SavedRequest, SentRequest } from "./api";
 import { type Format, FORMATS, writeCollection } from "./export";
 import { countRequests, readCollection } from "./import";
 import { codeName, withPaths } from "./pane";
@@ -14,18 +16,28 @@ export interface CurlPanelEvents {
   open(saved: SavedRequest): void;
   /** A request that is not kept yet. */
   create(): void;
+  openSamples(): void;
   renamed(id: number, name: string): void;
   openCode(source: CodeSource): void;
+  /** One of the history. */
+  openSent(sent: SentRequest): void;
 }
 
 const MAX_IMPORT_BYTES = 20_000_000;
 
-/** The requests that the user keeps, in folders. They are the same in all projects. */
+const VIEWS = { saved: "Saved", history: "History" };
+type View = keyof typeof VIEWS;
+
+/** The requests that the user keeps, in folders, and those that were sent. They are the same in all projects. */
 export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPanelEvents): SidePanel {
+  let view: View = "saved";
   let saved: SavedCurl | null = null;
+  let sent: SentRequest[] | null = null;
   let error: string | null = null;
   let open = false;
   const closed = new Set<number>();
+  /** The same during a search, which begins with all folders open. */
+  const closedFound = new Set<number>();
 
   const file = h("input", {
     type: "file",
@@ -39,17 +51,41 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     type: "button",
     class: "icon-button files-follow",
     testid: "curl-add",
-    title: "New, import or export",
-    "aria-label": "New, import or export",
+    title: "New, sample variables, import or export",
+    "aria-label": "New, sample variables, import or export",
     text: "＋",
     on: {
       click: () =>
         openMenu(host, add, [
           { label: "New request", testid: "curl-new-request", run: events.create },
           { label: "New folder…", testid: "curl-new-folder", run: () => newFolder(null) },
+          { label: "Sample variables", testid: "curl-open-samples", run: events.openSamples },
           { label: "Import…", testid: "curl-import", run: () => file.click() },
           { label: "Export all…", testid: "curl-export", run: () => exportFile("CarsonCurl", (all) => folderOf(all, null, "CarsonCurl")) },
         ]),
+    },
+  });
+  const tabs = Object.entries(VIEWS).map(([key, text]) =>
+    h("button", {
+      type: "button",
+      class: "curl-tab",
+      role: "tab",
+      testid: `curl-view-${key}`,
+      text,
+      on: { click: () => showView(key as View) },
+    }),
+  );
+  const search = h("input", {
+    type: "search",
+    class: "space-search",
+    testid: "curl-search",
+    autocomplete: "off",
+    spellcheck: "false",
+    on: {
+      input: () => {
+        closedFound.clear();
+        render();
+      },
     },
   });
   const list = h("div", { class: "side-list", role: "tree", "aria-label": "Requests" });
@@ -58,13 +94,30 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     { class: "side-view", "aria-label": "Curl", testid: "curl-panel", hidden: true },
     h("div", { class: "changes-heading" }, h("span", { text: "CarsonCurl" }), add),
     file,
+    h("div", { class: "curl-tabs curl-views", role: "tablist" }, ...tabs),
+    h("div", { class: "search-row curl-search" }, search),
     list,
   );
+
+  function showView(next: View): void {
+    if (next === view) return;
+    view = next;
+    error = null;
+    render();
+    void load();
+  }
+
+  /** So that what was added is on screen. */
+  function showAll(): void {
+    view = "saved";
+    search.value = "";
+  }
 
   async function load(): Promise<void> {
     if (!open) return;
     try {
-      saved = await api.listCurl();
+      if (view === "history") sent = await api.listCurlHistory();
+      else saved = await api.listCurl();
       error = null;
     } catch (thrown) {
       error = errorMessage(thrown);
@@ -101,8 +154,10 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
       ...children,
     );
 
+  const closedNow = (): Set<number> => (plain(search.value) ? closedFound : closed);
+
   function folderRow(folder: Folder, depth: number): HTMLElement {
-    const expanded = !closed.has(folder.id);
+    const expanded = !closedNow().has(folder.id);
     return row(
       `folder:${folder.id}`,
       depth,
@@ -111,7 +166,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
         testid: "curl-folder-row",
         expanded,
         click() {
-          if (!closed.delete(folder.id)) closed.add(folder.id);
+          if (!closedNow().delete(folder.id)) closedNow().add(folder.id);
           render();
         },
         menu: [
@@ -161,28 +216,84 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
     );
   }
 
-  function rowsOf({ folders, requests }: SavedCurl, parent: number | null, depth: number): HTMLElement[] {
+  function sentRow(item: SentRequest): HTMLElement {
+    const { method, url, status } = item;
+    return row(
+      `sent:${item.id}`,
+      0,
+      `${method} ${url}\n${item.name}\n${formatDateTime(item.sent_at)}`,
+      {
+        testid: "curl-history-row",
+        click: () => events.openSent(item),
+        menu: [
+          { label: "Delete", testid: "curl-history-delete", run: () => void deleteSent(item.id) },
+          { label: "Clear history…", testid: "curl-history-clear", run: clearHistory },
+        ],
+      },
+      h("span", { class: `curl-method ${method.toLowerCase()}`, text: method }),
+      h(
+        "span",
+        { class: "curl-sent" },
+        h("span", { class: "curl-sent-url", text: url }),
+        h(
+          "span",
+          { class: "curl-sent-more" },
+          formatRelative(item.sent_at),
+          h("span", {
+            class: `curl-status ${status !== null && status < 400 ? "good" : "error"}`,
+            text: status === null ? "No answer" : String(status),
+          }),
+        ),
+      ),
+    );
+  }
+
+  /** What is in a folder and has `wanted` in its name, its address or the name of a folder. */
+  function rowsOf(all: SavedCurl, parent: number | null, depth: number, wanted: string): HTMLElement[] {
+    const has = (text: string): boolean => plain(text).includes(wanted);
     return [
-      ...folders
+      ...all.folders
         .filter((folder) => folder.parent_id === parent)
-        .flatMap((folder) => [
-          folderRow(folder, depth),
-          ...(closed.has(folder.id) ? [] : rowsOf({ folders, requests }, folder.id, depth + 1)),
-        ]),
-      ...requests.filter((item) => item.folder_id === parent).map((item) => requestRow(item, depth)),
+        .flatMap((folder) => {
+          const isFound = has(folder.name);
+          const isClosed = closedNow().has(folder.id);
+          const inner = isFound && isClosed ? [] : rowsOf(all, folder.id, depth + 1, isFound ? "" : wanted);
+          if (!isFound && !inner.length) return [];
+          return [folderRow(folder, depth), ...(isClosed ? [] : inner)];
+        }),
+      ...all.requests
+        .filter((item) => item.folder_id === parent && (has(item.name) || has(item.request.url)))
+        .map((item) => requestRow(item, depth)),
     ];
   }
 
   function render(): void {
+    for (const tab of tabs) {
+      const active = tab.dataset.testid === `curl-view-${view}`;
+      tab.classList.toggle("active", active);
+      tab.setAttribute("aria-selected", String(active));
+    }
+    search.placeholder = view === "history" ? "Search by address" : "Search by name, address or folder";
+    search.setAttribute("aria-label", search.placeholder);
     const focused = focusKey(document.activeElement);
-    const rows = saved ? rowsOf(saved, null, 0) : [];
+    const wanted = plain(search.value);
+    const rows =
+      view === "history"
+        ? (sent ?? []).filter((item) => plain(item.url).includes(wanted)).map(sentRow)
+        : saved
+          ? rowsOf(saved, null, 0, wanted)
+          : [];
     const note =
       error ??
-      (!saved
+      (!(view === "history" ? sent : saved)
         ? "Reading requests…"
         : rows.length
           ? null
-          : "Nothing is saved yet. Press ▶ next to an HTTP annotation in the code, or ＋ here, and then Save. ＋ also imports files of Hoppscotch, Postman and OpenAPI.");
+          : wanted
+            ? `No request matches “${search.value.trim()}”.`
+            : view === "history"
+              ? "Nothing was sent yet. Requests are listed here when you press Send."
+              : "Nothing is saved yet. Press ▶ next to an HTTP annotation in the code, or ＋ here, and then Save. ＋ also imports files of Hoppscotch, Postman and OpenAPI.");
     list.replaceChildren(note ? h("p", { class: "changes-note", testid: "curl-note", text: note }) : "", ...rows);
     if (document.activeElement === document.body) findByFocusKey(list, focused)?.focus();
   }
@@ -196,6 +307,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
       if (chosen.size > MAX_IMPORT_BYTES) throw new Error("This file is larger than 20 MB.");
       const { folders, notes } = await readCollection(await chosen.text());
       await api.importCurl(folders);
+      showAll();
       const count = folders.reduce((sum, folder) => sum + countRequests(folder), 0);
       const names = folders.map((folder) => `“${folder.name}”`).join(", ");
       lines = [`Added ${count} ${count === 1 ? "request" : "requests"} in ${names}.`, ...notes];
@@ -267,6 +379,7 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
       submit: async (name) => {
         await api.saveCurlFolder({ id: null, parent_id: parent, name });
         if (parent !== null) closed.delete(parent);
+        showAll();
         await load();
       },
     });
@@ -344,6 +457,28 @@ export function createCurlPanel(api: CurlApi, host: HTMLElement, events: CurlPan
       confirmLabel: "Delete",
       confirm: async () => {
         await api.deleteCurlRequest(item.id!);
+        await load();
+      },
+    });
+  }
+
+  async function deleteSent(id: number): Promise<void> {
+    try {
+      await api.deleteCurlHistory(id);
+      await load();
+    } catch (thrown) {
+      error = errorMessage(thrown);
+      render();
+    }
+  }
+
+  function clearHistory(): void {
+    openConfirmDialog(host, {
+      title: "Clear history?",
+      message: "All requests in the history are deleted. Saved requests are kept. This cannot be undone.",
+      confirmLabel: "Clear",
+      confirm: async () => {
+        await api.deleteCurlHistory(null);
         await load();
       },
     });

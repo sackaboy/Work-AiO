@@ -2,7 +2,7 @@ import { errorMessage } from "../api";
 import { openConfirmDialog, openNameDialog } from "../bookmarkDialogs";
 import { findByFocusKey, focusKey, h } from "../dom";
 import { formatDateTime, formatRelative } from "../format";
-import type { Account, Branch, Branches, CliApi, GitAction, PullRequest, Target } from "./api";
+import type { Account, Branch, Branches, CliApi, Commit, CommitFile, GitAction, PullRequest, Target } from "./api";
 import { createCommitView } from "./commit";
 import { createLogView } from "./log";
 import type { SidePanel } from "./panel";
@@ -21,11 +21,19 @@ const ACCOUNTS: Record<Account, string> = {
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-/** Branches and pull requests of the current project, and what can be done with them. */
-export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => void): SidePanel {
+/** Changes, branches and pull requests of the current project, and what can be done with them. */
+export function createGitPanel(
+  api: CliApi,
+  host: HTMLElement,
+  onChanged: () => void,
+  /** The branch that the changes are on, each time they are read. */
+  onBranch: (branch: string | null) => void = () => {},
+  /** Shows what changed in a file, since the last commit or in one. */
+  onOpen: (file: CommitFile, commit?: Commit) => void = () => {},
+): SidePanel {
   let target: Target | null = null;
   let open = false;
-  let view: "branches" | "pulls" | "commit" | "history" = "branches";
+  let view: "branches" | "pulls" | "commit" | "history" = "commit";
   let data: Branches | null = null;
   let pulls: PullRequest[] | null = null;
   let pullsError: string | null = null;
@@ -80,8 +88,8 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
   const filterRow = h("div", { class: "search-row git-filter" }, filter, newBranch);
   const list = h("div", { class: "side-list", testid: "git-list" });
   const footer = h("div", { class: "git-footer" });
-  const commit = createCommitView(api, (action) => run(action, "Committing…"));
-  const log = createLogView(api);
+  const commit = createCommitView(api, host, run, onBranch, onOpen);
+  const log = createLogView(api, onOpen);
   const element = h(
     "section",
     { class: "side-view git", "aria-label": "Git", testid: "git", hidden: true },
@@ -371,7 +379,7 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       ),
     );
     const unfinished = data?.merging
-      ? "A merge is not finished. Resolve the conflicts, then commit under Commit, or abort it."
+      ? "A merge is not finished. Resolve the conflicts, then commit under Changes, or abort it."
       : data?.rebasing
         ? "A rebase is not finished. Resolve the conflicts, then continue it, or abort it."
         : null;
@@ -386,10 +394,10 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     message.hidden = !busy && !failed && !unfinished;
     message.classList.toggle("error", !busy && failed);
     tabs.replaceChildren(
+      sideTab("commit", data?.changed ? `Changes ${data.changed}` : "Changes"),
+      sideTab("history", "History"),
       sideTab("branches", "Branches"),
       sideTab("pulls", "Pull Requests"),
-      sideTab("commit", data?.changed ? `Commit ${data.changed}` : "Commit"),
-      sideTab("history", "History"),
     );
     commit.element.hidden = !usable || view !== "commit";
     log.element.hidden = !usable || view !== "history";
@@ -397,10 +405,11 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
     commit.setState({ branch: current, merging: data?.merging === true, busy: busy !== null });
     filterRow.hidden = !usable || view !== "branches";
     newBranch.disabled = busy !== null;
+    const what = view === "commit" ? "changes" : "branches";
     const note = !target
-      ? "Choose a project to see its branches."
+      ? `Choose a project to see its ${what}.`
       : !data
-        ? "Reading branches…"
+        ? `Reading ${what}…`
         : usable
           ? null
           : "This folder is not a git repository.";
@@ -427,7 +436,8 @@ export function createGitPanel(api: CliApi, host: HTMLElement, onChanged: () => 
       readError = null;
       if (!same) render();
       if (view === "pulls" && !pulls && !pullsError && !pullsLoading) void loadPulls();
-      if (view === "commit") void commit.load();
+      // Waited for, so that a slow repository does not pile up work.
+      if (view === "commit") await commit.load();
       if (view === "history") void log.load();
     } catch (thrown) {
       if (mine !== turn) return;

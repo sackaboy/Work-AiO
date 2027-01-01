@@ -4,7 +4,7 @@
 //! analysed, so names that several classes share are ranked by likelihood.
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     io::{BufRead, BufReader, Read},
     path::{Component, Path, PathBuf},
     process::Stdio,
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     endpoints::{Endpoint, list_endpoints},
-    git_changes::git,
+    git_changes::{git, git_error},
     spaces::repository_root,
 };
 
@@ -59,7 +59,7 @@ pub struct SymbolQuery {
     pub name: String,
     pub path: String,
     pub line: usize,
-    /// `service` in `service.create()`.
+    /// `service` in `service.create()`. Empty when it is no name, as in `find().create()`.
     pub qualifier: Option<String>,
 }
 
@@ -88,6 +88,14 @@ pub struct Names {
     /// Classes, interfaces and the like.
     pub types: Vec<Symbol>,
     pub endpoints: Vec<Endpoint>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+pub struct Paths {
+    /// Folders come first and end with a slash.
+    pub paths: Vec<String>,
+    /// Can be more than `paths` holds.
+    pub total: usize,
 }
 
 // ---------- what a line of code declares ----------
@@ -495,44 +503,115 @@ pub fn list_names(directory: &Path) -> Result<Names, String> {
     })
 }
 
-fn files_and_types(directory: &Path) -> Result<(Vec<String>, Vec<Symbol>), String> {
-    let (root, tracked) = root_of(directory);
-    let list = |arguments: &[&str]| -> Result<Vec<String>, String> {
-        let output = git(&root)
-            .args(arguments)
-            .output()
-            .map_err(|error| error.to_string())?;
-        Ok(String::from_utf8_lossy(&output.stdout)
-            .split('\0')
-            .filter(|path| !path.is_empty())
-            .map(str::to_owned)
-            .collect())
-    };
-    let mut files = if tracked {
-        let deleted: HashSet<String> = list(&["ls-files", "-z", "--deleted"])?
-            .into_iter()
-            .collect();
-        let mut files = list(&[
+/// Every file and folder of the project, for the search in Files.
+/// Ignored folders are named, but not what is in them.
+pub fn list_paths(directory: &Path) -> Result<Paths, String> {
+    let directory = directory
+        .canonicalize()
+        .map_err(|error| error.to_string())?;
+    let (root, tracked) = root_of(&directory);
+    let mut paths = list_files(&root, tracked)?;
+    if tracked {
+        paths.extend(git_paths(
+            &root,
+            &[
+                "ls-files",
+                "-z",
+                "--others",
+                "--ignored",
+                "--exclude-standard",
+                "--directory",
+            ],
+        )?);
+    }
+    // Git lists submodules and links like files, also when they are folders in the tree.
+    for path in &mut paths {
+        if !path.ends_with('/') && root.join(path.as_str()).is_dir() {
+            path.push('/');
+        }
+    }
+    // The project can be a folder further down in the repository.
+    let project = directory.strip_prefix(&root).unwrap_or(Path::new(""));
+    let mut folders = BTreeSet::new();
+    let mut files = BTreeSet::new();
+    for path in &paths {
+        let place = Path::new(path.trim_end_matches('/'));
+        if !place.starts_with(project) {
+            continue;
+        }
+        let is_folder = path.ends_with('/');
+        if !is_folder {
+            files.insert(path.clone());
+        }
+        folders.extend(
+            place
+                .ancestors()
+                .skip(usize::from(!is_folder))
+                .take_while(|folder| *folder != project)
+                .map(|folder| format!("{}/", folder.display())),
+        );
+    }
+    Ok(Paths {
+        total: folders.len() + files.len(),
+        paths: folders.into_iter().chain(files).take(MAX_NAMES).collect(),
+    })
+}
+
+/// Runs a git command that prints paths with a zero byte after each.
+fn git_paths(root: &Path, arguments: &[&str]) -> Result<Vec<String>, String> {
+    let output = git(root)
+        .args(arguments)
+        .output()
+        .map_err(|error| error.to_string())?;
+    // With 1, `git grep` only says that there is nothing.
+    if !matches!(output.status.code(), Some(0 | 1)) {
+        return Err(git_error(&output.stderr));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// Files that are not ignored. A repository inside this one is a path with a slash at the end.
+fn list_files(root: &Path, tracked: bool) -> Result<Vec<String>, String> {
+    if !tracked {
+        return git_paths(
+            root,
+            &[
+                "grep",
+                "--no-index",
+                "--exclude-standard",
+                "--files-with-matches",
+                "--null",
+                "-e",
+                "",
+            ],
+        );
+    }
+    let deleted: HashSet<String> = git_paths(root, &["ls-files", "-z", "--deleted"])?
+        .into_iter()
+        .collect();
+    let mut files = git_paths(
+        root,
+        &[
             "ls-files",
             "-z",
             "--cached",
             "--others",
             "--exclude-standard",
             "--deduplicate",
-        ])?;
-        files.retain(|path| !deleted.contains(path) && !path.ends_with('/'));
-        files
-    } else {
-        list(&[
-            "grep",
-            "--no-index",
-            "--exclude-standard",
-            "--files-with-matches",
-            "--null",
-            "-e",
-            "",
-        ])?
-    };
+        ],
+    )?;
+    files.retain(|path| !deleted.contains(path));
+    Ok(files)
+}
+
+fn files_and_types(directory: &Path) -> Result<(Vec<String>, Vec<Symbol>), String> {
+    let (root, tracked) = root_of(directory);
+    let mut files = list_files(&root, tracked)?;
+    files.retain(|path| !path.ends_with('/'));
     files.truncate(MAX_NAMES);
 
     let mut types = Vec::new();
@@ -668,7 +747,7 @@ pub fn find_symbol(directory: &Path, query: &SymbolQuery) -> Result<SymbolResult
         [only] => context.owner.is_none() || only.0 >= SURE,
         [first, second, ..] => {
             first.0 >= SURE && (second.0 < first.0 || second.1.path == first.1.path)
-                || first.0 >= NEAR && second.0 < NEAR
+                || first.0 >= NEAR && second.0 < NEAR && !context.is_unknown_object()
         }
     };
     // What an interface asks for is written in the classes that implement it.
@@ -695,9 +774,9 @@ pub fn find_symbol(directory: &Path, query: &SymbolQuery) -> Result<SymbolResult
     Ok(result)
 }
 
-/// The field `name` in the class `owner`, for `getName`, `setName` and `isName`.
+/// The field `name` in the class `owner`, for `getName`, `setName`, `isName` and `withName`.
 fn generated_for(directory: &Path, owner: &str, method: &str) -> Result<Option<Hit>, String> {
-    let Some(property) = ["get", "set", "is"]
+    let Some(property) = ["get", "set", "is", "with"]
         .iter()
         .find_map(|start| method.strip_prefix(start))
         .filter(|rest| rest.starts_with(char::is_uppercase))
@@ -724,7 +803,10 @@ fn generated_for(directory: &Path, owner: &str, method: &str) -> Result<Option<H
                     let names = declared(text, family);
                     names
                         .iter()
-                        .any(|(name, kind)| *name == field && *kind == Kind::Member)
+                        // Lombok can make them private, so that nothing is written before the type.
+                        .any(|(name, kind)| {
+                            *name == field && matches!(kind, Kind::Member | Kind::Local)
+                        })
                 });
             if is_field {
                 found = Some(hit(path, line, byte, text));
@@ -780,24 +862,54 @@ pattern!(
     r#"(?s)\b(?:import|export)\s+([^;'"]*?)\s+from\s+['"]([^'"]+)['"]"#
 );
 
+/// The type of a variable, as it is written where the variable is declared.
+fn type_of(name: &str, source: &str, line: usize) -> Option<String> {
+    let name = regex::escape(name);
+    let declared = [
+        format!(r"\b([A-Z][\w$]*)(?:<[^;=(){{}}]*>)?(?:\[\])?\s+{name}\b"),
+        format!(r"\b{name}\??\s*:\s*([A-Z][\w$]*)"),
+        format!(
+            r"\b(?:var|val|let|const|auto)\s+(?:mut\s+)?{name}\s*=\s*(?:await\s+)?(?:new\s+)?([A-Z][\w$]*)"
+        ),
+    ];
+    let assigned = [format!(r"\b{name}\s*=\s*(?:new\s+)?([A-Z][\w$]*)")];
+    // Other methods can have another variable of that name: the closest one above is in effect.
+    let closest = |patterns: &[String]| {
+        patterns
+            .iter()
+            .filter_map(|pattern| Regex::new(pattern).ok())
+            .flat_map(|pattern| {
+                pattern
+                    .captures_iter(source)
+                    .filter_map(|found| {
+                        let kind = found.get(1)?;
+                        let at = source[..kind.start()].matches('\n').count() + 1;
+                        let distance = if at <= line {
+                            line - at
+                        } else {
+                            1_000_000 + at
+                        };
+                        Some((distance, kind.as_str().to_owned()))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, kind)| kind)
+    };
+    closest(&declared).or_else(|| closest(&assigned))
+}
+
 impl<'a> Context<'a> {
     fn new(query: &'a SymbolQuery, source: &str) -> Self {
         let qualifier = query
             .qualifier
             .as_deref()
-            .filter(|word| !matches!(*word, "this" | "self" | "super"));
+            .filter(|word| !matches!(*word, "" | "this" | "self" | "super"));
         let owner = qualifier.and_then(|word| {
             if word.starts_with(char::is_uppercase) {
                 return Some(word.to_owned());
             }
-            let word = regex::escape(word);
-            [
-                format!(r"\b([A-Z][\w$]*)(?:<[^;=(){{}}]*>)?(?:\[\])?\s+{word}\b"),
-                format!(r"\b{word}\??\s*:\s*([A-Z][\w$]*)"),
-                format!(r"\b{word}\s*=\s*(?:new\s+)?([A-Z][\w$]*)"),
-            ]
-            .iter()
-            .find_map(|pattern| Some(Regex::new(pattern).ok()?.captures(source)?[1].to_owned()))
+            type_of(word, source, query.line)
         });
         let wanted = owner.as_deref().unwrap_or(&query.name);
         let mut imported = Vec::new();
@@ -826,6 +938,16 @@ impl<'a> Context<'a> {
             imported,
             owner,
         }
+    }
+
+    /// There is something before the dot, and nothing tells what it is.
+    fn is_unknown_object(&self) -> bool {
+        self.owner.is_none()
+            && self
+                .query
+                .qualifier
+                .as_deref()
+                .is_some_and(|word| !matches!(word, "this" | "self" | "super"))
     }
 
     fn score(&self, hit: &Hit) -> i32 {

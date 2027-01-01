@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     git_changes::{ChangedFile, FileStatus, changed_files, git},
     git_host::{Account, Remote},
+    git_worktree,
     spaces::{current_branch, repository_root},
 };
 
@@ -97,6 +98,18 @@ pub enum GitAction {
         number: u64,
         branch: String,
         fork: bool,
+    },
+    /// Puts a file back as it is in the last commit.
+    Discard {
+        path: String,
+        status: FileStatus,
+    },
+    /// A path that ends with a slash is a folder.
+    IgnorePath {
+        path: String,
+    },
+    IgnoreExtension {
+        extension: String,
     },
 }
 
@@ -288,6 +301,13 @@ pub fn run_action(directory: &Path, action: &GitAction, account: Account) -> Res
             }
             run(git(&root).args(["switch", "--create", &local, "FETCH_HEAD"]))
         }
+        GitAction::Discard { path, status } => {
+            git_worktree::discard(&root, path, *status).map(drop)
+        }
+        GitAction::IgnorePath { path } => git_worktree::ignore_path(&root, path),
+        GitAction::IgnoreExtension { extension } => {
+            git_worktree::ignore_extension(&root, extension)
+        }
     }
 }
 
@@ -449,7 +469,7 @@ fn has_markers(file: &Path) -> bool {
     })
 }
 
-fn remotes(root: &Path) -> Result<Vec<String>, String> {
+pub(crate) fn remotes(root: &Path) -> Result<Vec<String>, String> {
     Ok(text(git(root).arg("remote"))?
         .lines()
         .map(str::to_owned)
@@ -483,7 +503,7 @@ fn default_branch(root: &Path, remotes: &[String], branches: &[Branch]) -> Optio
         })
 }
 
-fn is_merging(root: &Path) -> bool {
+pub(crate) fn is_merging(root: &Path) -> bool {
     succeeds(git(root).args(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]))
 }
 
@@ -547,7 +567,7 @@ fn online(root: &Path, account: Account) -> Command {
     command
 }
 
-fn succeeds(command: &mut Command) -> bool {
+pub(crate) fn succeeds(command: &mut Command) -> bool {
     output_of(command).is_ok_and(|output| output.status.success())
 }
 
@@ -557,7 +577,7 @@ pub(crate) fn text(command: &mut Command) -> Result<String, String> {
     finish(output).map(|()| text)
 }
 
-fn finish(output: Output) -> Result<(), String> {
+pub(crate) fn finish(output: Output) -> Result<(), String> {
     if output.status.success() {
         Ok(())
     } else {
@@ -584,7 +604,7 @@ pub(crate) fn output_of(command: &mut Command) -> Result<Output, String> {
 }
 
 /// Like `output_of`, with something to read for the program.
-fn output_with(
+pub(crate) fn output_with(
     command: &mut Command,
     input: Option<String>,
     timeout: Duration,
@@ -641,7 +661,25 @@ impl Reader {
     }
 
     /// Keeps only the start of what is printed, but reads all of it.
-    pub(crate) fn limited(mut stream: impl Read + Send + 'static, limit: usize) -> Self {
+    pub(crate) fn limited(stream: impl Read + Send + 'static, limit: usize) -> Self {
+        Self::collect(stream, move |kept, next| {
+            let room = limit.saturating_sub(kept.len());
+            kept.extend_from_slice(&next[..next.len().min(room)]);
+        })
+    }
+
+    /// Keeps only the end of what is printed.
+    pub(crate) fn last(stream: impl Read + Send + 'static, limit: usize) -> Self {
+        Self::collect(stream, move |kept, next| {
+            kept.extend_from_slice(next);
+            kept.drain(..kept.len().saturating_sub(limit));
+        })
+    }
+
+    fn collect(
+        mut stream: impl Read + Send + 'static,
+        keep: impl Fn(&mut Vec<u8>, &[u8]) + Send + 'static,
+    ) -> Self {
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let (end, ended) = channel();
         let target = bytes.clone();
@@ -649,8 +687,7 @@ impl Reader {
             let mut buffer = [0; 16 * 1024];
             while let Ok(count @ 1..) = stream.read(&mut buffer) {
                 let mut target = target.lock().unwrap_or_else(PoisonError::into_inner);
-                let room = limit.saturating_sub(target.len());
-                target.extend_from_slice(&buffer[..count.min(room)]);
+                keep(&mut target, &buffer[..count]);
             }
             let _ = end.send(());
         });

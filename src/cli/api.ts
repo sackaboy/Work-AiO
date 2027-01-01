@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 
+import type { Blame } from "./blame";
 import { type CurlApi, tauriCurlApi } from "./curl/api";
 import { type DatabaseApi, tauriDatabaseApi } from "./database/api";
 import { type PluginsApi, tauriPluginsApi, terminalChannel } from "./plugins/api";
@@ -64,6 +65,8 @@ export interface ChangedFile {
 export interface Changes {
   /** False when the project is not in a git repository. */
   repository: boolean;
+  /** The top folder of the repository. */
+  root?: string;
   branch: string | null;
   files: ChangedFile[];
   /** Can be more than `files` holds. */
@@ -82,6 +85,12 @@ export interface FileDiff {
   lines: DiffLine[];
 }
 
+/** A whole file in the last commit and on disk; null where there is no such file. */
+export interface FileVersions {
+  before: string | null;
+  after: string | null;
+}
+
 export interface Commit {
   id: string;
   short: string;
@@ -89,6 +98,18 @@ export interface Commit {
   date: string;
   /** First line of the message. */
   subject: string;
+  /** Address of the author's picture. */
+  avatar: string | null;
+  /** Without the author. */
+  co_authors: Person[];
+  tags: string[];
+  /** No remote has it, as far as the last fetch or push tells. */
+  unpushed: boolean;
+}
+
+export interface Person {
+  name: string;
+  avatar: string | null;
 }
 
 export interface CommitLog {
@@ -113,6 +134,16 @@ export interface FileContent {
   version: string;
 }
 
+/** A file on this computer that a text names. */
+export interface FoundFile {
+  /** From the top of the disk. */
+  path: string;
+  /** Where it is in the project; null when it is somewhere else. */
+  inside: string | null;
+  /** In milliseconds since 1970. */
+  modified: number;
+}
+
 export interface Entry {
   name: string;
   path: string;
@@ -124,7 +155,15 @@ export interface Place extends Target {
   path: string;
 }
 
+/** What is in a new file, and the folders between it and the one it is created in, which need not be there. */
+export interface NewContent {
+  above: string[];
+  text: string;
+}
+
 export interface Folder {
+  /** Where it is itself; "" is the top one. */
+  path: string;
   entries: Entry[];
   /** Can be more than `entries` holds. */
   total: number;
@@ -169,7 +208,12 @@ export type GitAction =
   /** `paths` null means every change. */
   | { type: "commit"; paths: string[] | null; summary: string; description: string }
   | { type: "commit_all_but"; except: string[]; summary: string; description: string }
-  | { type: "checkout_pull"; number: number; branch: string; fork: boolean };
+  | { type: "checkout_pull"; number: number; branch: string; fork: boolean }
+  /** Puts a file back as it is in the last commit. What is on disk goes to the Trash. */
+  | { type: "discard"; path: string; status: FileStatus }
+  /** These add a line to `.gitignore`. A path that ends with a slash is a folder. */
+  | { type: "ignore_path"; path: string }
+  | { type: "ignore_extension"; extension: string };
 
 /** Whose sign-in is used on the server. */
 export type Account = "automatic" | "github_desktop" | "glab";
@@ -242,6 +286,13 @@ export interface Names {
   endpoints: Endpoint[];
 }
 
+export interface Paths {
+  /** Folders come first and end with a slash. */
+  paths: string[];
+  /** Can be more than `paths` holds. */
+  total: number;
+}
+
 export interface TerminalSize {
   rows: number;
   cols: number;
@@ -266,14 +317,26 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   listChanges(target: Target): Promise<Changes>;
   /** Difference between the last commit and the file on disk. */
   readDiff(target: Target, path: string, status: FileStatus): Promise<FileDiff>;
+  /** `oldPath` is where a renamed file was in the last commit. */
+  readVersions(target: Target, path: string, oldPath: string | null): Promise<FileVersions>;
   /** The last `limit` commits of the current branch. */
   listCommits(target: Target, limit: number): Promise<CommitLog>;
   readCommit(target: Target, id: string): Promise<CommitDetails>;
   /** What a commit changed in one of its files. */
   readCommitDiff(target: Target, id: string, path: string): Promise<FileDiff>;
+  /** One of the files of a commit, whole: before the commit and after it. */
+  readCommitVersions(target: Target, id: string, path: string): Promise<FileVersions>;
+  /** Who wrote the lines of `text`, which is the file as it is on screen. Null when git does not know the file. */
+  readBlame(target: Target, path: string, text: string): Promise<Blame | null>;
   /** Lists a folder; null is the project itself. */
   listDirectory(target: Target, path: string | null): Promise<Folder>;
   readFile(target: Target, path: string): Promise<FileContent>;
+  /** Looks for files by paths as they are written in a terminal; null for each one that is not there. */
+  findFiles(target: Target, paths: string[]): Promise<Array<FoundFile | null>>;
+  /** Reads an image anywhere on this computer, by the path of a found file. */
+  readImage(path: string): Promise<ArrayBuffer>;
+  /** `text` as the file at `path` would be in a code style, which is XML of IntelliJ. Nothing is saved. */
+  formatCode(target: Target, path: string, text: string, style: string): Promise<string>;
   /**
    * Resolves to the new version, or to null when the file is no longer the given version and was left alone.
    * Without a version it is overwritten.
@@ -281,10 +344,14 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   writeFile(target: Target, path: string, text: string, version: string | null): Promise<string | null>;
   /** Copies a file or folder into a folder, where "" is the top one. Nothing is replaced. Resolves to the new path. */
   copyEntry(from: Place, to: Target, folder: string): Promise<string>;
+  /** Creates a file, or a folder, in the folder `at`, where "" is the top one. Without `more` it is empty. Resolves to its path. */
+  createEntry(at: Place, name: string, folder: boolean, more?: NewContent): Promise<string>;
   /** Resolves to the new path. */
   renameEntry(place: Place, name: string): Promise<string>;
   /** Moves it to the Trash. */
   deleteEntry(place: Place): Promise<void>;
+  /** Opens an address in the browser. */
+  openUrl(url: string): Promise<void>;
   /** Shows it in Finder. */
   revealEntry(place: Place): Promise<void>;
 
@@ -292,6 +359,8 @@ export interface CliApi extends DatabaseApi, CurlApi, PluginsApi {
   /** Methods, functions and fields whose name contains the query. */
   searchSymbols(target: Target, query: string): Promise<NamedPlace[]>;
   listNames(target: Target): Promise<Names>;
+  /** Every file and folder of the project. */
+  listPaths(target: Target): Promise<Paths>;
   findSymbol(target: Target, query: SymbolQuery): Promise<SymbolResult>;
 
   listBranches(target: Target): Promise<Branches>;
@@ -345,22 +414,32 @@ export const tauriCliApi: CliApi = {
 
   listChanges: ({ spaceId, project }) => invoke("list_changes", { spaceId, project }),
   readDiff: ({ spaceId, project }, path, status) => invoke("read_diff", { spaceId, project, path, status }),
+  readVersions: ({ spaceId, project }, path, oldPath) => invoke("read_versions", { spaceId, project, path, oldPath }),
   listCommits: ({ spaceId, project }, limit) => invoke("list_commits", { spaceId, project, limit }),
   readCommit: ({ spaceId, project }, id) => invoke("read_commit", { spaceId, project, id }),
   readCommitDiff: ({ spaceId, project }, id, path) => invoke("read_commit_diff", { spaceId, project, id, path }),
+  readCommitVersions: ({ spaceId, project }, id, path) => invoke("read_commit_versions", { spaceId, project, id, path }),
+  readBlame: ({ spaceId, project }, path, text) => invoke("read_blame", { spaceId, project, path, text }),
   listDirectory: ({ spaceId, project }, path) => invoke("list_directory", { spaceId, project, path }),
   readFile: ({ spaceId, project }, path) => invoke("read_file", { spaceId, project, path }),
+  findFiles: ({ spaceId, project }, paths) => invoke("find_files", { spaceId, project, paths }),
+  readImage: (path) => invoke("read_image", { path }),
+  formatCode: ({ spaceId, project }, path, text, style) => invoke("format_code", { spaceId, project, path, text, style }),
   writeFile: ({ spaceId, project }, path, text, version) =>
     invoke("write_file", { spaceId, project, path, text, version }),
   copyEntry: ({ spaceId, project, path }, to, folder) =>
     invoke("copy_entry", { spaceId, project, path, toSpaceId: to.spaceId, toProject: to.project, folder }),
+  createEntry: ({ spaceId, project, path }, name, folder, more) =>
+    invoke("create_entry", { spaceId, project, path, name, folder, ...more }),
   renameEntry: ({ spaceId, project, path }, name) => invoke("rename_entry", { spaceId, project, path, name }),
   deleteEntry: ({ spaceId, project, path }) => invoke("delete_entry", { spaceId, project, path }),
+  openUrl: (url) => invoke("open_external_url", { url }),
   revealEntry: ({ spaceId, project, path }) => invoke("reveal_entry", { spaceId, project, path }),
 
   searchText: ({ spaceId, project }, query) => invoke("search_text", { spaceId, project, query }),
   searchSymbols: ({ spaceId, project }, query) => invoke("search_symbols", { spaceId, project, query }),
   listNames: ({ spaceId, project }) => invoke("list_names", { spaceId, project }),
+  listPaths: ({ spaceId, project }) => invoke("list_paths", { spaceId, project }),
   findSymbol: ({ spaceId, project }, query) => invoke("find_symbol", { spaceId, project, query }),
 
   listBranches: ({ spaceId, project }) => invoke("list_branches", { spaceId, project }),

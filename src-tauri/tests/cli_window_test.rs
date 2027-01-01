@@ -13,6 +13,7 @@ use work_noti::{
     commands::{cli, curl, database, plugins},
     curl::send::Requests,
     database::Databases,
+    formatter::Formatter,
     plugins::Plugins,
     repository::Repository,
     spaces::SpaceKind,
@@ -43,6 +44,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
     let spaces = Arc::new(Repository::in_memory().unwrap());
     let app = mock_builder()
         .manage(Arc::new(Terminals::default()))
+        .manage(Arc::new(Formatter::new(std::env::temp_dir())))
         .manage(Arc::new(Requests::default()))
         .manage(spaces.clone())
         .manage(Arc::new(Databases::new(std::env::temp_dir())))
@@ -56,9 +58,11 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::reorder_pins,
             cli::list_changes,
             cli::read_diff,
+            cli::read_versions,
             cli::list_commits,
             cli::read_commit,
             cli::read_commit_diff,
+            cli::read_commit_versions,
             cli::list_directory,
             cli::list_branches,
             cli::run_git,
@@ -67,10 +71,15 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             cli::search_text,
             cli::search_symbols,
             cli::list_names,
+            cli::list_paths,
             cli::find_symbol,
             cli::read_file,
+            cli::find_files,
+            cli::read_image,
             cli::write_file,
+            cli::format_code,
             cli::copy_entry,
+            cli::create_entry,
             cli::rename_entry,
             cli::delete_entry,
             cli::reveal_entry,
@@ -117,6 +126,8 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::find_request_code,
             curl::send_request,
             curl::stop_request,
+            curl::list_curl_samples,
+            curl::save_curl_samples,
             curl::list_curl,
             curl::save_curl_request,
             curl::import_curl,
@@ -124,6 +135,9 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             curl::delete_curl_request,
             curl::save_curl_folder,
             curl::delete_curl_folder,
+            curl::list_curl_history,
+            curl::read_curl_history,
+            curl::delete_curl_history,
             plugins::list_plugins,
             plugins::set_plugin_enabled,
             plugins::prepare_plugin,
@@ -132,6 +146,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             plugins::open_plugin_command,
             plugins::run_plugin_check,
             plugins::read_plugin_icons,
+            plugins::read_plugin_new_icons,
             plugins::open_plugin_panel,
             plugins::run_plugin_task,
             plugins::get_plugin_data,
@@ -168,6 +183,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "spaceId": 1, "url": "https://example.test" }),
         ),
         ("list_names", json!({ "spaceId": 1 })),
+        ("list_paths", json!({ "spaceId": 1 })),
         ("search_symbols", json!({ "spaceId": 1, "query": "a" })),
         (
             "search_text",
@@ -178,13 +194,23 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "spaceId": 1, "query": { "name": "a", "path": "a", "line": 1, "qualifier": null } }),
         ),
         ("read_file", json!({ "spaceId": 1, "path": "a" })),
+        ("find_files", json!({ "spaceId": 1, "paths": ["a"] })),
+        ("read_image", json!({ "path": "/a.png" })),
         (
             "write_file",
             json!({ "spaceId": 1, "path": "a", "text": "" }),
         ),
         (
+            "format_code",
+            json!({ "spaceId": 1, "path": "a", "text": "", "style": "" }),
+        ),
+        (
             "copy_entry",
             json!({ "spaceId": 1, "path": "a", "toSpaceId": 1, "folder": "" }),
+        ),
+        (
+            "create_entry",
+            json!({ "spaceId": 1, "path": "", "name": "b", "folder": false }),
         ),
         (
             "rename_entry",
@@ -196,10 +222,15 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             "read_diff",
             json!({ "spaceId": 1, "path": "a", "status": "modified" }),
         ),
+        ("read_versions", json!({ "spaceId": 1, "path": "a" })),
         ("list_commits", json!({ "spaceId": 1, "limit": 1 })),
         ("read_commit", json!({ "spaceId": 1, "id": "a" })),
         (
             "read_commit_diff",
+            json!({ "spaceId": 1, "id": "a", "path": "a" }),
+        ),
+        (
+            "read_commit_versions",
             json!({ "spaceId": 1, "id": "a", "path": "a" }),
         ),
         ("terminal_busy", json!({ "id": 99 })),
@@ -292,9 +323,11 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ),
         (
             "send_request",
-            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" } }),
+            json!({ "id": "a", "request": { "method": "GET", "url": "http://localhost:1", "headers": [], "body": "" }, "sent": { "name": "a", "sent_at": "", "request": { "method": "GET", "url": "", "variables": {}, "params": [], "headers": [], "body": "", "environments": [], "environment": null } } }),
         ),
         ("stop_request", json!({ "id": "a" })),
+        ("list_curl_samples", json!({})),
+        ("save_curl_samples", json!({ "samples": [] })),
         ("list_curl", json!({})),
         (
             "save_curl_request",
@@ -312,6 +345,9 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "input": { "id": null, "parent_id": null, "name": "a" } }),
         ),
         ("delete_curl_folder", json!({ "id": 1 })),
+        ("list_curl_history", json!({})),
+        ("read_curl_history", json!({ "id": 1 })),
+        ("delete_curl_history", json!({ "id": null })),
         ("list_plugins", json!({})),
         (
             "set_plugin_enabled",
@@ -329,6 +365,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
             json!({ "plugin": "a", "spaceId": 1, "check": "a", "path": "a" }),
         ),
         ("read_plugin_icons", json!({ "plugin": "a" })),
+        ("read_plugin_new_icons", json!({ "plugin": "a" })),
         ("open_plugin_panel", json!({ "plugin": "a", "panel": "a" })),
         (
             "run_plugin_task",
@@ -375,6 +412,47 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         kept.deserialize::<Value>().unwrap(),
         json!({ "folders": [], "requests": [saved] })
     );
+    let request = &saved["request"];
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/1", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = server.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+    });
+    let send = |url: &str, header: &str| {
+        let outgoing =
+            json!({ "method": "GET", "url": url, "headers": [[header, "1"]], "body": "" });
+        let sent =
+            json!({ "name": "a", "sent_at": "2026-12-28T09:30:00.000Z", "request": request });
+        let send = json!({ "id": "a", "request": outgoing, "sent": sent });
+        call(&cli, "send_request", InvokeBody::Json(send))
+    };
+    let answer = send(&url, "a").unwrap().deserialize::<Value>().unwrap();
+    assert_eq!(
+        (&answer["status"], &answer["history_problem"]),
+        (&json!(404), &Value::Null)
+    );
+    // This one is not sent at all, and nobody answers the last one.
+    assert!(send(&url, "a b").is_err());
+    assert!(send("http://127.0.0.1:1/", "a").is_err());
+    let kept = call(&cli, "list_curl_history", InvokeBody::Json(json!({}))).unwrap();
+    assert_eq!(
+        kept.deserialize::<Value>().unwrap(),
+        json!([
+            { "id": 2, "name": "a", "method": "GET", "url": "http://127.0.0.1:1/", "status": null, "sent_at": "2026-12-28T09:30:00.000Z" },
+            { "id": 1, "name": "a", "method": "GET", "url": url, "status": 404, "sent_at": "2026-12-28T09:30:00.000Z" }
+        ])
+    );
+    let read = InvokeBody::Json(json!({ "id": 1 }));
+    let kept = call(&cli, "read_curl_history", read).unwrap();
+    assert_eq!(&kept.deserialize::<Value>().unwrap(), request);
+    let samples = json!([{ "name": "userId", "value": "42" }]);
+    let save = InvokeBody::Json(json!({ "samples": samples }));
+    call(&cli, "save_curl_samples", save).unwrap();
+    let kept = call(&cli, "list_curl_samples", InvokeBody::Json(json!({}))).unwrap();
+    assert_eq!(kept.deserialize::<Value>().unwrap(), samples);
     let folder = std::env::temp_dir().join(format!("carson-window-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let init = std::process::Command::new("git")
@@ -400,11 +478,24 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         ),
         json!({ "commits": [], "more": false })
     );
+    assert_eq!(
+        read(
+            "read_versions",
+            json!({ "spaceId": id, "project": null, "path": "a.txt", "oldPath": null })
+        ),
+        json!({ "before": null, "after": "x\n" })
+    );
+    let found = read(
+        "find_files",
+        json!({ "spaceId": id, "project": null, "paths": ["a.txt", "b.txt"] }),
+    );
+    assert_eq!(found[0]["inside"], "a.txt");
+    assert_eq!(found[1], Value::Null);
     let place = json!({ "spaceId": id, "project": null });
     let entries = json!([{ "name": "a.txt", "path": "a.txt", "folder": false }]);
     assert_eq!(
         read("list_directory", place.clone()),
-        json!({ "entries": entries, "total": 1 })
+        json!({ "path": "", "entries": entries, "total": 1 })
     );
     let action = json!({ "type": "switch", "name": "nowhere", "remote": null });
     let run =
@@ -455,7 +546,17 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         "rename_entry",
         json!({ "spaceId": id, "project": null, "path": "a copy.txt", "name": "b.txt" }),
     );
+    let created = read(
+        "create_entry",
+        json!({ "spaceId": id, "project": null, "path": "", "name": "c", "folder": true }),
+    );
+    let filled = read(
+        "create_entry",
+        json!({ "spaceId": id, "project": null, "path": "c", "name": "e", "folder": false, "above": ["d"], "text": "f" }),
+    );
+    assert_eq!(std::fs::read_to_string(folder.join("c/d/e")).unwrap(), "f");
     std::fs::remove_dir_all(&folder).unwrap();
+    assert_eq!((created, filled), (json!("c"), json!("c/d/e")));
     assert_eq!((copied, renamed), (json!("a copy.txt"), json!("b.txt")));
     assert_eq!(file["text"], "x\n");
     assert!(saved.is_string() && refused.is_null(), "{saved} {refused}");
@@ -463,6 +564,7 @@ fn only_the_cli_window_may_use_terminals_and_spaces() {
         changes,
         json!({
             "repository": true,
+            "root": root.to_string_lossy(),
             "branch": "main",
             "files": [{
                 "path": "a.txt", "old_path": null, "status": "untracked",

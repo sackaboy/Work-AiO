@@ -111,9 +111,12 @@ export interface CurlPane extends TerminalPane {
 export function createCurlPane(
   api: CurlApi,
   host: HTMLElement,
-  start: PreparedRequest & { id: number | null },
+  /** `sent` is for one from the history, which stays as it was sent. */
+  start: PreparedRequest & { id: number | null; sent?: boolean },
   onTitle: (title: string) => void,
   onSaved: (id: number) => void,
+  /** The history has changed, or could not be kept. */
+  onSent: (problem: string | null) => void,
   openCode: (source: CodeSource) => void,
 ): CurlPane {
   let { id, name, notes } = start;
@@ -395,7 +398,7 @@ export function createCurlPane(
     request = structuredClone(next.request);
     // As the editor has them, or it would look as if the user had changed something.
     request.body = request.body.replace(/\r\n?/g, "\n");
-    if (id === null) {
+    if (id === null && !start.sent) {
       const wanted = localStorage.getItem(ENVIRONMENT_KEY);
       if (wanted !== null) moveTo(request, wanted);
     }
@@ -441,6 +444,7 @@ export function createCurlPane(
     }
     if (!URL.canParse(full)) return fail("This is not an address.");
     const mine = newSession();
+    let problem: string | null = null;
     running = mine;
     failure = null;
     answer = null;
@@ -455,12 +459,15 @@ export function createCurlPane(
           .filter((item) => item.enabled && item.name.trim())
           .map((item) => [item.name.trim(), item.value.trim()]),
         body: request.body,
-      });
+      }, { name, sent_at: new Date().toISOString(), request: structuredClone(request) });
+      problem = got.history_problem ?? null;
       if (running !== mine) return;
       answer = got;
     } catch (thrown) {
       if (running !== mine) return;
       failure = errorMessage(thrown);
+    } finally {
+      onSent(problem);
     }
     running = null;
     showAnswer();

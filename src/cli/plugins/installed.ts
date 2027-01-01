@@ -1,12 +1,16 @@
+import type { Extension, Text } from "@codemirror/state";
+
 import { errorMessage } from "../../api";
 import { h } from "../../dom";
 import type { CliApi, Target, TerminalEvents, TerminalSize } from "../api";
+import { parentOf } from "../files";
 import type { MenuItem } from "../menu";
 import type { SidePanel } from "../panel";
-import type { FoundProblem, Manifest, Plugin, PluginCommand, PluginMenu, PluginPanel, SourceAnswer, SourceQuestion } from "./api";
+import type { FoundProblem, Manifest, NewItem, Plugin, PluginCommand, PluginMenu, PluginPanel, PlaceAnswer, PluginService, Problem, SourceAnswer, SourceQuestion } from "./api";
 import { keyOf } from "../spaces";
 import { matchesFile } from "./look";
 import { createPluginPanel, type PagePanel } from "./panel";
+import { fileService, type Suggestions } from "./service";
 
 const CHECKS_KEY = "carson-cli.checks";
 const KIND_ICONS: Record<PluginCommand["kind"], string> = { run: "▶", debug: "◉", task: "⚙" };
@@ -37,8 +41,24 @@ export interface Installed {
   check(target: Target, path: string): Promise<void>;
   hasChecks(): boolean;
   /** Code of a library that a name in this file leads to, or null when no plugin knows it. */
-  findSource(target: Target, file: string, question: SourceQuestion): Promise<(SourceAnswer & { plugin: string }) | null>;
+  findSource(target: Target, file: string, question: SourceQuestion): Promise<(SourceAnswer & { plugin: string }) | PlaceAnswer | null>;
+  /** Whether that is answered at once, by a program that runs already. */
+  isQuickSource(file: string): boolean;
+  /** What services add to a file while it is edited. `show` gets the problems of `text`. */
+  editor(target: Target, path: () => string, show: (problems: FoundProblem[], isComplete: boolean, text: Text) => void): Extension;
+  /** Whether the debugger of a plugin can stop in a file. */
+  canStop(path: string): boolean;
+  /**
+   * What stands in for New File and New Folder in `folder`: nothing when its project is not one of a plugin.
+   * Null when no plugin has such a thing, which is known without looking.
+   */
+  newItems(target: Target, folder: string): Promise<OfferedItem[]> | null;
   isOn(plugin: string): boolean;
+}
+
+export interface OfferedItem {
+  item: NewItem;
+  icon?: HTMLElement;
 }
 
 /** Projects, by their path, whose files are checked when they are saved. */
@@ -66,6 +86,36 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
     plugins.flatMap(({ id, manifest }) =>
       manifest.checks.filter(({ files }) => matchesFile(files, path)).map((check) => ({ plugin: id, check: check.id })),
     );
+
+  /** The first plugin whose service gives this for a file. */
+  const serviceOf = (path: string, gift: PluginService["gives"][number]): string | undefined =>
+    plugins.find(({ manifest: { service } }) => service && service.gives.includes(gift) && matchesFile(service.files, path))?.id;
+
+  /** What a service could not do. It is asked with each key, and says the same each time. */
+  let said = "";
+
+  async function ask<T>(gift: PluginService["gives"][number], target: Target, path: string, question: object): Promise<(T & { plugin: string }) | null> {
+    const plugin = serviceOf(path, gift);
+    if (!plugin) return null;
+    try {
+      const answer = (await api.askPluginService(plugin, target, { do: gift, path, ...question })) as T | null;
+      said = "";
+      return answer && { ...answer, plugin };
+    } catch (thrown) {
+      const message = errorMessage(thrown);
+      if (message !== said && plugins.some(({ id }) => id === plugin)) host.report(message);
+      said = message;
+      return null;
+    }
+  }
+
+  function checkedSource(answer: Partial<SourceAnswer>, plugin: string, name: string): SourceAnswer & { plugin: string } {
+    const { title, key, line, text } = answer;
+    if (typeof title !== "string" || typeof key !== "string" || typeof line !== "number" || typeof text !== "string") {
+      throw new Error(`${name} gave an answer that cannot be shown.`);
+    }
+    return { plugin, title, key, line, text };
+  }
 
   function openCommand(plugin: string, command: string, target: Target, place: { path?: string; line?: number; input?: string } = {}): void {
     const found = plugins.find(({ id }) => id === plugin)?.manifest.commands.find(({ id }) => id === command);
@@ -112,6 +162,23 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
     if (failures.length) host.report(failures.join("\n"));
   }
 
+  async function findNewItems(target: Target, folder: string): Promise<OfferedItem[]> {
+    const places = [folder];
+    while (places[0]) places.unshift(parentOf(places[0]));
+    // A folder that cannot be read tells nothing.
+    const lists = await Promise.all(places.map((place) => api.listDirectory(target, place).catch(() => null)));
+    const files = lists.flatMap((list) => list?.entries ?? []).filter((entry) => !entry.folder);
+    const found = plugins.map(async ({ id, manifest: { new: created } }) => {
+      if (!created || !files.some(({ name }) => matchesFile(created.projects, name))) return [];
+      const icons = await api.readPluginNewIcons(id).catch(() => []);
+      return created.items.map((item, index) => {
+        const src = icons[index];
+        return { item, icon: src ? h("img", { class: "file-picture", src, alt: "" }) : undefined };
+      });
+    });
+    return (await Promise.all(found)).flat();
+  }
+
   async function checkNow(target: Target, path: string): Promise<void> {
     if (await host.isSaved(target, path)) return check(target, path);
     host.report(`Save ${path} first: checks read the file from disk.`);
@@ -156,21 +223,40 @@ export function createInstalled(api: CliApi, host: InstalledHost): Installed {
       checksOf(path).length ? [{ label: "Check file", testid: "check-file", run: () => void checkNow(target, path) }] : [],
     check,
     async findSource(target, file, question) {
+      const service = serviceOf(file, "source");
+      if (service) {
+        // A plugin that does not know `places` only tells what is not in the project.
+        const answer = (await api.askPluginService(service, target, { do: "source", places: true, ...question })) as Partial<SourceAnswer & PlaceAnswer> | null;
+        if (typeof answer?.path === "string" && typeof answer.line === "number") return { path: answer.path, line: answer.line, column: answer.column ?? 1 };
+        if (answer) return checkedSource(answer, service, service);
+      }
+      const { column: _column, ...asked } = question;
       for (const { id, manifest } of plugins) {
         for (const { command, files } of manifest.sources) {
           if (!matchesFile(files, file)) continue;
-          const { code, output, error } = await api.runPluginTask(id, command, target, JSON.stringify(question));
+          const { code, output, error } = await api.runPluginTask(id, command, target, JSON.stringify(asked));
           if (code !== 0) throw new Error(error.trim() || `${manifest.name} was stopped.`);
           if (!output.trim()) continue;
-          const { title, key, line, text } = JSON.parse(output) as Partial<SourceAnswer>;
-          if (typeof title !== "string" || typeof key !== "string" || typeof line !== "number" || typeof text !== "string") {
-            throw new Error(`${manifest.name} gave an answer that cannot be shown.`);
-          }
-          return { plugin: id, title, key, line, text };
+          return checkedSource(JSON.parse(output) as Partial<SourceAnswer>, id, manifest.name);
         }
       }
       return null;
     },
+    isQuickSource: (file) => serviceOf(file, "source") !== undefined,
+    editor(target, path, show) {
+      let checker = "";
+      return fileService({
+        async problems(text) {
+          const found = await ask<{ problems: Problem[]; again?: number }>("problems", target, path(), { text });
+          checker = found?.plugin ?? "";
+          return found;
+        },
+        completions: (text, offset) => ask<Suggestions>("completions", target, path(), { text, offset }),
+        show: (problems, text, isComplete) => show(problems.map((problem) => ({ ...problem, plugin: checker })), isComplete, text),
+      });
+    },
+    canStop: (path) => plugins.some(({ manifest: { breakpoints } }) => !!breakpoints?.length && matchesFile(breakpoints, path)),
+    newItems: (target, folder) => (plugins.some(({ manifest }) => manifest.new) ? findNewItems(target, folder) : null),
     isOn: (plugin) => plugins.some(({ id }) => id === plugin),
     hasChecks: () => plugins.some(({ manifest }) => manifest.checks.length > 0),
   };

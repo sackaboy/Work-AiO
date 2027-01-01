@@ -9,10 +9,13 @@ pub mod curl;
 pub mod database;
 pub mod endpoints;
 pub mod files;
+pub mod formatter;
+pub mod git_blame;
 pub mod git_branches;
 pub mod git_changes;
 pub mod git_history;
 pub mod git_host;
+pub mod git_worktree;
 pub mod live_sources;
 pub mod mcp;
 pub mod models;
@@ -48,6 +51,7 @@ use crate::{
     commands::{cli::CLI_WINDOW, notes::NOTES_WINDOW},
     curl::send::Requests,
     database::Databases,
+    formatter::Formatter,
     live_sources::LiveSources,
     models::EventKind,
     notes::index::Index,
@@ -102,6 +106,9 @@ pub fn run() {
         .setup(|app| {
             start_background_sync(app)?;
             app.manage(Arc::new(Terminals::default()));
+            app.manage(Arc::new(Formatter::new(
+                app.path().app_cache_dir()?.join("intellij"),
+            )));
             app.manage(Arc::new(Index::default()));
             app.manage(Arc::new(Requests::default()));
             build_tray(app)?;
@@ -149,9 +156,12 @@ pub fn run() {
             commands::cli::reorder_pins,
             commands::cli::list_changes,
             commands::cli::read_diff,
+            commands::cli::read_versions,
             commands::cli::list_commits,
             commands::cli::read_commit,
             commands::cli::read_commit_diff,
+            commands::cli::read_commit_versions,
+            commands::cli::read_blame,
             commands::cli::list_directory,
             commands::cli::list_branches,
             commands::cli::run_git,
@@ -160,10 +170,15 @@ pub fn run() {
             commands::cli::search_text,
             commands::cli::search_symbols,
             commands::cli::list_names,
+            commands::cli::list_paths,
             commands::cli::find_symbol,
             commands::cli::read_file,
+            commands::cli::find_files,
+            commands::cli::read_image,
             commands::cli::write_file,
+            commands::cli::format_code,
             commands::cli::copy_entry,
+            commands::cli::create_entry,
             commands::cli::rename_entry,
             commands::cli::delete_entry,
             commands::cli::reveal_entry,
@@ -231,6 +246,8 @@ pub fn run() {
             commands::curl::find_request_code,
             commands::curl::send_request,
             commands::curl::stop_request,
+            commands::curl::list_curl_samples,
+            commands::curl::save_curl_samples,
             commands::curl::list_curl,
             commands::curl::save_curl_request,
             commands::curl::import_curl,
@@ -238,6 +255,9 @@ pub fn run() {
             commands::curl::delete_curl_request,
             commands::curl::save_curl_folder,
             commands::curl::delete_curl_folder,
+            commands::curl::list_curl_history,
+            commands::curl::read_curl_history,
+            commands::curl::delete_curl_history,
             commands::plugins::list_plugins,
             commands::plugins::set_plugin_enabled,
             commands::plugins::prepare_plugin,
@@ -246,8 +266,12 @@ pub fn run() {
             commands::plugins::open_plugin_command,
             commands::plugins::run_plugin_check,
             commands::plugins::read_plugin_icons,
+            commands::plugins::read_plugin_new_icons,
             commands::plugins::open_plugin_panel,
             commands::plugins::run_plugin_task,
+            commands::plugins::ask_plugin_service,
+            commands::plugins::read_breakpoints,
+            commands::plugins::set_breakpoints,
             commands::plugins::get_plugin_data,
             commands::plugins::set_plugin_data
         ])

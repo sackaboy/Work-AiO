@@ -37,13 +37,7 @@ async function start(overrides: Partial<CliApi> = {}) {
     listSpaces: async () => [
       { id: 1, kind: "project", missing: false, name: "one", path: "~/one", branch: "main", pinned: false, projects: [] },
     ],
-    listChanges: async () => ({
-      repository: true,
-      branch: "main",
-      files: [{ path: "src/Shop.ts", old_path: null, status: "modified", staged: false, unstaged: true }],
-      total: 1,
-    }),
-    readDiff: async () => ({ binary: false, truncated: false, lines: [] }),
+    listDirectory: async () => ({ entries: [{ name: "Shop.ts", path: "src/Shop.ts", folder: false }], total: 1 }),
     readFile: async (_target: Target, path: string) => ({
       text: path === "src/Shop.ts" ? SOURCE : Array.from({ length: 50 }, (_, index) => `line ${index + 1}`).join("\n"),
       version: "1",
@@ -61,6 +55,7 @@ async function start(overrides: Partial<CliApi> = {}) {
     findSymbol: vi.fn(async () => found()),
     ...overrides,
   } as unknown as CliApi;
+  localStorage.setItem("carson-cli.changes", "files");
   await createCliApp(root, api).ready;
   await flush();
   return api;
@@ -88,9 +83,7 @@ const cursorLine = () => editor().state.doc.lineAt(editor().state.selection.main
 const wait = (time: number) => new Promise((resolve) => setTimeout(resolve, time));
 
 async function openShop() {
-  const row = byId(root, "change");
-  row.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-  byId(root, "change").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
+  byId(root, "tree-file").dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 2 }));
   await flush();
 }
 

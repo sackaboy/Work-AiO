@@ -1,7 +1,8 @@
 use std::{fs, path::PathBuf, process::Command};
 
 use work_noti::code_search::{
-    Hit, SymbolQuery, SymbolResult, TextQuery, find_symbol, list_names, search_symbols, search_text,
+    Hit, SymbolQuery, SymbolResult, TextQuery, find_symbol, list_names, list_paths, search_symbols,
+    search_text,
 };
 
 const API: &str = "src/main/java/com/carson/order/OrderService.java";
@@ -123,6 +124,11 @@ fn follows_a_method_through_the_type_of_its_object() {
     assert_eq!(places(&result.usages), [(CONTROLLER, 10)]);
     assert_eq!(result.usages[0].column, 36);
 
+    // The editor asks the same at the declaration in the interface.
+    let declared = project.find(API, 5, "create", None);
+    assert_eq!(places(&declared.implementations), [(IMPL, 11)]);
+    assert_eq!(declared.total, 1);
+
     let inside = project.find(IMPL, 12, "save", None);
     assert!(inside.certain);
     assert_eq!(places(&inside.definitions), [(IMPL, 15)]);
@@ -166,6 +172,43 @@ fn goes_to_the_field_of_a_generated_getter() {
     let unknown = project.find("c/Use.java", 8, "getAge", Some("member"));
     assert!(!unknown.certain);
     assert_eq!(places(&unknown.definitions), [("b/Other.java", 7)]);
+}
+
+/// `@FieldDefaults` makes fields private, and other methods can have another variable of the same name.
+#[test]
+fn goes_to_a_field_without_a_modifier_through_the_closest_variable() {
+    let project = Project::new(
+        "closest",
+        &[
+            (
+                "a/StatusDto.java",
+                "package a;\n\n@Getter\npublic class StatusDto {\n    Long seq;\n    Status status;\n}\n",
+            ),
+            (
+                "a/OtherDto.java",
+                "package a;\n\n@Getter\npublic class OtherDto {\n    Status status;\n}\n",
+            ),
+            (
+                "a/Use.java",
+                "package a;\n\nclass Use {\n    void one(OtherDto dto) {\n        dto.getStatus();\n    }\n    void two(StatusDto dto) {\n        dto.getStatus();\n        find().getStatus();\n    }\n    void three() {\n        OtherDto dto = StatusDto.other();\n        dto.getStatus();\n    }\n    Status getStatus() {\n        return null;\n    }\n}\n",
+            ),
+        ],
+    );
+    for (line, path, field) in [
+        (5, "a/OtherDto.java", 5),
+        (8, "a/StatusDto.java", 6),
+        (13, "a/OtherDto.java", 5),
+    ] {
+        let getter = project.find("a/Use.java", line, "getStatus", Some("dto"));
+        assert!(getter.certain, "{line}");
+        assert_eq!(places(&getter.definitions)[0], (path, field), "{line}");
+    }
+    project.write(
+        "b/More.java",
+        "class More {\n    Status getStatus() {}\n}\n",
+    );
+    // Nobody knows what is before this dot, so it is not the method of the class itself.
+    assert!(!project.find("a/Use.java", 9, "getStatus", Some("")).certain);
 }
 
 #[test]
@@ -340,6 +383,77 @@ fn lists_names_for_the_search_by_name() {
 }
 
 #[test]
+fn lists_files_and_folders_for_the_search_in_files() {
+    let project = Project::new(
+        "paths",
+        &[
+            (".gitignore", "dist/\n.env\n"),
+            (".env", "A=1\n"),
+            ("dist/deep/out.js", "1\n"),
+            ("apps/api/src/tệp.ts", "1\n"),
+            ("apps/web/a.ts", ""),
+        ],
+    );
+    assert_eq!(
+        list_paths(&project.0).unwrap().paths,
+        [
+            "apps/",
+            "apps/api/",
+            "apps/api/src/",
+            "apps/web/",
+            "dist/",
+            ".env",
+            ".gitignore",
+            "apps/api/src/tệp.ts",
+            "apps/web/a.ts",
+        ]
+    );
+    // Only what the tree shows for a project further down.
+    assert_eq!(
+        list_paths(&project.0.join("apps/api")).unwrap().paths,
+        ["apps/api/src/", "apps/api/src/tệp.ts"]
+    );
+}
+
+#[test]
+fn lists_submodules_and_links_to_folders_as_folders() {
+    let project = Project::new("submodule", &[("a.ts", "1\n")]);
+    fs::create_dir_all(project.0.join("vendor/lib")).unwrap();
+    let added = Command::new("git")
+        .args(["update-index", "--add", "--cacheinfo"])
+        .arg(format!("160000,{},vendor/lib", "1".repeat(40)))
+        .current_dir(&project.0)
+        .status();
+    assert!(added.unwrap().success());
+    std::os::unix::fs::symlink("vendor", project.0.join("link")).unwrap();
+    std::os::unix::fs::symlink("a.ts", project.0.join("b.ts")).unwrap();
+
+    assert_eq!(
+        list_paths(&project.0).unwrap().paths,
+        ["link/", "vendor/", "vendor/lib/", "a.ts", "b.ts"]
+    );
+}
+
+#[test]
+fn tells_how_many_paths_there_are_when_not_all_are_listed() {
+    let project = Project::new("many", &[]);
+    fs::create_dir(project.0.join("a")).unwrap();
+    for index in 0..50_010 {
+        fs::write(project.0.join(format!("a/{index}")), "").unwrap();
+    }
+    let found = list_paths(&project.0).unwrap();
+    assert_eq!((found.paths.len(), found.total), (50_000, 50_011));
+}
+
+#[test]
+fn says_why_git_cannot_list_the_files() {
+    let project = Project::new("broken", &[("a.ts", "1\n")]);
+    fs::write(project.0.join(".git/index"), "no index").unwrap();
+    let error = list_paths(&project.0).unwrap_err();
+    assert!(error.contains("index"), "{error}");
+}
+
+#[test]
 fn works_in_a_folder_without_git() {
     let folder = std::env::temp_dir().join(format!("carson-search-plain-{}", std::process::id()));
     let _ = fs::remove_dir_all(&folder);
@@ -351,5 +465,6 @@ fn works_in_a_folder_without_git() {
 
     assert_eq!(places(&hits), [("Lớp.java", 1)]);
     assert_eq!((names.files.len(), names.types.len()), (1, 1));
+    assert_eq!(list_paths(&folder).unwrap().paths, names.files);
     fs::remove_dir_all(&folder).unwrap();
 }

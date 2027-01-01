@@ -11,6 +11,7 @@ use std::{
 
 use regex::Regex;
 
+use super::samples::{self, Sample};
 use crate::{
     code_search::{grep, root_of},
     endpoints::{Constants, attribute, end_of_brackets, end_of_text, without_comments},
@@ -39,6 +40,46 @@ fn text(value: &str) -> Json {
 impl Json {
     pub fn pretty(&self) -> String {
         self.written(0)
+    }
+
+    /// Puts what the user keeps for the name of a field in the place of its example.
+    pub fn fill(&mut self, samples: &[Sample]) {
+        match self {
+            Self::Plain(_) => {}
+            Self::List(items) => items.iter_mut().for_each(|item| item.fill(samples)),
+            Self::Object(fields) => {
+                for (name, value) in fields {
+                    let sample = samples::find(samples, name);
+                    match sample.and_then(|sample| value.replaced(sample)) {
+                        Some(sample) => *value = sample,
+                        None => value.fill(samples),
+                    }
+                }
+            }
+        }
+    }
+
+    /// `sample` as JSON of the same kind as this one, or nothing when it is of another.
+    fn replaced(&self, sample: &str) -> Option<Self> {
+        use serde_json::Value;
+        // As it is written, so that no digit of a long number is lost.
+        let written = Self::Plain(sample.trim().to_owned());
+        match (self, serde_json::from_str::<Value>(sample)) {
+            (Self::Plain(example), _) if example.starts_with('"') => Some(text(sample)),
+            (Self::Plain(example), parsed) => match (example.as_str(), parsed) {
+                // Its type is not known.
+                ("null", Ok(_)) => Some(written),
+                ("null", Err(_)) => Some(text(sample)),
+                ("true" | "false", Ok(value)) => value.is_boolean().then_some(written),
+                (_, Ok(value)) => value.is_number().then_some(written),
+                (_, Err(_)) => None,
+            },
+            (Self::List(_), Ok(Value::Array(_))) | (Self::Object(_), Ok(Value::Object(_))) => {
+                Some(written)
+            }
+            (Self::List(items), _) => Some(Self::List(vec![items.first()?.replaced(sample)?])),
+            (Self::Object(_), _) => None,
+        }
     }
 
     fn written(&self, depth: usize) -> String {

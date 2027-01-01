@@ -5,7 +5,7 @@ use work_noti::{
         FileStatus,
         LineKind::{self, Added, Context, Removed},
     },
-    git_history::{Commit, read_commit, read_commit_diff, read_commits},
+    git_history::{Commit, read_commit, read_commit_diff, read_commit_versions, read_commits},
 };
 
 /// A real repository, removed at the end of the test.
@@ -108,6 +108,87 @@ fn lists_commits_from_the_newest_and_says_whether_there_are_more() {
 }
 
 #[test]
+fn names_the_tags_of_a_commit() {
+    let repository = TestRepository::new("tags");
+    repository.commit("one");
+    repository.git(&["tag", "v1,0"]);
+    repository.git(&["tag", "-a", "bản-1", "-m", "annotated"]);
+    repository.git(&["branch", "side"]);
+    repository.commit("two");
+    repository.git(&["config", "log.excludeDecoration", "refs/tags/*"]);
+    let commits = repository.commits();
+    assert!(commits[0].tags.is_empty());
+    let mut tags = commits[1].tags.clone();
+    tags.sort();
+    assert_eq!(tags, ["bản-1", "v1,0"]);
+}
+
+#[test]
+fn marks_commits_that_no_remote_has() {
+    let repository = TestRepository::new("unpushed");
+    let unpushed = || -> Vec<bool> {
+        let commits = repository.commits();
+        commits.iter().map(|commit| commit.unpushed).collect()
+    };
+    repository.commit("one");
+    // There is nowhere to push to.
+    assert_eq!(unpushed(), [false]);
+    repository.git(&["init", "-q", "--bare", "remote.git"]);
+    repository.git(&["remote", "add", "origin", "remote.git"]);
+    assert_eq!(unpushed(), [true]);
+    repository.git(&["push", "-q", "origin", "main"]);
+    assert_eq!(unpushed(), [false]);
+    repository.git(&["switch", "-q", "-c", "side"]);
+    repository.git(&["commit", "-q", "--allow-empty", "-m", "two"]);
+    repository.git(&["commit", "-q", "--allow-empty", "-m", "three"]);
+    assert_eq!(unpushed(), [true, true, false]);
+}
+
+#[test]
+fn names_everyone_who_wrote_a_commit_with_pictures_from_github_only() {
+    let repository = TestRepository::new("people");
+    repository.commit(
+        "one\n\nWhy\n\nCo-Authored-By: Bot <bot+1@example.test>\n\
+         co-authored-by: Bot <BOT+1@example.test>\n\
+         Co-authored-by: Lê Văn A <a@example.test>\n\
+         Co-authored-by: Hidden <12+hidden@users.noreply.github.com>\n\
+         Co-authored-by: No Address",
+    );
+    let people = || {
+        let commit = repository.commits().remove(0);
+        let mut people = vec![(commit.author, commit.avatar)];
+        people.extend(
+            commit
+                .co_authors
+                .into_iter()
+                .map(|person| (person.name, person.avatar)),
+        );
+        people
+    };
+    let names = ["Lê Văn A", "Bot", "Hidden", "No Address"];
+    let without: Vec<_> = names.map(|name| (name.to_owned(), None)).into();
+    assert_eq!(people(), without);
+    let address = "https://gitlab.example.test/team/app.git";
+    repository.git(&["remote", "add", "origin", address]);
+    assert_eq!(people(), without);
+
+    let address = "git@github.com:team/app.git";
+    repository.git(&["remote", "set-url", "origin", address]);
+    let pictures = [
+        Some("https://avatars.githubusercontent.com/u/e?email=a%40example.test&s=64"),
+        Some("https://avatars.githubusercontent.com/u/e?email=bot%2B1%40example.test&s=64"),
+        Some("https://avatars.githubusercontent.com/u/12?s=64"),
+        None,
+    ];
+    let with: Vec<_> = names
+        .into_iter()
+        .zip(pictures)
+        .map(|(name, picture)| (name.to_owned(), picture.map(str::to_owned)))
+        .collect();
+    assert_eq!(people(), with);
+}
+
+#[test]
 fn is_empty_before_the_first_commit_and_outside_of_a_repository() {
     let repository = TestRepository::new("empty");
     let log = read_commits(&repository.0, 100).unwrap();
@@ -172,6 +253,22 @@ fn shows_what_a_commit_changed_and_not_what_came_later() {
     // Only renamed, so no line is different.
     let renamed = read_commit_diff(&repository.0, &second, "đổi tên.txt").unwrap();
     assert!(renamed.lines.is_empty());
+
+    // The whole files, whatever is on disk by now.
+    let versions = |id: &str, path: &str| {
+        let found = read_commit_versions(&repository.0, id, path).unwrap();
+        (found.before, found.after)
+    };
+    let text = |text: &str| Some(text.to_owned());
+    assert_eq!(versions(&first, "a.txt"), (None, text("one\ntwo\n")));
+    assert_eq!(
+        versions(&second, "a.txt"),
+        (text("one\ntwo\n"), text("one\n2\n"))
+    );
+    assert_eq!(versions(&second, "gone.txt"), (text("x\n"), None));
+    assert_eq!(versions(&second, "thư mục/mới.txt"), (None, text("new\n")));
+    let same = text("some text\nthat stays\nthe same\n");
+    assert_eq!(versions(&second, "đổi tên.txt"), (same.clone(), same));
 }
 
 #[test]
@@ -207,12 +304,20 @@ fn takes_only_ids_of_commits_and_files_that_are_in_them() {
             read_commit_diff(&repository.0, id, "a.txt").is_err(),
             "{id}"
         );
+        assert!(
+            read_commit_versions(&repository.0, id, "a.txt").is_err(),
+            "{id}"
+        );
     }
     assert!(!output.exists());
     let id = repository.last();
     for path in ["*", ":/", "../a.txt", "none.txt"] {
         let diff = read_commit_diff(&repository.0, &id, path).unwrap();
         assert!(diff.lines.is_empty(), "{path}");
+        assert!(
+            read_commit_versions(&repository.0, &id, path).is_err(),
+            "{path}"
+        );
     }
 }
 

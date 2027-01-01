@@ -6,7 +6,9 @@ import { Terminal } from "@xterm/xterm";
 import { h } from "../dom";
 import { createActivity } from "./activity";
 import type { CliApi, Target, Tool } from "./api";
+import { createTerminalImages } from "./images";
 import { createInputQueue, cursorKeys, newLineKey, pastedImage, typedText } from "./input";
+import { createFinder, linkWords, type PlaceInFile } from "./links";
 import type { StartCommand } from "./plugins/installed";
 import { onLook, terminalColors } from "./plugins/look";
 
@@ -57,14 +59,19 @@ export function createTerminalPane(
   chat?: string,
   /** Starts the command of a plugin instead of the tool. */
   command?: StartCommand,
+  /** Gets the places of a path or a class after Cmd+click on it. */
+  openPlaces?: (name: string, places: PlaceInFile[]) => void,
 ): TerminalPane {
   const element = h("div", { class: "terminal-pane", testid: "terminal" });
+  const openUrl = (url: string): void => void api.openUrl(url).catch(() => {});
   const term = new Terminal({
     allowProposedApi: true,
     cursorBlink: true,
     fontFamily: `${FONT}, Menlo, monospace`,
     fontSize: 13,
     lineHeight: 1.25,
+    // For an address behind other text, which the program sends along with it.
+    linkHandler: { activate: (event, url) => event.metaKey && openUrl(url) },
     scrollback: 10_000,
     theme: terminalColors(),
   });
@@ -83,6 +90,16 @@ export function createTerminalPane(
   });
 
   const notice = (text: string): void => term.write(`\r\n\x1b[90m[${text}]\x1b[0m\r\n`);
+
+  const images = createTerminalImages(api, target, term, element);
+  // In a shell, listing a folder of images would cover the list.
+  if (tool !== "shell") term.onRender(images.look);
+  const links = linkWords(term, createFinder(api, target), (found) => {
+    if ("url" in found) openUrl(found.url);
+    else if ("image" in found) void images.enlarge(found.image).catch(() => {});
+    // Looking it up takes a moment; by then another project may be in front.
+    else if (!element.hidden) openPlaces?.(found.name, found.places);
+  });
 
   async function open(): Promise<void> {
     // Enter was pressed once more while it starts.
@@ -242,6 +259,8 @@ export function createTerminalPane(
     dispose() {
       disposed = true;
       stopLook();
+      images.dispose();
+      links.dispose();
       observer.disconnect();
       window.clearTimeout(resizing);
       if (id !== null) void api.closeTerminal(id).catch(() => {});

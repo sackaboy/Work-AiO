@@ -2,6 +2,9 @@
 const SLIDE_MS = 160;
 /** A press that moves less than this is a click. */
 const THRESHOLD = 5;
+/** This close to the edge of a row that is wider than its place, a drag scrolls it. */
+const EDGE = 24;
+const SCROLL_STEP = 8;
 
 export interface ReorderOptions {
   /** The direction in which the items are lined up. */
@@ -28,7 +31,8 @@ function swallow(event: MouseEvent): void {
 export function reorder(press: PointerEvent, item: HTMLElement, { axis, start, end }: ReorderOptions): void {
   // The buttons in an item, such as the one that closes a tab, are only clicked. Ctrl opens the menu.
   if (active || press.button !== 0 || press.ctrlKey || (press.target as Element).closest(".icon-button")) return;
-  const items = Array.from(item.parentElement!.children) as HTMLElement[];
+  const list = item.parentElement!;
+  const items = Array.from(list.children) as HTMLElement[];
   if (items.length < 2) return;
   const position = (event: MouseEvent): number => (axis === "x" ? event.clientX : event.clientY);
   const slide = (element: HTMLElement, distance: number): void => {
@@ -38,17 +42,23 @@ export function reorder(press: PointerEvent, item: HTMLElement, { axis, start, e
   let to = from;
   /** Where the items were when the drag began. */
   let places: Array<{ start: number; end: number }> = [];
+  /** How far the list was scrolled then. */
+  let scrolled = 0;
+  let last = press;
   const listening = new AbortController();
   const { signal } = listening;
 
   function begin(): void {
     active = true;
+    scrolled = list.scrollLeft;
     places = items.map((element) => {
       const box = element.getBoundingClientRect();
       return axis === "x" ? { start: box.left, end: box.right } : { start: box.top, end: box.bottom };
     });
     item.setPointerCapture?.(press.pointerId);
-    item.parentElement!.classList.add("reordering");
+    list.classList.add("reordering");
+    // The items move away below the mouse.
+    list.addEventListener("scroll", () => move(last), { signal });
     item.classList.add("dragged");
     window.addEventListener("click", swallow, true);
     window.addEventListener("pointerdown", () => window.removeEventListener("click", swallow, true), {
@@ -71,11 +81,13 @@ export function reorder(press: PointerEvent, item: HTMLElement, { axis, start, e
   function move(event: PointerEvent): void {
     // The button was let go where this window could not see it.
     if (!event.buttons) return drop();
-    const distance = position(event) - position(press);
+    last = event;
+    let distance = position(event) - position(press);
     if (!places.length) {
       if (Math.abs(distance) < THRESHOLD) return;
       begin();
     }
+    if (axis === "x") distance += list.scrollLeft - scrolled;
     const own = places[from];
     // It stays within the list.
     const shift = Math.max(places[0].start - own.start, Math.min(distance, places[places.length - 1].end - own.end));
@@ -88,6 +100,14 @@ export function reorder(press: PointerEvent, item: HTMLElement, { axis, start, e
       to += step;
       slide(items[index], -step * room);
     });
+    if (axis === "x" && list.scrollWidth > list.clientWidth) scrollAtEdge(event);
+  }
+
+  /** Each step is a scroll event of the list, which leads here again until its end. */
+  function scrollAtEdge(event: PointerEvent): void {
+    const { left, right } = list.getBoundingClientRect();
+    if (event.clientX < left + EDGE) list.scrollLeft -= SCROLL_STEP;
+    else if (event.clientX > right - EDGE) list.scrollLeft += SCROLL_STEP;
   }
 
   function cancel(): void {

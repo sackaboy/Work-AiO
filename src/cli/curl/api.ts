@@ -81,6 +81,27 @@ export interface SavedRequest {
   request: CurlRequest;
 }
 
+/** A value that fills in what has its name in the requests made from code. */
+export interface CurlSample {
+  name: string;
+  value: string;
+}
+
+/** A request that was sent, as the history lists it. */
+export interface SentRequest {
+  id: number;
+  name: string;
+  method: string;
+  /** With everything filled in. */
+  url: string;
+  /** Null when there was no answer. */
+  status: number | null;
+  /** In UTC. */
+  sent_at: string;
+}
+
+export type SentInput = Pick<SentRequest, "name" | "sent_at"> & { request: CurlRequest };
+
 export interface SavedCurl {
   folders: Folder[];
   requests: SavedRequest[];
@@ -104,6 +125,8 @@ export interface Answer {
   truncated: boolean;
   size: number;
   ms: number;
+  /** Why the request is not in the history as it should be. */
+  history_problem?: string | null;
 }
 
 export interface CurlApi {
@@ -116,9 +139,12 @@ export interface CurlApi {
    * any more. Without `text`, which the editor shows, the file is read.
    */
   findRequestCode(source: CodeSource, text: string | null): Promise<number | null>;
-  /** `id` is for stopping it. */
-  sendRequest(id: string, request: Outgoing): Promise<Answer>;
+  /** `id` is for stopping it. `sent` goes to the history, unless the request cannot be sent. */
+  sendRequest(id: string, request: Outgoing, sent: SentInput): Promise<Answer>;
   stopRequest(id: string): Promise<void>;
+  listCurlSamples(): Promise<CurlSample[]>;
+  /** They take the place of all that were kept before. */
+  saveCurlSamples(samples: CurlSample[]): Promise<void>;
   listCurl(): Promise<SavedCurl>;
   /** Resolves to its id. */
   saveCurlRequest(input: SavedRequest): Promise<number>;
@@ -131,6 +157,12 @@ export interface CurlApi {
   saveCurlFolder(input: { id: number | null; parent_id: number | null; name: string }): Promise<number>;
   /** What is in the folder moves up. */
   deleteCurlFolder(id: number): Promise<void>;
+  /** The last one comes first. */
+  listCurlHistory(): Promise<SentRequest[]>;
+  /** The request as it was sent. */
+  readCurlHistory(id: number): Promise<CurlRequest>;
+  /** Null removes all of them. */
+  deleteCurlHistory(id: number | null): Promise<void>;
 }
 
 export const tauriCurlApi: CurlApi = {
@@ -139,8 +171,10 @@ export const tauriCurlApi: CurlApi = {
     invoke("prepare_request", { spaceId, project, path, text, line, index }),
   findRequestCode: ({ space_id, project, root, ...place }, text) =>
     invoke("find_request_code", { spaceId: space_id, project, root, place, text }),
-  sendRequest: (id, request) => invoke("send_request", { id, request }),
+  sendRequest: (id, request, sent) => invoke("send_request", { id, request, sent }),
   stopRequest: (id) => invoke("stop_request", { id }),
+  listCurlSamples: () => invoke("list_curl_samples"),
+  saveCurlSamples: (samples) => invoke("save_curl_samples", { samples }),
   listCurl: () => invoke("list_curl"),
   saveCurlRequest: (input) => invoke("save_curl_request", { input }),
   importCurl: (folders) => invoke("import_curl", { folders }),
@@ -148,4 +182,7 @@ export const tauriCurlApi: CurlApi = {
   deleteCurlRequest: (id) => invoke("delete_curl_request", { id }),
   saveCurlFolder: (input) => invoke("save_curl_folder", { input }),
   deleteCurlFolder: (id) => invoke("delete_curl_folder", { id }),
+  listCurlHistory: () => invoke("list_curl_history"),
+  readCurlHistory: (id) => invoke("read_curl_history", { id }),
+  deleteCurlHistory: (id) => invoke("delete_curl_history", { id }),
 };

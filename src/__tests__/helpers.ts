@@ -1,4 +1,4 @@
-import { vi } from "vitest";
+import { expect, vi } from "vitest";
 
 import type { Api } from "../api";
 import type {
@@ -144,3 +144,7 @@ export function type(element: HTMLInputElement | HTMLSelectElement | HTMLTextAre
   element.dispatchEvent(new Event("input", { bubbles: true }));
   element.dispatchEvent(new Event("change", { bubbles: true }));
 }
+
+/** The draft of an edited file is kept a moment later, which must not be in the next test. */
+export const draftKept = (): Promise<void> =>
+  vi.waitFor(() => expect(Object.keys(localStorage).some((key) => key.startsWith("carson-cli.draft:"))).toBe(true));

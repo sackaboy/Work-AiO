@@ -1,7 +1,7 @@
 {
   "name": "work-noti",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.5.2",
   "license": "GPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -28,6 +28,7 @@
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/lint": "^6.9.8",
+    "@codemirror/merge": "^6.13.0",
     "@codemirror/search": "^6.7.3",
     "@codemirror/state": "^6.7.6",
     "@codemirror/theme-one-dark": "^6.1.3",

@@ -24,6 +24,10 @@ const commit = (id: string): Commit => ({
   author: "alex",
   date: "2026-12-20T03:00:00+00:00",
   subject: `Subject of ${id}`,
+  avatar: null,
+  co_authors: [],
+  tags: [],
+  unpushed: false,
 });
 const DETAILS: CommitDetails = {
   message: "Subject\n\nWhy it was done",
@@ -50,7 +54,8 @@ async function start(initial: CommitLog = { commits: [commit("aaaaaaaa1"), commi
     readCommit: vi.fn(async () => structuredClone(DETAILS)),
     readCommitDiff: vi.fn(async () => structuredClone(DIFF)),
   };
-  const panel = createGitPanel(api as unknown as CliApi, h("div"), vi.fn());
+  const onOpen = vi.fn();
+  const panel = createGitPanel(api as unknown as CliApi, h("div"), vi.fn(), vi.fn(), onOpen);
   const root = h("div", {}, panel.element);
   document.body.append(root);
   panel.setOpen(true);
@@ -58,7 +63,7 @@ async function start(initial: CommitLog = { commits: [commit("aaaaaaaa1"), commi
   await flush();
   click(byId(root, "git-history"));
   await flush();
-  return { git, api, panel, root };
+  return { git, api, onOpen, panel, root };
 }
 
 const subjects = (root: HTMLElement) => all(root, "log-commit").map((row) => row.querySelector(".agent-title")!.textContent);
@@ -106,6 +111,126 @@ describe("Git history", () => {
     await press(all(root, "log-commit")[0]);
     expect(maybe(root, "log-message")).toBeNull();
     expect(byId(root, "log-diff").hidden).toBe(true);
+  });
+
+  it("shows the open commit apart from the list, and closes it", async () => {
+    const { root } = await start();
+    expect(byId(root, "log-details").hidden).toBe(true);
+    await press(all(root, "log-commit")[1]);
+    const details = byId(root, "log-details");
+    expect(details.hidden).toBe(false);
+    expect(byId(root, "log-list").contains(details)).toBe(false);
+    expect(subjects(root)).toHaveLength(2);
+    expect(all(root, "log-commit")[1].getAttribute("aria-expanded")).toBe("true");
+    expect(details.querySelector("strong")!.textContent).toBe("Subject");
+    expect(byId(root, "log-facts").textContent).toContain("bbbbbbb · ");
+    expect(byId(root, "log-files-title").textContent).toBe("Files 2");
+
+    await press(byId(root, "log-close"));
+    expect(details.hidden).toBe(true);
+    expect(all(root, "log-commit")[1].getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("shows the subject while the rest is read", async () => {
+    const { root, api } = await start();
+    api.readCommit.mockReturnValueOnce(new Promise(() => {}));
+    await press(all(root, "log-commit")[0]);
+    expect(byId(root, "log-message").textContent).toBe("Subject of aaaaaaaa1");
+    expect(byId(root, "log-details").textContent).toContain("Reading the commit…");
+  });
+
+  it("puts the difference right below its file", async () => {
+    const { root } = await start();
+    await press(all(root, "log-commit")[0]);
+    const above = () => byId(root, "log-diff").previousElementSibling!.textContent;
+    await press(all(root, "log-file")[0]);
+    expect(above()).toContain("a.ts");
+    await press(all(root, "log-file")[1]);
+    expect(above()).toContain("b.ts");
+    expect(all(root, "log-file").map((row) => row.getAttribute("aria-expanded"))).toEqual(["false", "true"]);
+  });
+
+  it("opens a file in a tab with a double click or its button", async () => {
+    const { root, onOpen } = await start();
+    await press(all(root, "log-commit")[0]);
+    const clickAs = (index: number, detail: number) =>
+      all(root, "log-file")[index].dispatchEvent(new MouseEvent("click", { bubbles: true, detail }));
+    clickAs(0, 1);
+    // The files moved, so that the second click meets another one.
+    clickAs(1, 2);
+    await flush();
+    expect(onOpen).toHaveBeenLastCalledWith(DETAILS.files[0], commit("aaaaaaaa1"));
+    expect(byId(root, "log-diff").hidden).toBe(true);
+
+    await press(all(root, "log-file-open")[1]);
+    expect(onOpen).toHaveBeenLastCalledWith(DETAILS.files[1], commit("aaaaaaaa1"));
+    expect(onOpen).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts every day with a heading", async () => {
+    const at = (id: string, daysAgo: number): Commit => {
+      const date = new Date();
+      date.setHours(12, 0, 0, 0);
+      date.setDate(date.getDate() - daysAgo);
+      return { ...commit(id), date: date.toISOString() };
+    };
+    const { root } = await start({ commits: [at("a1", 0), at("b2", 0), at("c3", 1), at("d4", 40)], more: false });
+    const days = all(root, "log-day").map((day) => day.textContent);
+    expect(days.slice(0, 2)).toEqual(["Today", "Yesterday"]);
+    expect(days).toHaveLength(3);
+    expect(days[2]).toMatch(/\d{4}/);
+    // The heading already says which day it was.
+    expect(all(root, "log-commit")[3].textContent).toMatch(/12:00/);
+    expect(all(root, "log-commit")[3].textContent).not.toContain(days[2]!.slice(-4));
+    expect(all(root, "log-day")[1].nextElementSibling).toBe(all(root, "log-commit")[2]);
+  });
+
+  it("marks tags and commits that are not pushed", async () => {
+    const { root, git } = await start({
+      commits: [{ ...commit("aaaaaaaa1"), unpushed: true }, { ...commit("bbbbbbbb2"), tags: ["v1", "v1.0"] }, commit("cccccccc3")],
+      more: false,
+    });
+    const marks = () => all(root, "log-commit").map((row) => all(row, "log-mark").map((mark) => mark.textContent));
+    expect(marks()).toEqual([["↑ Not pushed"], ["v1", "v1.0"], []]);
+    git.log.commits[0].unpushed = false;
+    await wait();
+    expect(marks()).toEqual([[], ["v1", "v1.0"], []]);
+  });
+
+  it("shows who wrote a commit, with letters where there is no picture", async () => {
+    const written = {
+      ...commit("aaaaaaaa1"),
+      author: "Lê Văn Đạt",
+      avatar: "https://example.test/author",
+      co_authors: [
+        { name: "Claude Opus 5.6", avatar: "https://example.test/unknown" },
+        { name: "42", avatar: null },
+      ],
+    };
+    const { root } = await start({ commits: [written], more: false });
+    const row = () => all(root, "log-commit")[0];
+    const image = (index: number) => all(row(), "avatar")[index].querySelector("img");
+    expect(all(row(), "avatar").map((item) => item.textContent)).toEqual(["LĐ", "CO", "?"]);
+    expect(row().title).toContain("Co-authored by Claude Opus 5.6, 42");
+    expect(image(0)!.hidden).toBe(true);
+    image(0)!.dispatchEvent(new Event("load"));
+    expect(image(0)!.hidden).toBe(false);
+    // What GitHub sends for an address it does not know is larger than asked for.
+    Object.defineProperty(image(1), "naturalWidth", { value: 420 });
+    image(1)!.dispatchEvent(new Event("load"));
+    expect(image(1)).toBeNull();
+    expect(image(2)).toBeNull();
+
+    await press(row());
+    expect(image(0)!.hidden).toBe(false);
+    expect(image(1)).toBeNull();
+    expect(all(root, "log-person").map((item) => item.textContent)).toEqual([
+      "LĐLê Văn ĐạtAuthor",
+      "COClaude Opus 5.6Co-author",
+      "?42Co-author",
+    ]);
+    image(0)!.dispatchEvent(new Event("error"));
+    expect(image(0)).toBeNull();
   });
 
   it("reads more commits on demand", async () => {

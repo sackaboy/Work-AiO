@@ -20,6 +20,7 @@ const MAX_ITEMS: usize = 200;
 /// Sets of icons have one for many endings.
 const MAX_ICONS: usize = 500;
 const MAX_ICON: u64 = 64 * 1024;
+const MAX_NEW_TEXT: usize = 10_000;
 
 const UI_COLORS: [&str; 12] = [
     "bg", "panel", "raised", "border", "text", "muted", "accent", "danger", "file", "folder",
@@ -90,6 +91,15 @@ pub struct Manifest {
     /// Commands that find code which is not in the project.
     #[serde(default)]
     pub sources: Vec<Source>,
+    /// A program that keeps running while its files are open.
+    #[serde(default)]
+    pub service: Option<Service>,
+    /// The files that its debugger can stop in.
+    #[serde(default)]
+    pub breakpoints: Vec<String>,
+    /// What can be created in the folders of its projects.
+    #[serde(default, rename = "new")]
+    pub creates: Option<Creates>,
     #[serde(default)]
     pub panels: Vec<Panel>,
 }
@@ -165,6 +175,55 @@ pub struct Source {
     pub files: Vec<String>,
 }
 
+/// What a service can be asked for.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Gift {
+    /// What is wrong in a file, while it is edited.
+    Problems,
+    /// How to go on with what is typed.
+    Completions,
+    /// Code that is not in the project.
+    Source,
+}
+
+/// It reads questions and writes answers, one in each line; see docs/plugins.md.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Service {
+    pub title: String,
+    pub run: Vec<String>,
+    pub files: Vec<String>,
+    pub gives: Vec<Gift>,
+}
+
+/// Stands in for *New File* and *New Folder* in the projects that the plugin is for.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Creates {
+    /// One of these files, in the folder or in one above it, tells that it is such a project.
+    pub projects: Vec<String>,
+    pub items: Vec<NewItem>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewItem {
+    pub title: String,
+    /// An SVG file of the plugin.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// Its name, with `${name}` for what the user enters. Without it a folder is created.
+    #[serde(default)]
+    pub file: Option<String>,
+    /// What is in the file, with `${name}` and `${package}`.
+    #[serde(default)]
+    pub text: String,
+    /// Dots in what the user enters stand for folders, where folders are packages.
+    #[serde(default)]
+    pub packages: bool,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -191,8 +250,10 @@ impl Manifest {
     pub fn programs(&self) -> Vec<(&str, &[String])> {
         let commands = self.commands.iter().map(|item| (&item.title, &item.run));
         let checks = self.checks.iter().map(|item| (&item.title, &item.run));
+        let service = self.service.iter().map(|item| (&item.title, &item.run));
         commands
             .chain(checks)
+            .chain(service)
             .map(|(title, run)| (title.as_str(), run.as_slice()))
             .collect()
     }
@@ -225,15 +286,14 @@ impl Manifest {
         }
         for (name, file) in &self.icons {
             check_files(std::slice::from_ref(name))?;
-            check_file(folder, file, ".svg")?;
-            let icon = folder.join(file).metadata();
-            if icon.is_ok_and(|icon| icon.len() > MAX_ICON) {
-                return Err(format!("{file} is too large for an icon"));
-            }
+            check_icon(folder, file)?;
         }
         self.check_commands()?;
         self.check_checks()?;
         self.check_sources()?;
+        self.check_service()?;
+        check_files(&self.breakpoints)?;
+        self.check_creates(folder)?;
         let panels = self.panels.iter().map(|item| (&item.id, &item.title));
         check_ids("panel", panels)?;
         for panel in &self.panels {
@@ -288,14 +348,78 @@ impl Manifest {
         Ok(())
     }
 
+    fn check_service(&self) -> Result<(), String> {
+        let Some(service) = &self.service else {
+            return Ok(());
+        };
+        check_text("title of the service", &service.title)?;
+        check_run(&service.run)?;
+        let others = ["project", "file", "line", "input", "breakpoints"];
+        if others.iter().any(|name| uses(&service.run, name)) {
+            return Err(
+                "the service can only use ${plugin}: it is one for all projects".to_owned(),
+            );
+        }
+        if service.files.is_empty() || service.gives.is_empty() {
+            return Err("the service has to name its files and what it gives".to_owned());
+        }
+        check_files(&service.files)
+    }
+
+    fn check_creates(&self, folder: &Path) -> Result<(), String> {
+        let Some(creates) = &self.creates else {
+            return Ok(());
+        };
+        if creates.projects.is_empty() || creates.items.is_empty() {
+            return Err("\"new\" has to name the files of its projects and its items".to_owned());
+        }
+        if creates.items.len() > MAX_ITEMS {
+            return Err(format!("no list can have more than {MAX_ITEMS} items"));
+        }
+        check_files(&creates.projects)?;
+        for item in &creates.items {
+            let title = &item.title;
+            check_text("title of a new file", title)?;
+            if let Some(icon) = &item.icon {
+                check_icon(folder, icon)?;
+            }
+            let file = item.file.as_deref();
+            if let Some(file) = file {
+                let example = file.replace("${name}", "a");
+                if example.starts_with('*') || !FILES.is_match(&example) {
+                    return Err(format!(
+                        "\"{}\" must be a file name, which can have ${{name}}",
+                        file.escape_debug()
+                    ));
+                }
+            } else if !item.text.is_empty() {
+                return Err(format!("{title} has a text, but no file"));
+            }
+            if item.text.chars().count() > MAX_NEW_TEXT {
+                return Err(format!(
+                    "the text of {title} can have {MAX_NEW_TEXT} characters at most"
+                ));
+            }
+            let asks = file.is_some_and(|file| file.contains("${name}"));
+            for found in VARIABLE.captures_iter(&item.text) {
+                if &found[1] != "package" && !(asks && &found[1] == "name") {
+                    return Err(format!("{} is not known in {title}", &found[0]));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn check_checks(&self) -> Result<(), String> {
         let checks = self.checks.iter().map(|item| (&item.id, &item.title));
         check_ids("check", checks)?;
         for check in &self.checks {
             let id = &check.id;
             check_run(&check.run)?;
-            if uses(&check.run, "line") {
-                return Err(format!("the check {id} cannot use ${{line}}"));
+            for name in ["line", "breakpoints"] {
+                if uses(&check.run, name) {
+                    return Err(format!("the check {id} cannot use ${{{name}}}"));
+                }
             }
             if check.files.is_empty() {
                 return Err(format!("the check {id} names no files"));
@@ -423,10 +547,20 @@ fn check_run(run: &[String]) -> Result<(), String> {
             return Err("a command has characters that cannot be shown".to_owned());
         }
         for found in VARIABLE.captures_iter(part) {
-            if !["project", "file", "line", "plugin", "input"].contains(&&found[1]) {
+            let known = ["project", "file", "line", "plugin", "input", "breakpoints"];
+            if !known.contains(&&found[1]) {
                 return Err(format!("{} is not known", &found[0]));
             }
         }
+    }
+    Ok(())
+}
+
+fn check_icon(folder: &Path, file: &str) -> Result<(), String> {
+    check_file(folder, file, ".svg")?;
+    let icon = folder.join(file).metadata();
+    if icon.is_ok_and(|icon| icon.len() > MAX_ICON) {
+        return Err(format!("{file} is too large for an icon"));
     }
     Ok(())
 }

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ChangedFile, Changes, CliApi, FileDiff, Target } from "../cli/api";
+import type { Branches, ChangedFile, Changes, CliApi, FileDiff, Target } from "../cli/api";
 import { createCliApp } from "../cli/app";
-import { createChangesPanel } from "../cli/changes";
+import { createGitPanel } from "../cli/git";
 import { h } from "../dom";
 import { all, byId, click, flush, maybe } from "./helpers";
 
@@ -29,6 +29,20 @@ const added = (text: string): FileDiff => ({
   ],
 });
 
+const branches = (overrides: Partial<Branches> = {}): Branches => ({
+  repository: true,
+  current: "main",
+  default: "main",
+  branches: [],
+  has_remote: false,
+  published: false,
+  ahead: 0,
+  behind: 0,
+  merging: false,
+  changed: 0,
+  ...overrides,
+});
+
 beforeEach(() => {
   document.body.innerHTML = "";
   localStorage.clear();
@@ -39,12 +53,13 @@ afterEach(() => {
 
 function start(overrides: Partial<CliApi>) {
   const api = {
+    listBranches: vi.fn(async () => branches()),
     listChanges: vi.fn(async () => changes()),
     readDiff: vi.fn(async () => added("new")),
     ...overrides,
   } as unknown as CliApi;
   const onBranch = vi.fn();
-  const panel = createChangesPanel(api, onBranch);
+  const panel = createGitPanel(api, h("div"), () => {}, onBranch);
   document.body.append(panel.element);
   panel.setOpen(true);
   return { api, panel, onBranch, root: panel.element };
@@ -71,21 +86,22 @@ describe("Changes", () => {
       ["U", "notes.md", "", ""],
     ]);
     expect(all(root, "change")[1].title).toContain("old.ts → new.ts");
-    expect(byId(root, "changes-count").textContent).toBe("603");
-    expect(root.textContent).toContain("and 600 more files");
+    expect(byId(root, "commit-count").textContent).toBe("All 603 files");
+    expect(root.textContent).toContain("600 more files");
   });
 
   it("tells apart no project, no repository, no changes and an error", async () => {
-    let answer: () => Promise<Changes> = async () => ({ ...changes(), repository: false });
-    const { panel, root } = start({ listChanges: () => answer() });
-    const note = () => byId(root, "changes-note").textContent;
-    expect(note()).toContain("Choose a project");
+    let answer: () => Promise<Changes> = async () => changes();
+    let repository = false;
+    const { panel, root } = start({ listChanges: () => answer(), listBranches: async () => branches({ repository }) });
+    const note = () => byId(root, byId(root, "git-list").hidden ? "commit-note" : "git-note").textContent;
+    expect(note()).toBe("Choose a project to see its changes.");
 
     panel.show(ONE);
     await flush();
     expect(note()).toContain("not a git repository");
 
-    answer = async () => changes();
+    repository = true;
     await panel.refresh();
     expect(note()).toBe("No uncommitted changes.");
 
@@ -200,13 +216,14 @@ describe("Changes in the window", () => {
     projects: [],
   });
 
-  async function open(branches: { list: string; changes: string }) {
+  async function open(names: { list: string; changes: string }) {
     const root = h("div");
     document.body.append(root);
     const api = {
       listTools: async () => ["shell"],
-      listSpaces: vi.fn(async () => [space(branches.list)]),
-      listChanges: async () => ({ ...changes(file("a.ts")), branch: branches.changes }),
+      listSpaces: vi.fn(async () => [space(names.list)]),
+      listBranches: async () => branches(),
+      listChanges: async () => ({ ...changes(file("a.ts")), branch: names.changes }),
     } as unknown as CliApi;
     await createCliApp(root, api, () => ({
       element: h("div"),
@@ -222,24 +239,24 @@ describe("Changes in the window", () => {
 
   it("can be hidden, and stays hidden the next time", async () => {
     const { root } = await open({ list: "main", changes: "main" });
-    expect(byId(root, "changes").hidden).toBe(false);
+    expect(byId(root, "git").hidden).toBe(false);
     expect(maybe(root, "change")).not.toBeNull();
 
-    click(byId(root, "toggle-changes"));
-    expect(byId(root, "changes").hidden).toBe(true);
+    click(byId(root, "toggle-git"));
+    expect(byId(root, "git").hidden).toBe(true);
 
     const again = await open({ list: "main", changes: "main" });
-    expect(byId(again.root, "changes").hidden).toBe(true);
+    expect(byId(again.root, "git").hidden).toBe(true);
   });
 
   it("updates the branch on the left after a switch in the terminal", async () => {
-    const branches = { list: "main", changes: "main" };
-    const { root, api } = await open(branches);
+    const names = { list: "main", changes: "main" };
+    const { root, api } = await open(names);
     expect(api.listSpaces).toHaveBeenCalledTimes(1);
 
-    branches.list = branches.changes = "fix";
-    click(byId(root, "toggle-changes"));
-    click(byId(root, "toggle-changes"));
+    names.list = names.changes = "fix";
+    click(byId(root, "toggle-git"));
+    click(byId(root, "toggle-git"));
     await flush();
 
     expect(byId(root, "project").textContent).toContain("fix");

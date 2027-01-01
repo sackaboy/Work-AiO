@@ -27,6 +27,10 @@ vi.mock("@xterm/xterm", () => ({
     focus() {}
     write() {}
     dispose() {}
+    onRender() {}
+    registerLinkProvider() {
+      return { dispose() {} };
+    }
     onTitleChange() {}
     onResize() {}
     attachCustomKeyEventHandler() {}

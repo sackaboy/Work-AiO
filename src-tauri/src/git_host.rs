@@ -166,6 +166,27 @@ impl Remote {
         }
     }
 
+    /// Picture of the account with this email address. GitHub only: no other
+    /// server is told who writes commits.
+    pub fn avatar_url(&self, email: &str) -> Option<String> {
+        if !self.is_github() || email.is_empty() {
+            return None;
+        }
+        // GitHub's addresses for people who hide theirs: `<account>+<name>@…`.
+        let account = email
+            .strip_suffix("@users.noreply.github.com")
+            .and_then(|name| name.split_once('+'))
+            .map(|(account, _)| account)
+            .filter(|account| account.bytes().all(|byte| byte.is_ascii_digit()));
+        let query = match account {
+            Some(account) => format!("{account}?"),
+            None => format!("e?email={}&", encode(email)),
+        };
+        Some(format!(
+            "https://avatars.githubusercontent.com/u/{query}s=64"
+        ))
+    }
+
     /// Page on which a pull request for `branch` is written.
     pub fn new_pull_url(&self, branch: &str) -> String {
         let (origin, path) = (self.origin(), &self.path);

@@ -1,19 +1,22 @@
 //! Text files of a project, opened and saved in the editor of Carson CLI.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write},
     os::unix::fs::{MetadataExt, symlink},
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 use objc2_foundation::{NSFileManager, NSString, NSURL};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::spaces::repository_root;
+use crate::{spaces::repository_root, terminal::image_extension};
 
 /// Larger files are data rather than code, and would make the editor slow.
 pub(crate) const MAX_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 30 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct FileContent {
@@ -37,6 +40,8 @@ pub struct Entry {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Folder {
+    /// Where it is itself; empty for the top folder of the repository.
+    pub path: String,
     /// Folders first, then files, by name. Hidden ones are included.
     pub entries: Vec<Entry>,
     /// Can be more than `entries` holds.
@@ -79,7 +84,11 @@ pub fn list_directory(directory: &Path, path: Option<&str>) -> Result<Folder, St
     for entry in entries.iter_mut().filter(|entry| entry.folder) {
         join_single_folders(&folder.join(&entry.name), entry);
     }
-    Ok(Folder { entries, total })
+    Ok(Folder {
+        path: prefix.to_string_lossy().into_owned(),
+        entries,
+        total,
+    })
 }
 
 /// Like IntelliJ: a click opens the first folder with something to choose from.
@@ -141,8 +150,68 @@ fn is_in_sources(path: &Path) -> bool {
 pub fn read_file(directory: &Path, path: &str) -> Result<FileContent, String> {
     let bytes = read(&locate(directory, path)?)?;
     let version = version_of(&bytes);
+    Ok(FileContent {
+        text: text_of(bytes)?,
+        version,
+    })
+}
+
+/// A file that a text in a terminal names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct FoundFile {
+    /// From the top of the disk.
+    pub path: String,
+    /// Where it is in the project, when it is a file that can be opened there.
+    pub inside: Option<String>,
+    /// In milliseconds since 1970.
+    pub modified: u64,
+}
+
+/// Looks for files by paths that start at the disk, at `home` (`~/`), at the
+/// folder of the terminal or at the top folder of the repository.
+pub fn find_files(directory: &Path, home: &Path, paths: &[String]) -> Vec<Option<FoundFile>> {
+    let root = project_root(directory).ok();
+    let find = |path: &String| {
+        let places = match path.strip_prefix("~/") {
+            Some(path) => vec![home.join(path)],
+            None => [Some(directory), root.as_deref()]
+                .into_iter()
+                .flatten()
+                .map(|folder| folder.join(path))
+                .collect(),
+        };
+        let (file, metadata) = places.iter().find_map(|place| {
+            let file = place.canonicalize().ok()?;
+            let metadata = file.metadata().ok().filter(fs::Metadata::is_file)?;
+            Some((file, metadata))
+        })?;
+        let path = path_text(&file).ok()?;
+        let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        Some(FoundFile {
+            inside: place_of(directory, &path)
+                .ok()
+                .and_then(|(_, inside)| path_text(&inside).ok()),
+            path,
+            modified: modified.as_millis() as u64,
+        })
+    };
+    paths.iter().map(find).collect()
+}
+
+/// Reads an image, wherever it is. Nothing but images: the content decides.
+pub fn read_image(file: &Path) -> Result<Vec<u8>, String> {
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
+        return Err("this is not a file, or it is too large to show".to_owned());
+    }
+    let bytes = fs::read(file).map_err(|error| error.to_string())?;
+    image_extension(&bytes).ok_or("this is not a known image")?;
+    Ok(bytes)
+}
+
+pub(crate) fn text_of(bytes: Vec<u8>) -> Result<String, String> {
     match String::from_utf8(bytes) {
-        Ok(text) if !text.contains('\0') => Ok(FileContent { text, version }),
+        Ok(text) if !text.contains('\0') => Ok(text),
         _ => Err("this is not a text file".to_owned()),
     }
 }
@@ -188,15 +257,69 @@ pub fn copy_entry(directory: &Path, path: &str, to: &Path, folder: &str) -> Resu
     path_text(&Path::new(folder).join(name))
 }
 
-/// Gives a file or a folder another name in the same place and returns its new path.
-pub fn rename_entry(directory: &Path, path: &str, name: &str) -> Result<String, String> {
-    let source = locate_entry(directory, path)?;
+/// Creates a file with `text`, or a folder, in `folder` of the project and returns its path.
+/// The folders `above` lie between the two, and are created when they are not there.
+pub fn create_entry(
+    directory: &Path,
+    folder: &str,
+    above: &[String],
+    name: &str,
+    is_folder: bool,
+    text: &str,
+) -> Result<String, String> {
+    let locate_folder = |path: &Path| {
+        let place = locate(directory, &path_text(path)?)?;
+        if place.is_dir() {
+            Ok(place)
+        } else {
+            Err("this is not a folder".to_owned())
+        }
+    };
+    let mut path = PathBuf::from(folder);
+    let mut place = locate_folder(&path)?;
+    // All of them first, so that a wrong name leaves nothing behind.
+    for part in above {
+        check_name(part)?;
+    }
+    check_name(name)?;
+    for part in above {
+        match fs::create_dir(place.join(part)) {
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                return Err(error.to_string());
+            }
+            _ => path.push(part),
+        }
+        // It can be a link that was there, and lead anywhere.
+        place = locate_folder(&path)?;
+    }
+    let target = place.join(name);
+    // Neither replaces what is already there.
+    let created = if is_folder {
+        fs::create_dir(&target)
+    } else {
+        fs::File::create_new(&target).and_then(|mut file| file.write_all(text.as_bytes()))
+    };
+    created.map_err(|error| match error.kind() {
+        io::ErrorKind::AlreadyExists => format!("“{name}” already exists here"),
+        _ => error.to_string(),
+    })?;
+    path_text(&path.join(name))
+}
+
+fn check_name(name: &str) -> Result<(), String> {
     if name.trim().is_empty() || name == "." || name == ".." || name.contains('/') {
         return Err("this is not a valid name".to_owned());
     }
     if name.eq_ignore_ascii_case(".git") {
         return Err("this name belongs to git".to_owned());
     }
+    Ok(())
+}
+
+/// Gives a file or a folder another name in the same place and returns its new path.
+pub fn rename_entry(directory: &Path, path: &str, name: &str) -> Result<String, String> {
+    let source = locate_entry(directory, path)?;
+    check_name(name)?;
     let target = source.with_file_name(name);
     // Where case does not matter, `a.ts` is already there when it becomes `A.ts`.
     let same_file = |found: &fs::Metadata| {
@@ -333,7 +456,19 @@ fn locate(directory: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(file)
 }
 
-fn project_root(directory: &Path) -> Result<PathBuf, String> {
+/// The top of the project, and where a file is in it.
+pub fn place_of(directory: &Path, path: &str) -> Result<(PathBuf, PathBuf), String> {
+    let root = project_root(directory)?;
+    let file = locate(directory, path)?;
+    let inside = file
+        .strip_prefix(&root)
+        .map_err(|error| error.to_string())?
+        .to_owned();
+    Ok((root, inside))
+}
+
+/// What the paths of files in the window begin at.
+pub(crate) fn project_root(directory: &Path) -> Result<PathBuf, String> {
     repository_root(directory)
         .unwrap_or_else(|| directory.to_owned())
         .canonicalize()

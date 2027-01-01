@@ -1,10 +1,12 @@
 //! Parts of the app that can be turned on and off: those that come with it, and those that the
 //! user installed from GitHub. What an installed one adds is declared in its `plugin.json`.
 
+pub mod breakpoints;
 pub mod install;
 pub mod manifest;
 pub mod page;
 pub mod run;
+pub mod service;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -15,11 +17,14 @@ use std::{
 
 use rusqlite::{OptionalExtension, params};
 use serde::Serialize;
+use serde_json::Value;
 
 use self::{
+    breakpoints::Breakpoints,
     install::Pending,
     manifest::Manifest,
     run::{Done, Problem, Runs, Values, problems},
+    service::Services,
 };
 use crate::{files, repository::Repository};
 
@@ -57,6 +62,8 @@ pub struct Plugins {
     base: String,
     pending: Mutex<Option<Pending>>,
     runs: Runs,
+    pub services: Services,
+    pub breakpoints: Breakpoints,
     /// The plugin that each address of a page is for.
     pages: Mutex<HashMap<String, String>>,
 }
@@ -72,6 +79,8 @@ impl Plugins {
             base: base.to_owned(),
             pending: Mutex::default(),
             runs: Runs::default(),
+            services: Services::default(),
+            breakpoints: Breakpoints::new(data_dir.join("breakpoints")),
             pages: Mutex::default(),
         }
     }
@@ -124,6 +133,7 @@ impl Plugins {
     /// Ends what a plugin runs in the background, and takes its pages away.
     pub fn stop(&self, id: &str) {
         self.runs.stop(Some(id));
+        self.services.stop(Some(id));
         self.pages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -132,6 +142,7 @@ impl Plugins {
 
     pub fn stop_all(&self) {
         self.runs.stop(None);
+        self.services.stop(None);
     }
 
     /// What a command starts, for a terminal. `file` is a path in the project, and `input` what
@@ -167,6 +178,7 @@ impl Plugins {
             file: file.as_deref(),
             line,
             input,
+            breakpoints: Some(&self.breakpoints.file_of(directory)),
         }
         .fill(&command.run)
     }
@@ -208,6 +220,7 @@ impl Plugins {
             file: Some(&place),
             line: None,
             input: "",
+            breakpoints: None,
         }
         .fill(&check.run)?;
         self.runs
@@ -217,6 +230,56 @@ impl Plugins {
                 problems(check, &done, directory, &real)
             })
             .map_err(|error| format!("{}: {error}", check.title))
+    }
+
+    /// Asks the service of a plugin about a project. What is asked is between the page and the
+    /// plugin, but not which project it is.
+    pub fn ask(
+        &self,
+        repository: &Repository,
+        id: &str,
+        directory: &Path,
+        mut question: Value,
+    ) -> Result<Value, String> {
+        if !question.is_object() {
+            return Err("a question has to be an object".to_owned());
+        }
+        let (plugin, manifest) = self.active(repository, id)?;
+        let service = manifest
+            .service
+            .ok_or_else(|| format!("{id} has no service"))?;
+        let arguments = Values {
+            project: directory,
+            plugin: &plugin,
+            file: None,
+            line: None,
+            input: "",
+            breakpoints: None,
+        }
+        .fill(&service.run)?;
+        // The window names files from the top of the repository, which can be above the project.
+        if let Some(path) = question["path"].as_str() {
+            let place = files::project_root(directory)?.join(path);
+            question["path"] = place.to_string_lossy().into();
+        }
+        question["project"] = directory.to_string_lossy().into();
+        let mut answer = self
+            .services
+            .ask(id, &arguments, &plugin, question, || is_on(repository, id))
+            .map_err(|error| format!("{}: {error}", service.title))?;
+        // And it gets a place in the project back in the same way.
+        if let Some(place) = answer["place"].as_str().map(PathBuf::from) {
+            let root = files::project_root(directory)?;
+            let inside = place.strip_prefix(&root).map_err(|_| {
+                format!(
+                    "{}: {} is not in the project",
+                    service.title,
+                    place.display()
+                )
+            })?;
+            answer["path"] = inside.to_string_lossy().into();
+        }
+        Ok(answer)
     }
 
     /// The icons of a plugin as addresses for pictures, by the files that they are for.
@@ -229,10 +292,25 @@ impl Plugins {
         manifest
             .icons
             .into_iter()
-            .map(|(files, icon)| {
-                let place = folder.join(&icon);
-                let bytes = fs::read(place).map_err(|error| error.to_string())?;
-                Ok((files, picture(&bytes)))
+            .map(|(files, icon)| Ok((files, read_picture(&folder.join(icon))?)))
+            .collect()
+    }
+
+    /// The same for what the plugin can create, in the order of its items.
+    pub fn new_icons(
+        &self,
+        repository: &Repository,
+        id: &str,
+    ) -> Result<Vec<Option<String>>, String> {
+        let (folder, manifest) = self.active(repository, id)?;
+        let items = manifest.creates.map(|creates| creates.items);
+        items
+            .unwrap_or_default()
+            .into_iter()
+            .map(|item| {
+                item.icon
+                    .map(|icon| read_picture(&folder.join(icon)))
+                    .transpose()
             })
             .collect()
     }
@@ -285,6 +363,11 @@ impl Plugins {
         .map(drop)
         .map_err(|error| error.to_string())
     }
+}
+
+fn read_picture(place: &Path) -> Result<String, String> {
+    let bytes = fs::read(place).map_err(|error| error.to_string())?;
+    Ok(picture(&bytes))
 }
 
 /// As a picture an SVG file can neither run scripts nor load anything.

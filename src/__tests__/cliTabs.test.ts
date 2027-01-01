@@ -93,6 +93,27 @@ describe("Tabs", () => {
     expect(active()).toBe(0);
   });
 
+  it("closes a tab with the wheel of the mouse, and asks when something still runs", async () => {
+    const { panes } = await start();
+    open("claude");
+    const press = async (index: number, button: number) => {
+      for (const type of ["mousedown", "mouseup"]) all(root, "tab")[index].dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button }));
+      await flush();
+    };
+    // The right button is not the wheel.
+    await press(0, 2);
+    expect(titles()).toEqual(["Terminal", "Claude Code"]);
+    await press(0, 1);
+    expect(titles()).toEqual(["Claude Code"]);
+
+    panes[1].busy = true;
+    await press(0, 1);
+    expect(titles()).toEqual(["Claude Code"]);
+    click(byId(root, "confirm-ok"));
+    await flush();
+    expect(titles()).toEqual([]);
+  });
+
   it("keeps the tabs of each project apart", async () => {
     const { panes, shown } = await start();
     open("codex");
@@ -185,6 +206,47 @@ describe("Tabs", () => {
     expect(cleanTitle("✳ ")).toBeNull();
   });
 
+  describe("more than fit", () => {
+    const list = () => root.querySelector<HTMLElement>(".tab-list")!;
+    const shownTabs: string[] = [];
+    beforeEach(() => {
+      shownTabs.length = 0;
+      // There is no layout where the tests run.
+      Element.prototype.scrollIntoView = function (this: Element) {
+        shownTabs.push(this.querySelector(".tab-title")!.textContent!);
+      };
+    });
+    afterEach(() => Reflect.deleteProperty(Element.prototype, "scrollIntoView"));
+
+    it("scrolls to a tab when it comes up, and otherwise stays where the user scrolled", async () => {
+      const { panes } = await start();
+      open("claude");
+      expect(shownTabs.at(-1)).toBe("Claude Code");
+      // A longer title could reach out of sight.
+      panes[1].setTitle("Sửa");
+      expect(shownTabs.at(-1)).toBe("Sửa");
+
+      list().scrollLeft = 70;
+      shownTabs.length = 0;
+      panes[1].setTitle("Sửa lỗi");
+      expect(titles()).toEqual(["Terminal", "Sửa lỗi"]);
+      expect(list().scrollLeft).toBe(70);
+      expect(shownTabs).toEqual([]);
+
+      click(all(root, "tab")[0]);
+      expect(shownTabs.at(-1)).toBe("Terminal");
+    });
+
+    it("scrolls with a wheel that only turns up and down", async () => {
+      await start();
+      list().dispatchEvent(new WheelEvent("wheel", { deltaY: 30 }));
+      expect(list().scrollLeft).toBe(30);
+      // The page does this one by itself.
+      list().dispatchEvent(new WheelEvent("wheel", { deltaX: 30, deltaY: 5 }));
+      expect(list().scrollLeft).toBe(30);
+    });
+  });
+
   describe("dragging", () => {
     const boxes = () => Array.from(root.querySelectorAll<HTMLElement>(".tab"));
     /** Tabs of 100 pixels with a gap of 2, as the page has no layout here. */
@@ -233,6 +295,28 @@ describe("Tabs", () => {
       point("pointerup", 160, 0);
       settled();
       expect(titles()).toEqual(["Claude Code", "Terminal", "Codex"]);
+    });
+
+    it("reaches tabs that are out of sight", async () => {
+      await three();
+      const list = root.querySelector<HTMLElement>(".tab-list")!;
+      Object.defineProperties(list, { scrollWidth: { value: 304 }, clientWidth: { value: 150 } });
+      list.getBoundingClientRect = () => ({ left: 0, right: 150 }) as DOMRect;
+      press(0);
+      // In the middle nothing scrolls, at the edge it goes on by itself.
+      point("pointermove", 100);
+      expect(list.scrollLeft).toBe(0);
+      point("pointermove", 140);
+      expect(list.scrollLeft).toBe(8);
+      list.dispatchEvent(new Event("scroll"));
+      expect(list.scrollLeft).toBe(16);
+      expect(boxes()[0].style.transform).toBe("translateX(98px)");
+
+      list.scrollLeft = 154;
+      list.dispatchEvent(new Event("scroll"));
+      point("pointerup", 140, 0);
+      settled();
+      expect(titles()).toEqual(["Claude Code", "Codex", "Terminal"]);
     });
 
     it("leaves a click a click", async () => {
